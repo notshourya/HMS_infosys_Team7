@@ -1,0 +1,313 @@
+//
+//  Enums.swift
+//  HMS
+//
+//  Hospital Management System — Enums
+//
+
+import Foundation
+import SwiftUI
+
+// MARK: - User Roles
+
+enum UserRole: String, Codable, CaseIterable, Identifiable {
+    case patient
+    case doctor
+    case labStaff = "lab_staff"
+    case pharmacyStaff = "pharmacy_staff"
+    case admin
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .patient: "Patient"
+        case .doctor: "Doctor"
+        case .labStaff: "Lab Staff"
+        case .pharmacyStaff: "Pharmacy Staff"
+        case .admin: "Admin"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .patient: "person.fill"
+        case .doctor: "stethoscope"
+        case .labStaff: "flask.fill"
+        case .pharmacyStaff: "cross.case.fill"
+        case .admin: "gearshape.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .patient: .blue
+        case .doctor: .green
+        case .admin: .purple
+        case .labStaff: .orange
+        case .pharmacyStaff: .pink
+        }
+    }
+}
+
+// MARK: - Appointment
+
+enum AppointmentStatus: String, Codable {
+    case pending
+    case confirmed
+    case declined
+    case inProgress = "in_progress"
+    case completed
+    case followUpPending = "follow_up_pending"
+    case cancelled
+    case rescheduled
+
+    var displayName: String {
+        switch self {
+        case .pending: "Pending"
+        case .confirmed: "Confirmed"
+        case .declined: "Declined"
+        case .inProgress: "In Progress"
+        case .completed: "Completed"
+        case .followUpPending: "Follow-up Pending"
+        case .cancelled: "Cancelled"
+        case .rescheduled: "Rescheduled"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .pending: "clock.fill"
+        case .confirmed: "checkmark.circle.fill"
+        case .declined: "xmark.circle.fill"
+        case .inProgress: "play.circle.fill"
+        case .completed: "checkmark.seal.fill"
+        case .followUpPending: "arrow.uturn.backward.circle.fill"
+        case .cancelled: "minus.circle.fill"
+        case .rescheduled: "arrow.triangle.2.circlepath"
+        }
+    }
+}
+
+// MARK: - Consent
+
+enum ConsentScope: String, Codable, CaseIterable {
+    case medicalHistory = "medical_history"
+    case prescriptions
+    case testResults = "test_results"
+
+    var displayName: String {
+        switch self {
+        case .medicalHistory: return "Medical History"
+        case .prescriptions: return "Prescriptions"
+        case .testResults: return "Test Results"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .medicalHistory: return "doc.text.fill"
+        case .prescriptions: return "pills.fill"
+        case .testResults: return "testtube.2"
+        }
+    }
+}
+
+enum ConsentLevel: String, Codable, CaseIterable {
+    case fullAccess = "full_access"
+    case selected
+    case none
+
+    var displayName: String {
+        switch self {
+        case .fullAccess: return "Full Access"
+        case .selected: return "Selected"
+        case .none: return "None"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .fullAccess: return "Doctor sees all medical data including history"
+        case .selected: return "Choose specific categories to share"
+        case .none: return "Doctor has no data access"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .fullAccess: return "lock.open.fill"
+        case .selected: return "checklist"
+        case .none: return "lock.fill"
+        }
+    }
+}
+
+// MARK: - Medical Records
+
+enum RecordType: String, Codable {
+    case scannedHistory = "scanned_history"
+    case labResult = "lab_result"
+    case prescription
+    case healthkitSync = "healthkit_sync"
+}
+
+enum RecordSource: String, Codable {
+    case patientUpload = "patient_upload"
+    case doctorUpload = "doctor_upload"
+    case labUpload = "lab_upload"
+    case system
+}
+
+// MARK: - Prescriptions
+
+enum PrescriptionStatus: String, Codable {
+    case active
+    case superseded
+    case expired
+}
+
+enum PrescriptionItemType: String, Codable {
+    case medication
+    case labTest = "lab_test"
+}
+
+// MARK: - Payment & Orders
+
+enum PaymentStatus: String, Codable {
+    case pending
+    case paid
+    case refunded
+    case failed
+
+    var displayName: String {
+        switch self {
+        case .pending: "Pending"
+        case .paid: "Paid"
+        case .refunded: "Refunded"
+        case .failed: "Failed"
+        }
+    }
+}
+
+enum OrderStatus: String, Codable {
+    case placed
+    case processing
+    case ready
+    case dispensed
+    case cancelled
+}
+
+enum BillingOrderType: String, Codable {
+    case medication
+    case labTest = "lab_test"
+}
+
+enum BillingStatus: String, Codable {
+    case pending
+    case completed
+    case refunded
+    case failed
+}
+
+// MARK: - Lab
+
+enum CollectionType: String, Codable {
+    case lab
+    case home
+}
+
+enum LabTestStatus: String, Codable {
+    case booked
+    case sampleCollected = "sample_collected"
+    case processing
+    case resultsReady = "results_ready"
+    case delivered
+    case deleted
+}
+
+// MARK: - Reminders & Calendar
+
+enum ReminderType: String, Codable {
+    case medication
+    case custom
+    case followUp = "follow_up"
+    case appointment
+}
+
+enum CalendarEventType: String, Codable {
+    case medication
+    case appointment
+    case followUp = "follow_up"
+    case labTest = "lab_test"
+    case custom
+}
+
+// MARK: - Health
+
+enum HealthMetricSource: String, Codable {
+    case healthkit
+    case manual
+}
+
+// MARK: - Auth State
+
+enum AuthState: Equatable, Identifiable {
+    case welcome
+    case login
+    case signUp
+    case onboardingPersonal
+    case onboardingMedical
+    case onboardingRecords
+    case onboardingHealth
+    case onboardingWatch
+
+    var id: String {
+        switch self {
+        case .welcome: "welcome"
+        case .login: "login"
+        case .signUp: "signUp"
+        case .onboardingPersonal: "onboardingPersonal"
+        case .onboardingMedical: "onboardingMedical"
+        case .onboardingRecords: "onboardingRecords"
+        case .onboardingHealth: "onboardingHealth"
+        case .onboardingWatch: "onboardingWatch"
+        }
+    }
+
+    /// Current step index for progress bar (0-based, nil for non-onboarding states)
+    var onboardingStep: Int? {
+        switch self {
+        case .onboardingPersonal: 0
+        case .onboardingMedical: 1
+        case .onboardingRecords: 2
+        case .onboardingHealth: 3
+        case .onboardingWatch: 4
+        default: nil
+        }
+    }
+
+    static let totalOnboardingSteps = 5
+}
+
+// MARK: - Auth Error
+
+enum AuthError: Error, LocalizedError {
+    case invalidCredentials
+    case invalidEmail
+    case passwordMismatch
+    case weakPassword
+    case networkError
+    case unknown
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidCredentials: "Invalid email or password."
+        case .invalidEmail: "Please enter a valid email address."
+        case .passwordMismatch: "Passwords do not match."
+        case .weakPassword: "Password must be at least 8 characters."
+        case .networkError: "Network unavailable. Please try again."
+        case .unknown: "An unknown error occurred."
+        }
+    }
+}
