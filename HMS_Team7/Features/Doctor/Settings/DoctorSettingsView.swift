@@ -11,6 +11,7 @@ struct DoctorSettingsView: View {
     @EnvironmentObject var auth: AuthService
 
     @State private var showSignOutConfirmation = false
+    @State private var showSlotManagement = false
 
     private let accentColor: Color = .teal
 
@@ -46,7 +47,9 @@ struct DoctorSettingsView: View {
                             Divider().padding(.leading, 52)
                             SettingsRow(icon: "bell.badge.fill", title: "Notifications", color: .orange)
                             Divider().padding(.leading, 52)
-                            SettingsRow(icon: "clock.fill", title: "Availability Schedule", color: .blue)
+                            SettingsRow(icon: "clock.fill", title: "Availability Schedule", color: .blue) {
+                                showSlotManagement = true
+                            }
                         }
                         .glassCard()
                         .padding(.horizontal, 20)
@@ -103,6 +106,9 @@ struct DoctorSettingsView: View {
             .navigationTitle("Settings")
             .confirmationDialog("Sign out?", isPresented: $showSignOutConfirmation, titleVisibility: .visible) {
                 Button("Sign Out", role: .destructive) { auth.triggerSignOut() }
+            }
+            .sheet(isPresented: $showSlotManagement) {
+                DoctorSlotManagementView()
             }
         }
     }

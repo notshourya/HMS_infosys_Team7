@@ -10,8 +10,10 @@ import SwiftUI
 struct DoctorDashboardView: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
+    @Binding var selectedTab: DoctorContentView.DoctorTab
 
     private let accentColor: Color = .teal
+    @State private var showProfile = false
 
     var body: some View {
         NavigationStack {
@@ -37,8 +39,8 @@ struct DoctorDashboardView: View {
                         HStack(spacing: 12) {
                             DashboardStatPill(icon: "person.2.fill", label: "Patients Today", value: "\(dataStore.todayAppointments.count)", color: .teal)
                             DashboardStatPill(icon: "calendar.badge.clock", label: "Scheduled", value: "\(dataStore.upcomingAppointments.count)", color: .blue)
-                            DashboardStatPill(icon: "checkmark.circle.fill", label: "Completed", value: "12", color: .green)
-                            DashboardStatPill(icon: "exclamationmark.triangle.fill", label: "Pending Review", value: "3", color: .orange)
+                            DashboardStatPill(icon: "checkmark.circle.fill", label: "Completed", value: "\(dataStore.appointments.filter { $0.status == .completed }.count)", color: .green)
+                            DashboardStatPill(icon: "exclamationmark.triangle.fill", label: "Pending Review", value: "\(dataStore.appointments.filter { $0.status == .pending }.count)", color: .orange)
                         }
                         .padding(.horizontal, 20)
                     }
@@ -74,10 +76,18 @@ struct DoctorDashboardView: View {
                             GridItem(.flexible(), spacing: 12),
                             GridItem(.flexible(), spacing: 12)
                         ], spacing: 12) {
-                            quickAction(icon: "doc.text.fill", title: "Write Prescription", color: .teal)
-                            quickAction(icon: "testtube.2", title: "Order Lab Test", color: .purple)
-                            quickAction(icon: "waveform.path.ecg", title: "View Vitals", color: .pink)
-                            quickAction(icon: "person.crop.rectangle.fill", title: "Patient Records", color: .blue)
+                            quickAction(icon: "doc.text.fill", title: "Write Prescription", color: .teal) {
+                                selectedTab = .patients
+                            }
+                            quickAction(icon: "testtube.2", title: "Order Lab Test", color: .purple) {
+                                selectedTab = .appointments
+                            }
+                            quickAction(icon: "calendar.badge.clock", title: "My Schedule", color: .pink) {
+                                selectedTab = .appointments
+                            }
+                            quickAction(icon: "person.crop.rectangle.fill", title: "Patient Records", color: .blue) {
+                                selectedTab = .patients
+                            }
                         }
                         .padding(.horizontal, 20)
                     }
@@ -97,6 +107,23 @@ struct DoctorDashboardView: View {
             }
             .navigationTitle("Dashboard")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showProfile = true
+                    } label: {
+                        ProfileAvatarView(
+                            initials: String(auth.currentUserName.prefix(2)).uppercased(),
+                            size: 32,
+                            color: accentColor
+                        )
+                    }
+                    .accessibilityLabel("Profile")
+                }
+            }
+            .sheet(isPresented: $showProfile) {
+                DoctorProfileSheet()
+            }
         }
     }
 
@@ -142,9 +169,10 @@ struct DoctorDashboardView: View {
     }
 
     @ViewBuilder
-    private func quickAction(icon: String, title: String, color: Color) -> some View {
+    private func quickAction(icon: String, title: String, color: Color, action: @escaping () -> Void = {}) -> some View {
         Button {
             HapticService.selection()
+            action()
         } label: {
             VStack(spacing: 10) {
                 Image(systemName: icon)
@@ -175,7 +203,7 @@ struct DoctorDashboardView: View {
 }
 
 #Preview {
-    DoctorDashboardView()
+    DoctorDashboardView(selectedTab: .constant(.dashboard))
         .environmentObject(AuthService())
         .environmentObject(HMSDataStore())
 }

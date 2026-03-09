@@ -3,6 +3,7 @@
 //  HMS
 //
 //  Hospital Management System — Doctor TabView Shell
+//  3 tabs + Search: Dashboard | Appointments | Patients | Search
 //
 
 import SwiftUI
@@ -14,29 +15,23 @@ struct DoctorContentView: View {
     @State private var selectedTab: DoctorTab = .dashboard
 
     enum DoctorTab: String {
-        case dashboard, schedule, appointments, patients, prescriptions, followUps, settings
+        case dashboard, appointments, patients, search
 
         var title: String {
             switch self {
-            case .dashboard: "Dashboard"
-            case .schedule: "Schedule"
+            case .dashboard:    "Dashboard"
             case .appointments: "Appointments"
-            case .patients: "Patients"
-            case .prescriptions: "Prescriptions"
-            case .followUps: "Follow-Ups"
-            case .settings: "Settings"
+            case .patients:     "Patients"
+            case .search:       "Search"
             }
         }
 
         var icon: String {
             switch self {
-            case .dashboard: "stethoscope"
-            case .schedule: "calendar.badge.clock"
-            case .appointments: "list.clipboard.fill"
-            case .patients: "person.2.fill"
-            case .prescriptions: "doc.text.fill"
-            case .followUps: "arrow.uturn.backward.circle.fill"
-            case .settings: "gearshape.fill"
+            case .dashboard:    "stethoscope"
+            case .appointments: "calendar.badge.clock"
+            case .patients:     "person.2.fill"
+            case .search:       "magnifyingglass"
             }
         }
     }
@@ -44,31 +39,19 @@ struct DoctorContentView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             Tab(DoctorTab.dashboard.title, systemImage: DoctorTab.dashboard.icon, value: .dashboard) {
-                DoctorDashboardView()
-            }
-
-            Tab(DoctorTab.schedule.title, systemImage: DoctorTab.schedule.icon, value: .schedule) {
-                DoctorScheduleView()
+                DoctorDashboardView(selectedTab: $selectedTab)
             }
 
             Tab(DoctorTab.appointments.title, systemImage: DoctorTab.appointments.icon, value: .appointments) {
-                DoctorAppointmentsView()
+                DoctorAppointmentsHubView()
             }
 
             Tab(DoctorTab.patients.title, systemImage: DoctorTab.patients.icon, value: .patients) {
-                DoctorPatientsView()
+                DoctorPatientsHubView()
             }
 
-            Tab(DoctorTab.prescriptions.title, systemImage: DoctorTab.prescriptions.icon, value: .prescriptions) {
-                DoctorPrescriptionsView()
-            }
-
-            Tab(DoctorTab.followUps.title, systemImage: DoctorTab.followUps.icon, value: .followUps) {
-                DoctorFollowUpsView()
-            }
-
-            Tab(DoctorTab.settings.title, systemImage: DoctorTab.settings.icon, value: .settings) {
-                DoctorSettingsView()
+            Tab(value: .search, role: .search) {
+                DoctorSearchView()
             }
         }
         .tabViewStyle(.sidebarAdaptable)

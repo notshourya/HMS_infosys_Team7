@@ -91,54 +91,48 @@ enum AppointmentStatus: String, Codable {
 
 // MARK: - Consent
 
-enum ConsentScope: String, Codable, CaseIterable {
-    case medicalHistory = "medical_history"
-    case prescriptions
-    case testResults = "test_results"
-
-    var displayName: String {
-        switch self {
-        case .medicalHistory: return "Medical History"
-        case .prescriptions: return "Prescriptions"
-        case .testResults: return "Test Results"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .medicalHistory: return "doc.text.fill"
-        case .prescriptions: return "pills.fill"
-        case .testResults: return "testtube.2"
-        }
-    }
-}
-
 enum ConsentLevel: String, Codable, CaseIterable {
-    case fullAccess = "full_access"
-    case selected
     case none
+    case selected
+    case fullAccess = "full_access"
 
     var displayName: String {
         switch self {
-        case .fullAccess: return "Full Access"
-        case .selected: return "Selected"
-        case .none: return "None"
+        case .none: "No Access"
+        case .selected: "Selected Data"
+        case .fullAccess: "Full Access"
         }
     }
 
     var description: String {
         switch self {
-        case .fullAccess: return "Doctor sees all medical data including history"
-        case .selected: return "Choose specific categories to share"
-        case .none: return "Doctor has no data access"
+        case .none: "Doctor cannot view any of your medical data"
+        case .selected: "Share only the categories you choose"
+        case .fullAccess: "Doctor can view all your medical records"
+        }
+    }
+}
+
+enum ConsentScope: String, Codable, CaseIterable, Identifiable {
+    case medicalHistory = "medical_history"
+    case prescriptions
+    case testResults = "test_results"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .medicalHistory: "Medical History"
+        case .prescriptions: "Prescriptions"
+        case .testResults: "Test Results"
         }
     }
 
     var icon: String {
         switch self {
-        case .fullAccess: return "lock.open.fill"
-        case .selected: return "checklist"
-        case .none: return "lock.fill"
+        case .medicalHistory: "clock.arrow.circlepath"
+        case .prescriptions: "doc.text.fill"
+        case .testResults: "testtube.2"
         }
     }
 }

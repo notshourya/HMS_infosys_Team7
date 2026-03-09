@@ -1,0 +1,10 @@
+.DS_Store
+
+# Xcode local/user files
+*.xcuserstate
+xcuserdata/
+
+# Local secret config (do not commit)
+HMS_Team7/Config/LocalSecrets.xcconfig
+HMS_Team7/Config/.env
+HMS_Team7/Config/.env.local

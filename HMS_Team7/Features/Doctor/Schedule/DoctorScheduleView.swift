@@ -12,6 +12,7 @@ struct DoctorScheduleView: View {
 
     @State private var selectedDate = Date()
     @State private var showSlotManagement = false
+    @State private var selectedAppointment: HMSAppointment?
 
     private let accentColor: Color = .teal
 
@@ -21,8 +22,14 @@ struct DoctorScheduleView: View {
         }.sorted { $0.scheduledAt < $1.scheduledAt }
     }
 
+    var embedded: Bool = false
+
     var body: some View {
-        NavigationStack {
+        if embedded { innerContent } else { NavigationStack { innerContent } }
+    }
+
+    @ViewBuilder
+    private var innerContent: some View {
             ScrollView {
                 VStack(spacing: 20) {
                     CalendarHeaderView(selectedDate: $selectedDate, accentColor: accentColor)
@@ -41,9 +48,14 @@ struct DoctorScheduleView: View {
                             .padding(.top, 20)
                         } else {
                             ForEach(Array(appointmentsForDate.enumerated()), id: \.element.id) { index, appt in
-                                scheduleRow(appt)
-                                    .padding(.horizontal, 20)
-                                    .animateOnAppear(delay: 0.1 + Double(index) * 0.05)
+                                Button {
+                                    selectedAppointment = appt
+                                } label: {
+                                    scheduleRow(appt)
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.horizontal, 20)
+                                .animateOnAppear(delay: 0.1 + Double(index) * 0.05)
                             }
                         }
                     }
@@ -78,7 +90,9 @@ struct DoctorScheduleView: View {
             .sheet(isPresented: $showSlotManagement) {
                 DoctorSlotManagementView()
             }
-        }
+            .sheet(item: $selectedAppointment) { appt in
+                DoctorAppointmentDetailSheet(appointment: appt)
+            }
     }
 
     @ViewBuilder

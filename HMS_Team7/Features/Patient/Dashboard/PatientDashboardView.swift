@@ -408,6 +408,7 @@ struct PatientProfileSheet: View {
 
     @State private var showSignOutConfirmation = false
     @State private var showEmergencyShare = false
+    @State private var showMedicalProfile = false
 
     var body: some View {
         NavigationStack {
@@ -440,7 +441,21 @@ struct PatientProfileSheet: View {
                     VStack(alignment: .leading, spacing: 12) {
                         SectionHeader(title: "Health", icon: "heart.fill")
                             .padding(.horizontal, 20)
-                        settingsRow(icon: "doc.text.fill", title: "Medical Records", color: .teal)
+                        Button { showMedicalProfile = true } label: {
+                            HStack {
+                                settingsRow(icon: "doc.text.fill", title: "Medical Records", color: .teal)
+                                if dataStore.medicalProfile.pendingReviewItems.count > 0 {
+                                    Text("\(dataStore.medicalProfile.pendingReviewItems.count)")
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(.orange))
+                                        .padding(.trailing, 20)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
                         settingsRow(icon: "heart.text.clipboard", title: "HealthKit Sync", color: .pink)
                         settingsRow(icon: "applewatch", title: "Apple Watch", color: .green)
                     }
@@ -494,6 +509,9 @@ struct PatientProfileSheet: View {
             }
             .sheet(isPresented: $showEmergencyShare) {
                 EmergencyShareView()
+            }
+            .sheet(isPresented: $showMedicalProfile) {
+                MedicalProfileView()
             }
         }
     }
@@ -693,7 +711,7 @@ struct AppointmentDetailSheet: View {
                     HStack(spacing: 12) {
                         Image(systemName: currentLevel == level ? "largecircle.fill.circle" : "circle")
                             .font(.body)
-                            .foregroundStyle(currentLevel == level ? .purple : .quaternary)
+                            .foregroundStyle(currentLevel == level ? .purple : Color.secondary.opacity(0.3))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(level.displayName)
                                 .font(.subheadline.bold())

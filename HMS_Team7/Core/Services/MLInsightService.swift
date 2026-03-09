@@ -364,6 +364,17 @@ extension HealthMetricType {
         case .sleepHours:             "sleep_hours"
         case .restingHeartRate:       "resting_heart_rate"
         case .respiratoryRate:        "respiratory_rate"
+        case .bodyTemperature:        "body_temperature"
+        case .hrv:                    "hrv_sdnn"
+        case .vo2Max:                 "vo2_max"
+        case .bodyFatPercentage:      "body_fat_percentage"
+        case .bodyMassIndex:          "bmi"
+        case .activeEnergy:           "active_energy"
+        case .exerciseTime:           "exercise_time"
+        case .distanceWalkingRunning: "distance_walking_running"
+        case .flightsClimbed:         "flights_climbed"
+        case .weight:                 "weight"
+        case .height:                 "height"
         }
     }
 }

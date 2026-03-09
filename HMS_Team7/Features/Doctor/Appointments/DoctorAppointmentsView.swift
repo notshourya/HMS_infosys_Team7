@@ -36,8 +36,14 @@ struct DoctorAppointmentsView: View {
         }
     }
 
+    var embedded: Bool = false
+
     var body: some View {
-        NavigationStack {
+        if embedded { innerContent } else { NavigationStack { innerContent } }
+    }
+
+    @ViewBuilder
+    private var innerContent: some View {
             ScrollView {
                 VStack(spacing: 20) {
                     // MARK: - Filter Pills
@@ -125,7 +131,6 @@ struct DoctorAppointmentsView: View {
                     DoctorAppointmentDetailSheet(appointment: appointment)
                 }
             }
-        }
     }
 
     // MARK: - Filter Pill

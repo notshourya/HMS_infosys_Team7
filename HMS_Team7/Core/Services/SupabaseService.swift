@@ -575,11 +575,28 @@ actor MockDatabaseService: HMSDatabaseService {
 
 // MARK: - Supabase Configuration
 
-/// Configuration for Supabase connection. Fill in when ready to connect.
+/// Configuration for Supabase connection.
+/// Values are injected through Build Settings -> Info.plist keys:
+///   - SUPABASE_URL
+///   - SUPABASE_ANON_KEY
+/// Set them via `HMS_Team7/Config/LocalSecrets.xcconfig` (gitignored).
 struct SupabaseConfig {
-    // swiftlint:disable:next force_unwrapping
-    static let url = URL(string: "https://YOUR_PROJECT.supabase.co")!  // Replace with actual project URL before shipping
-    static let anonKey = "YOUR_ANON_KEY"
+    private static func infoValue(_ key: String) -> String? {
+        guard let raw = Bundle.main.object(forInfoDictionaryKey: key) as? String else { return nil }
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    static let url: URL? = {
+        guard let urlString = infoValue("SUPABASE_URL") else { return nil }
+        return URL(string: urlString)
+    }()
+
+    static let anonKey: String = infoValue("SUPABASE_ANON_KEY") ?? ""
+
+    static var isConfigured: Bool {
+        url != nil && !anonKey.isEmpty
+    }
 
     // Storage buckets
     static let prescriptionsBucket = "prescriptions"

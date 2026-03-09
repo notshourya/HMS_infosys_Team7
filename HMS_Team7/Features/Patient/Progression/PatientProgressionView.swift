@@ -568,6 +568,7 @@ struct PatientProgressionView: View {
         case .restingHeartRate: .pink
         case .steps: .green
         case .sleepHours: .indigo
+        default: metric.color
         }
     }
 
@@ -582,6 +583,17 @@ struct PatientProgressionView: View {
         case .restingHeartRate: "RHR"
         case .steps: "Steps"
         case .sleepHours: "Sleep"
+        case .bodyTemperature: "Temp"
+        case .hrv: "HRV"
+        case .vo2Max: "VO₂"
+        case .bodyFatPercentage: "BF%"
+        case .bodyMassIndex: "BMI"
+        case .activeEnergy: "Cal"
+        case .exerciseTime: "Move"
+        case .distanceWalkingRunning: "Dist"
+        case .flightsClimbed: "Stairs"
+        case .weight: "Wt"
+        case .height: "Ht"
         }
     }
 

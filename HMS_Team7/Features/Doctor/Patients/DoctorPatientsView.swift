@@ -24,8 +24,14 @@ struct DoctorPatientsView: View {
         }
     }
 
+    var embedded: Bool = false
+
     var body: some View {
-        NavigationStack {
+        if embedded { innerContent } else { NavigationStack { innerContent } }
+    }
+
+    @ViewBuilder
+    private var innerContent: some View {
             ScrollView {
                 VStack(spacing: 16) {
                     if filteredPatients.isEmpty {
@@ -38,8 +44,11 @@ struct DoctorPatientsView: View {
                     } else {
                         LazyVStack(spacing: 10) {
                             ForEach(Array(filteredPatients.enumerated()), id: \.element.id) { index, patient in
-                                patientRow(patient)
-                                    .animateOnAppear(delay: Double(index) * 0.04)
+                                NavigationLink(value: patient) {
+                                    patientRow(patient)
+                                }
+                                .buttonStyle(.plain)
+                                .animateOnAppear(delay: Double(index) * 0.04)
                             }
                         }
                         .padding(.horizontal, 20)
@@ -60,7 +69,9 @@ struct DoctorPatientsView: View {
             }
             .navigationTitle("Patients")
             .searchable(text: $searchText, prompt: "Search patients")
-        }
+            .navigationDestination(for: HMSPatient.self) { patient in
+                DoctorPatientRecordsView(patient: patient)
+            }
     }
 
     @ViewBuilder

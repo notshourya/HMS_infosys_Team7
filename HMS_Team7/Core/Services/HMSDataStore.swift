@@ -42,6 +42,12 @@ class HMSDataStore: ObservableObject {
     // MARK: - Consent Grants
     @Published var consentGrants: [ConsentGrant] = ConsentGrant.generateSampleConsents()
 
+    // MARK: - Medical History Access Requests
+    @Published var medicalHistoryAccessRequests: [MedicalHistoryAccessRequest] = MedicalHistoryAccessRequest.sampleRequests()
+
+    // MARK: - Admin Instructions
+    @Published var adminInstructions: [AdminInstruction] = AdminInstruction.sampleInstructions()
+
     // MARK: - Medical Profile
     @Published var medicalProfile: PatientMedicalProfile = PatientMedicalProfile.sampleProfile()
 
@@ -130,6 +136,232 @@ class HMSDataStore: ObservableObject {
 
     func billingForPatient(_ patientId: UUID) -> [BillingRecord] {
         billingRecords.filter { $0.patientId == patientId }
+    }
+
+    // MARK: - Admin Instruction Helpers
+
+    func instructions(for role: UserRole, userId: UUID?) -> [AdminInstruction] {
+        adminInstructions
+            .filter { instruction in
+                instruction.targetRole == role &&
+                (instruction.targetUserId == nil || instruction.targetUserId == userId)
+            }
+            .sorted { lhs, rhs in
+                if lhs.priority.rank != rhs.priority.rank {
+                    return lhs.priority.rank > rhs.priority.rank
+                }
+                switch (lhs.dueAt, rhs.dueAt) {
+                case let (l?, r?):
+                    return l < r
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                case (nil, nil):
+                    return lhs.createdAt > rhs.createdAt
+                }
+            }
+    }
+
+    func acknowledgeInstruction(_ instructionId: UUID, by userId: UUID?) {
+        guard let userId,
+              let idx = adminInstructions.firstIndex(where: { $0.id == instructionId }) else { return }
+        if !adminInstructions[idx].acknowledgedBy.contains(userId) {
+            adminInstructions[idx].acknowledgedBy.append(userId)
+        }
+    }
+
+    // MARK: - Consent & Medical History Request Helpers
+
+    func activeConsent(patientId: UUID, doctorId: UUID) -> ConsentGrant? {
+        consentGrants.first {
+            $0.patientId == patientId &&
+            $0.doctorId == doctorId &&
+            $0.isActive
+        }
+    }
+
+    func hasMedicalHistoryAccess(patientId: UUID, doctorId: UUID) -> Bool {
+        guard let grant = activeConsent(patientId: patientId, doctorId: doctorId) else { return false }
+        return grant.level == .fullAccess || grant.scope.contains(.medicalHistory)
+    }
+
+    func hasTestResultsAccess(patientId: UUID, doctorId: UUID) -> Bool {
+        guard let grant = activeConsent(patientId: patientId, doctorId: doctorId) else { return false }
+        return grant.level == .fullAccess || grant.scope.contains(.testResults)
+    }
+
+    func hasScopeAccess(patientId: UUID, doctorId: UUID, scope: ConsentScope) -> Bool {
+        guard let grant = activeConsent(patientId: patientId, doctorId: doctorId) else { return false }
+        return grant.level == .fullAccess || grant.scope.contains(scope)
+    }
+
+    func latestAccessRequest(patientId: UUID, doctorId: UUID, scope: ConsentScope) -> MedicalHistoryAccessRequest? {
+        medicalHistoryAccessRequests
+            .filter { $0.patientId == patientId && $0.doctorId == doctorId && $0.scopes.contains(scope) }
+            .sorted { $0.requestedAt > $1.requestedAt }
+            .first
+    }
+
+    func pendingAccessRequests(for patientId: UUID, scope: ConsentScope? = nil) -> [MedicalHistoryAccessRequest] {
+        medicalHistoryAccessRequests
+            .filter { request in
+                guard request.patientId == patientId, request.status == .pending else { return false }
+                if let scope {
+                    return request.scopes.contains(scope)
+                }
+                return true
+            }
+            .sorted { $0.requestedAt > $1.requestedAt }
+    }
+
+    func latestMedicalHistoryRequest(patientId: UUID, doctorId: UUID) -> MedicalHistoryAccessRequest? {
+        latestAccessRequest(patientId: patientId, doctorId: doctorId, scope: .medicalHistory)
+    }
+
+    func latestTestResultsRequest(patientId: UUID, doctorId: UUID) -> MedicalHistoryAccessRequest? {
+        latestAccessRequest(patientId: patientId, doctorId: doctorId, scope: .testResults)
+    }
+
+    func pendingMedicalHistoryRequests(for patientId: UUID) -> [MedicalHistoryAccessRequest] {
+        pendingAccessRequests(for: patientId, scope: .medicalHistory)
+    }
+
+    @discardableResult
+    func requestAccess(patientId: UUID, doctorId: UUID, scopes: [ConsentScope], reason: String? = nil) -> MedicalHistoryAccessRequest? {
+        let uniqueScopes = Set(scopes)
+        guard !uniqueScopes.isEmpty else { return nil }
+        guard uniqueScopes.contains(where: { !hasScopeAccess(patientId: patientId, doctorId: doctorId, scope: $0) }) else {
+            return nil
+        }
+
+        if let existingPending = medicalHistoryAccessRequests
+            .filter({ $0.patientId == patientId && $0.doctorId == doctorId && $0.status == .pending })
+            .sorted(by: { $0.requestedAt > $1.requestedAt })
+            .first,
+           Set(existingPending.scopes) == uniqueScopes {
+            return existingPending
+        }
+
+        let orderedScopes = orderedScopes(uniqueScopes)
+        let request = MedicalHistoryAccessRequest(
+            id: UUID(),
+            patientId: patientId,
+            doctorId: doctorId,
+            scopes: orderedScopes,
+            reason: reason,
+            status: .pending,
+            requestedAt: Date(),
+            respondedAt: nil,
+            responseNote: nil
+        )
+        medicalHistoryAccessRequests.append(request)
+        return request
+    }
+
+    @discardableResult
+    func requestMedicalHistoryAccess(patientId: UUID, doctorId: UUID, reason: String? = nil) -> MedicalHistoryAccessRequest? {
+        requestAccess(
+            patientId: patientId,
+            doctorId: doctorId,
+            scopes: [.medicalHistory],
+            reason: reason
+        )
+    }
+
+    @discardableResult
+    func requestTestResultsAccess(patientId: UUID, doctorId: UUID, reason: String? = nil) -> MedicalHistoryAccessRequest? {
+        requestAccess(
+            patientId: patientId,
+            doctorId: doctorId,
+            scopes: [.testResults],
+            reason: reason
+        )
+    }
+
+    func resolveAccessRequest(_ requestId: UUID, approved: Bool, responseNote: String? = nil) {
+        guard let idx = medicalHistoryAccessRequests.firstIndex(where: { $0.id == requestId }) else { return }
+        var request = medicalHistoryAccessRequests[idx]
+        request.status = approved ? .approved : .rejected
+        request.respondedAt = Date()
+        request.responseNote = responseNote
+        medicalHistoryAccessRequests[idx] = request
+
+        if approved {
+            upsertLocalConsentGrant(
+                patientId: request.patientId,
+                doctorId: request.doctorId,
+                scopes: request.scopes,
+                level: .selected,
+                appointmentId: nil
+            )
+        }
+    }
+
+    func resolveMedicalHistoryRequest(_ requestId: UUID, approved: Bool, responseNote: String? = nil) {
+        resolveAccessRequest(requestId, approved: approved, responseNote: responseNote)
+    }
+
+    func upsertLocalConsentGrant(
+        patientId: UUID,
+        doctorId: UUID,
+        scopes: [ConsentScope],
+        level: ConsentLevel = .selected,
+        appointmentId: UUID? = nil
+    ) {
+        let now = Date()
+        let incomingScopes = Set(scopes)
+
+        if let idx = consentGrants.firstIndex(where: {
+            $0.patientId == patientId &&
+            $0.doctorId == doctorId &&
+            $0.isActive
+        }) {
+            if consentGrants[idx].level == .fullAccess || level == .fullAccess {
+                consentGrants[idx].level = .fullAccess
+                consentGrants[idx].scope = ConsentScope.allCases
+            } else {
+                let merged = Set(consentGrants[idx].scope).union(incomingScopes)
+                consentGrants[idx].level = .selected
+                consentGrants[idx].scope = orderedScopes(merged)
+            }
+            consentGrants[idx].isActive = true
+            consentGrants[idx].revokedAt = nil
+            consentGrants[idx].grantedAt = now
+            if consentGrants[idx].appointmentId == nil {
+                consentGrants[idx].appointmentId = appointmentId
+            }
+            return
+        }
+
+        let resolvedLevel: ConsentLevel = level == .fullAccess ? .fullAccess : .selected
+        let resolvedScopes: [ConsentScope] = resolvedLevel == .fullAccess
+            ? ConsentScope.allCases
+            : orderedScopes(incomingScopes)
+
+        consentGrants.append(
+            ConsentGrant(
+                id: UUID(),
+                patientId: patientId,
+                doctorId: doctorId,
+                appointmentId: appointmentId,
+                level: resolvedLevel,
+                scope: resolvedScopes,
+                grantedAt: now,
+                revokedAt: nil,
+                isActive: true
+            )
+        )
+    }
+
+    func revokeLocalConsent(_ consentId: UUID) {
+        guard let idx = consentGrants.firstIndex(where: { $0.id == consentId }) else { return }
+        consentGrants[idx].isActive = false
+        consentGrants[idx].revokedAt = Date()
+    }
+
+    private func orderedScopes(_ scopes: Set<ConsentScope>) -> [ConsentScope] {
+        ConsentScope.allCases.filter { scopes.contains($0) }
     }
 
     // MARK: - Medical Profile Helpers

@@ -27,6 +27,18 @@ enum HealthMetricType: String, CaseIterable, Identifiable, Codable {
     case sleepHours = "Sleep"
     case restingHeartRate = "Resting Heart Rate"
     case respiratoryRate = "Respiratory Rate"
+    // — Extended (Medical Profile) —
+    case bodyTemperature = "Body Temperature"
+    case hrv = "Heart Rate Variability"
+    case vo2Max = "VO2 Max"
+    case bodyFatPercentage = "Body Fat %"
+    case bodyMassIndex = "BMI"
+    case activeEnergy = "Active Energy"
+    case exerciseTime = "Exercise Time"
+    case distanceWalkingRunning = "Distance"
+    case flightsClimbed = "Flights Climbed"
+    case weight = "Weight"
+    case height = "Height"
 
     var id: String { rawValue }
 
@@ -34,11 +46,21 @@ enum HealthMetricType: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .heartRate, .restingHeartRate: "BPM"
         case .bloodPressureSystolic, .bloodPressureDiastolic: "mmHg"
-        case .bloodOxygen: "%"
+        case .bloodOxygen, .bodyFatPercentage: "%"
         case .bloodSugar: "mg/dL"
         case .steps: "steps"
         case .sleepHours: "hrs"
         case .respiratoryRate: "breaths/min"
+        case .bodyTemperature: "°F"
+        case .hrv: "ms"
+        case .vo2Max: "mL/kg/min"
+        case .bodyMassIndex: ""
+        case .activeEnergy: "kcal"
+        case .exerciseTime: "min"
+        case .distanceWalkingRunning: "km"
+        case .flightsClimbed: "flights"
+        case .weight: "kg"
+        case .height: "cm"
         }
     }
 
@@ -52,6 +74,17 @@ enum HealthMetricType: String, CaseIterable, Identifiable, Codable {
         case .steps: "figure.walk"
         case .sleepHours: "bed.double.fill"
         case .respiratoryRate: "wind"
+        case .bodyTemperature: "thermometer.medium"
+        case .hrv: "waveform.ecg"
+        case .vo2Max: "flame.fill"
+        case .bodyFatPercentage: "figure.arms.open"
+        case .bodyMassIndex: "figure.stand"
+        case .activeEnergy: "bolt.fill"
+        case .exerciseTime: "timer"
+        case .distanceWalkingRunning: "figure.walk.motion"
+        case .flightsClimbed: "figure.stairs"
+        case .weight: "scalemass"
+        case .height: "ruler"
         }
     }
 
@@ -66,6 +99,17 @@ enum HealthMetricType: String, CaseIterable, Identifiable, Codable {
         case .steps: .green
         case .sleepHours: .indigo
         case .respiratoryRate: .teal
+        case .bodyTemperature: .orange
+        case .hrv: .pink
+        case .vo2Max: .red
+        case .bodyFatPercentage: .brown
+        case .bodyMassIndex: .purple
+        case .activeEnergy: .yellow
+        case .exerciseTime: .green
+        case .distanceWalkingRunning: .blue
+        case .flightsClimbed: .mint
+        case .weight: .gray
+        case .height: .blue
         }
     }
 
@@ -81,6 +125,17 @@ enum HealthMetricType: String, CaseIterable, Identifiable, Codable {
         case .restingHeartRate: (50, 80)
         case .steps: (5000, 15000)
         case .sleepHours: (7, 9)
+        case .bodyTemperature: (97, 99)
+        case .hrv: (20, 100)
+        case .vo2Max: (30, 60)
+        case .bodyFatPercentage: (10, 30)
+        case .bodyMassIndex: (18.5, 25)
+        case .activeEnergy: (200, 800)
+        case .exerciseTime: (20, 60)
+        case .distanceWalkingRunning: (3, 10)
+        case .flightsClimbed: (3, 15)
+        case .weight: (50, 100)
+        case .height: (150, 200)
         }
     }
 
@@ -139,6 +194,7 @@ class HealthKitService: ObservableObject {
 
     private let readTypes: Set<HKSampleType> = {
         var types = Set<HKSampleType>()
+        // Existing vitals
         if let hr = HKQuantityType.quantityType(forIdentifier: .heartRate) { types.insert(hr) }
         if let rhr = HKQuantityType.quantityType(forIdentifier: .restingHeartRate) { types.insert(rhr) }
         if let sys = HKQuantityType.quantityType(forIdentifier: .bloodPressureSystolic) { types.insert(sys) }
@@ -147,6 +203,28 @@ class HealthKitService: ObservableObject {
         if let steps = HKQuantityType.quantityType(forIdentifier: .stepCount) { types.insert(steps) }
         if let rr = HKQuantityType.quantityType(forIdentifier: .respiratoryRate) { types.insert(rr) }
         if let sleep = HKCategoryType.categoryType(forIdentifier: .sleepAnalysis) { types.insert(sleep) }
+
+        // Extended — Body Measurements
+        if let wt = HKQuantityType.quantityType(forIdentifier: .bodyMass) { types.insert(wt) }
+        if let ht = HKQuantityType.quantityType(forIdentifier: .height) { types.insert(ht) }
+        if let bmi = HKQuantityType.quantityType(forIdentifier: .bodyMassIndex) { types.insert(bmi) }
+        if let bf = HKQuantityType.quantityType(forIdentifier: .bodyFatPercentage) { types.insert(bf) }
+        if let lbm = HKQuantityType.quantityType(forIdentifier: .leanBodyMass) { types.insert(lbm) }
+
+        // Extended — Vital Signs
+        if let temp = HKQuantityType.quantityType(forIdentifier: .bodyTemperature) { types.insert(temp) }
+        if let hrv = HKQuantityType.quantityType(forIdentifier: .heartRateVariabilitySDNN) { types.insert(hrv) }
+
+        // Extended — Metabolic
+        if let gl = HKQuantityType.quantityType(forIdentifier: .bloodGlucose) { types.insert(gl) }
+        if let vo2 = HKQuantityType.quantityType(forIdentifier: .vo2Max) { types.insert(vo2) }
+
+        // Extended — Activity
+        if let ae = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned) { types.insert(ae) }
+        if let ex = HKQuantityType.quantityType(forIdentifier: .appleExerciseTime) { types.insert(ex) }
+        if let dist = HKQuantityType.quantityType(forIdentifier: .distanceWalkingRunning) { types.insert(dist) }
+        if let fc = HKQuantityType.quantityType(forIdentifier: .flightsClimbed) { types.insert(fc) }
+
         return types
     }()
 
@@ -249,6 +327,73 @@ class HealthKitService: ObservableObject {
             dataPoints.append(HealthDataPoint(metric: .restingHeartRate, value: rhr, date: Date(), source: .healthkit))
         }
         self.recentDataPoints = dataPoints
+    }
+
+    // MARK: - Extended Vitals for Medical Profile
+
+    /// Fetch all vitals into a VitalsSnapshot for PatientMedicalProfile integration.
+    func fetchExtendedVitals() async -> VitalsSnapshot? {
+        guard let healthStore, isAvailable, isAuthorized else { return nil }
+
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        let mmHg = HKUnit.millimeterOfMercury()
+        let pct = HKUnit.percent()
+        let mgDL = HKUnit.gramUnit(with: .milli).unitDivided(by: HKUnit.literUnit(with: .deci))
+        let degF = HKUnit.degreeFahrenheit()
+        let ms = HKUnit.secondUnit(with: .milli)
+        let kg = HKUnit.gramUnit(with: .kilo)
+        let cm = HKUnit.meterUnit(with: .centi)
+        let kcal = HKUnit.kilocalorie()
+        let min = HKUnit.minute()
+
+        async let hr = fetchLatestQuantity(store: healthStore, identifier: .heartRate, unit: bpm)
+        async let rhr = fetchLatestQuantity(store: healthStore, identifier: .restingHeartRate, unit: bpm)
+        async let sys = fetchLatestQuantity(store: healthStore, identifier: .bloodPressureSystolic, unit: mmHg)
+        async let dia = fetchLatestQuantity(store: healthStore, identifier: .bloodPressureDiastolic, unit: mmHg)
+        async let spo2 = fetchLatestQuantity(store: healthStore, identifier: .oxygenSaturation, unit: pct)
+        async let gl = fetchLatestQuantity(store: healthStore, identifier: .bloodGlucose, unit: mgDL)
+        async let temp = fetchLatestQuantity(store: healthStore, identifier: .bodyTemperature, unit: degF)
+        async let rr = fetchLatestQuantity(store: healthStore, identifier: .respiratoryRate, unit: bpm)
+        async let hrv = fetchLatestQuantity(store: healthStore, identifier: .heartRateVariabilitySDNN, unit: ms)
+        async let wt = fetchLatestQuantity(store: healthStore, identifier: .bodyMass, unit: kg)
+        async let ht = fetchLatestQuantity(store: healthStore, identifier: .height, unit: cm)
+        async let bf = fetchLatestQuantity(store: healthStore, identifier: .bodyFatPercentage, unit: pct)
+        async let lbm = fetchLatestQuantity(store: healthStore, identifier: .leanBodyMass, unit: kg)
+        async let vo2 = fetchLatestQuantity(store: healthStore, identifier: .vo2Max, unit: HKUnit.literUnit(with: .milli).unitDivided(by: kg.unitDivided(by: min)))
+        async let ae = fetchLatestQuantity(store: healthStore, identifier: .activeEnergyBurned, unit: kcal)
+        async let ex = fetchLatestQuantity(store: healthStore, identifier: .appleExerciseTime, unit: min)
+        async let dist = fetchLatestQuantity(store: healthStore, identifier: .distanceWalkingRunning, unit: HKUnit.meter())
+        async let fc = fetchLatestQuantity(store: healthStore, identifier: .flightsClimbed, unit: HKUnit.count())
+        async let steps = fetchTodaySteps(store: healthStore)
+        async let sleep = fetchLastNightSleep(store: healthStore)
+
+        let snapshot = VitalsSnapshot(
+            heartRate: await hr,
+            restingHeartRate: await rhr,
+            bpSystolic: await sys,
+            bpDiastolic: await dia,
+            bloodOxygen: await spo2.map { $0 * 100 },
+            bloodGlucose: await gl,
+            bodyTemperature: await temp,
+            respiratoryRate: await rr,
+            hrv: await hrv,
+            atrialFibBurden: nil,
+            weight: await wt,
+            height: await ht,
+            bodyFatPct: await bf.map { $0 * 100 },
+            leanBodyMass: await lbm,
+            waistCircumference: nil,
+            vo2Max: await vo2,
+            steps: await steps,
+            sleepHours: await sleep,
+            activeEnergy: await ae,
+            exerciseMinutes: await ex,
+            distanceWalkRun: await dist.map { $0 / 1000 },
+            flightsClimbed: await fc,
+            dietaryEnergy: nil,
+            timestamp: Date()
+        )
+        return snapshot
     }
 
     // MARK: - Individual Fetch Helpers
