@@ -1,0 +1,10 @@
+// Shared app configuration
+// LocalSecrets.xcconfig is optional and ignored by git.
+
+SUPABASE_URL =
+SUPABASE_ANON_KEY =
+
+#include? "LocalSecrets.xcconfig"
+
+INFOPLIST_KEY_SUPABASE_URL = $(SUPABASE_URL)
+INFOPLIST_KEY_SUPABASE_ANON_KEY = $(SUPABASE_ANON_KEY)

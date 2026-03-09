@@ -16,12 +16,13 @@ struct DoctorSlotManagementView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedDay: Weekday = .monday
-    @State private var schedule: [Weekday: [TimeSlotEntry]] = DoctorSlotManagementView.defaultSchedule()
+    @State private var schedule: [Weekday: [TimeSlotEntry]] = [:]
     @State private var showAddSlot: Bool = false
     @State private var newSlotStart: String = "9:00 AM"
     @State private var newSlotEnd: String = "9:30 AM"
     @State private var isSaving: Bool = false
     @State private var showSaved: Bool = false
+    @State private var didLoadSchedule = false
 
     private let accentColor: Color = .teal
 
@@ -185,6 +186,12 @@ struct DoctorSlotManagementView: View {
             }
             .sheet(isPresented: $showAddSlot) {
                 addSlotSheet
+            }
+            .onAppear {
+                if !didLoadSchedule {
+                    didLoadSchedule = true
+                    schedule = loadDoctorSchedule()
+                }
             }
         }
     }
@@ -436,6 +443,28 @@ struct DoctorSlotManagementView: View {
             }
         }
         return sched
+    }
+
+    /// Load the doctor's saved availability, or fall back to defaults
+    private func loadDoctorSchedule() -> [Weekday: [TimeSlotEntry]] {
+        guard let doctorId = auth.currentUserId,
+              let doctor = dataStore.doctors.first(where: { $0.id == doctorId }),
+              let saved = doctor.availabilitySchedule, !saved.isEmpty else {
+            return Self.defaultSchedule()
+        }
+
+        var result: [Weekday: [TimeSlotEntry]] = [:]
+        for day in Weekday.allCases {
+            if let pairs = saved[day.rawValue] {
+                result[day] = pairs.compactMap { pair in
+                    guard pair.count == 2 else { return nil }
+                    return TimeSlotEntry(startTime: pair[0], endTime: pair[1], isBlocked: false)
+                }
+            } else {
+                result[day] = []
+            }
+        }
+        return result
     }
 }
 

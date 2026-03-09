@@ -34,8 +34,14 @@ struct DoctorFollowUpsView: View {
             .sorted { $0.scheduledDate > $1.scheduledDate }
     }
 
+    var embedded: Bool = false
+
     var body: some View {
-        NavigationStack {
+        if embedded { innerContent } else { NavigationStack { innerContent } }
+    }
+
+    @ViewBuilder
+    private var innerContent: some View {
             ZStack(alignment: .top) {
                 ScrollView {
                     VStack(spacing: 24) {
@@ -155,7 +161,6 @@ struct DoctorFollowUpsView: View {
             } message: {
                 Text("This will mark the follow-up as completed. The appointment will be moved to follow-up history.")
             }
-        }
     }
 
     // MARK: - Computed
@@ -597,6 +602,7 @@ struct FollowUpPatientRecordsSheet: View {
 
     private var patientLabTests: [HMSLabTest] {
         dataStore.labTestsForPatient(patientId)
+            .filter { $0.sendToDoctor }
             .sorted { $0.scheduledDate > $1.scheduledDate }
     }
 

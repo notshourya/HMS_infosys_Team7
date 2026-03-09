@@ -23,7 +23,8 @@ struct PrescriptionUploadView: View {
     @Environment(\.modelContext) private var modelContext
 
     let patient: HMSPatient
-    let appointment: HMSAppointment
+    var appointment: HMSAppointment? = nil
+    var initialMethod: UploadMethod? = nil
 
     /// Optional parent prescription when creating an amendment (versioning)
     var parentPrescription: HMSPrescription? = nil
@@ -132,6 +133,12 @@ struct PrescriptionUploadView: View {
                     .onChange(of: scannedImage) { _, newImage in
                         if newImage != nil { processScannedImage() }
                     }
+            }
+            .onAppear {
+                if let method = initialMethod {
+                    uploadMethod = method
+                    currentStep = .capture
+                }
             }
         }
     }
@@ -876,12 +883,12 @@ struct PrescriptionUploadView: View {
             // Create prescription record
             let prescription = HMSPrescription(
                 id: prescriptionId,
-                appointmentId: appointment.id,
-                doctorId: appointment.doctorId,
+                appointmentId: appointment?.id ?? UUID(),
+                doctorId: appointment?.doctorId ?? auth.currentUserId ?? UUID(),
                 patientId: patient.id,
                 version: version,
                 parentPrescriptionId: parentPrescription?.id,
-                encryptedPdfPath: "/prescriptions/\(appointment.id)/v\(version).enc",
+                encryptedPdfPath: "/prescriptions/\(appointment?.id.uuidString ?? prescriptionId.uuidString)/v\(version).enc",
                 encryptedStructuredData: Data(), // Would be real AES-256-GCM ciphertext
                 encryptedKeys: [:], // Would contain wrapped keys for patient + doctor
                 validUntil: Calendar.current.date(byAdding: .day, value: validityDays, to: Date()) ?? Date(),

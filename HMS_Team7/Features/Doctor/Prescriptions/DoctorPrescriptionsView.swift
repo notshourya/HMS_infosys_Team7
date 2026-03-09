@@ -32,8 +32,14 @@ struct DoctorPrescriptionsView: View {
         }
     }
 
+    var embedded: Bool = false
+
     var body: some View {
-        NavigationStack {
+        if embedded { innerContent } else { NavigationStack { innerContent } }
+    }
+
+    @ViewBuilder
+    private var innerContent: some View {
             ScrollView {
                 VStack(spacing: 20) {
                     // MARK: - Stats
@@ -126,7 +132,6 @@ struct DoctorPrescriptionsView: View {
             .sheet(item: $selectedPrescription) { rx in
                 PrescriptionVersionHistoryView(prescription: rx)
             }
-        }
     }
 
     @ViewBuilder
@@ -218,6 +223,7 @@ struct NewPrescriptionSheet: View {
 
     @State private var selectedPatient: HMSPatient?
     @State private var showScanner = false
+    @State private var showDigitalForm = false
 
     private let accentColor: Color = .teal
 
@@ -294,7 +300,7 @@ struct NewPrescriptionSheet: View {
                             }
 
                             Button {
-                                // Digital form
+                                showDigitalForm = true
                             } label: {
                                 HStack(spacing: 14) {
                                     Image(systemName: "rectangle.and.pencil.and.ellipsis")
@@ -340,6 +346,16 @@ struct NewPrescriptionSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showScanner) {
+                if let patient = selectedPatient {
+                    PrescriptionUploadView(patient: patient, initialMethod: .scan)
+                }
+            }
+            .sheet(isPresented: $showDigitalForm) {
+                if let patient = selectedPatient {
+                    PrescriptionUploadView(patient: patient, initialMethod: .digital)
                 }
             }
         }

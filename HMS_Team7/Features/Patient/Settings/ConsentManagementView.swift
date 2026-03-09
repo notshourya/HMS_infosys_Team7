@@ -24,8 +24,13 @@ struct ConsentManagementView: View {
     @State private var errorMessage: String?
     @State private var showSuccess = false
     @State private var successMessage = ""
+    @State private var processingRequestIDs: Set<UUID> = []
 
     private let accentColor: Color = .blue
+
+    private var currentPatientId: UUID {
+        auth.currentUserId ?? dataStore.currentPatient.id
+    }
 
     private var activeConsents: [ConsentGrant] {
         consentService.activeConsents.filter { $0.isActive }
@@ -33,6 +38,10 @@ struct ConsentManagementView: View {
 
     private var revokedConsents: [ConsentGrant] {
         consentService.activeConsents.filter { !$0.isActive }
+    }
+
+    private var pendingDoctorRequests: [MedicalHistoryAccessRequest] {
+        dataStore.pendingAccessRequests(for: currentPatientId)
     }
 
     var body: some View {
@@ -62,6 +71,11 @@ struct ConsentManagementView: View {
                         .animateOnAppear(delay: 0)
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("E2E Encrypted Access. Your data is encrypted end-to-end. Granting consent wraps your keys for the doctor's access. Revoking deletes their keys immediately.")
+
+                        if !pendingDoctorRequests.isEmpty {
+                            doctorRequestsSection
+                                .animateOnAppear(delay: 0.03)
+                        }
 
                         // MARK: - Active Consents
                         VStack(alignment: .leading, spacing: 12) {
@@ -213,7 +227,27 @@ struct ConsentManagementView: View {
                 Text("This doctor will immediately lose access to your encrypted data. This action is logged in the audit trail.")
             }
             .task {
-                await consentService.loadConsents(for: auth.currentUserId ?? UUID())
+                await consentService.loadConsents(for: currentPatientId)
+            }
+        }
+    }
+
+    private var doctorRequestsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                SectionHeader(title: "Doctor Requests", icon: "envelope.badge.fill")
+                Spacer()
+                Text("\(pendingDoctorRequests.count)")
+                    .font(.caption.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(.orange.gradient, in: .capsule)
+            }
+            .padding(.horizontal, 20)
+
+            ForEach(pendingDoctorRequests) { request in
+                doctorRequestCard(request)
             }
         }
     }
@@ -347,6 +381,99 @@ struct ConsentManagementView: View {
         }
     }
 
+    @ViewBuilder
+    private func doctorRequestCard(_ request: MedicalHistoryAccessRequest) -> some View {
+        let doctor = dataStore.doctor(for: request.doctorId)
+        let department = doctor.flatMap { dataStore.department(for: $0.departmentId) }
+        let isProcessing = processingRequestIDs.contains(request.id)
+
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                ProfileAvatarView(initials: doctor?.initials ?? "?", size: 44, color: .orange)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Dr. \(doctor?.name ?? "Unknown")")
+                        .font(.headline)
+                    if let department {
+                        Text(department.name)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("Requested \(request.requestedAt.relativeDateString)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "clock.badge.questionmark.fill")
+                    .foregroundStyle(.orange.gradient)
+                    .font(.title3)
+            }
+            .padding(16)
+
+            if let reason = request.reason, !reason.isEmpty {
+                Divider()
+                Text(reason)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+            }
+
+            Divider()
+            HStack(spacing: 8) {
+                ForEach(request.scopes, id: \.rawValue) { scope in
+                    scopeBadge(scope, isActive: true)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
+            Divider()
+            HStack(spacing: 10) {
+                Button(role: .destructive) {
+                    rejectDoctorRequest(request)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "xmark.circle.fill")
+                        Text("Reject")
+                    }
+                    .font(.caption.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                }
+                .buttonStyle(.bordered)
+                .tint(.red)
+                .disabled(isProcessing)
+
+                Button {
+                    approveDoctorRequest(request)
+                } label: {
+                    HStack(spacing: 6) {
+                        if isProcessing {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(.white)
+                        } else {
+                            Image(systemName: "checkmark.shield.fill")
+                        }
+                        Text(isProcessing ? "Approving..." : "Approve")
+                    }
+                    .font(.caption.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
+                .disabled(isProcessing)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .glassCard()
+        .padding(.horizontal, 20)
+    }
+
     // MARK: - Actions
 
     private func revokeAccess(_ consent: ConsentGrant) {
@@ -354,9 +481,10 @@ struct ConsentManagementView: View {
             do {
                 try await consentService.revokeConsent(
                     consentId: consent.id,
-                    patientId: auth.currentUserId ?? UUID(),
+                    patientId: currentPatientId,
                     doctorId: consent.doctorId
                 )
+                dataStore.revokeLocalConsent(consent.id)
                 HapticService.warning()
                 showSuccessBanner("Access revoked successfully")
             } catch {
@@ -364,6 +492,59 @@ struct ConsentManagementView: View {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+
+    private func approveDoctorRequest(_ request: MedicalHistoryAccessRequest) {
+        guard !processingRequestIDs.contains(request.id) else { return }
+        processingRequestIDs.insert(request.id)
+
+        Task {
+            defer { processingRequestIDs.remove(request.id) }
+            do {
+                let existing = dataStore.activeConsent(patientId: request.patientId, doctorId: request.doctorId)
+                let mergedScopes: [ConsentScope]
+                if let existing, existing.level == .fullAccess {
+                    mergedScopes = ConsentScope.allCases
+                } else {
+                    let baseScopes = existing?.scope ?? []
+                    mergedScopes = ConsentScope.allCases.filter { Set(baseScopes + request.scopes).contains($0) }
+                }
+
+                if existing == nil {
+                    do {
+                        try await consentService.grantConsent(
+                            patientId: request.patientId,
+                            doctorId: request.doctorId,
+                            scopes: mergedScopes
+                        )
+                    } catch ConsentError.alreadyGranted {
+                        // Backend already has an active grant; continue local resolution.
+                    }
+                }
+
+                dataStore.resolveMedicalHistoryRequest(
+                    request.id,
+                    approved: true,
+                    responseNote: "Approved by patient"
+                )
+                showSuccessBanner("Access request approved")
+            } catch {
+                HapticService.error()
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func rejectDoctorRequest(_ request: MedicalHistoryAccessRequest) {
+        guard !processingRequestIDs.contains(request.id) else { return }
+        processingRequestIDs.insert(request.id)
+        dataStore.resolveMedicalHistoryRequest(
+            request.id,
+            approved: false,
+            responseNote: "Rejected by patient"
+        )
+        processingRequestIDs.remove(request.id)
+        showSuccessBanner("Request declined")
     }
 
     private func showSuccessBanner(_ message: String) {
@@ -588,10 +769,17 @@ struct GrantConsentSheet: View {
 
         Task {
             do {
+                let patientId = auth.currentUserId ?? dataStore.currentPatient.id
                 try await consentService.grantConsent(
-                    patientId: auth.currentUserId ?? UUID(),
+                    patientId: patientId,
                     doctorId: doctor.id,
                     scopes: Array(selectedScopes)
+                )
+                dataStore.upsertLocalConsentGrant(
+                    patientId: patientId,
+                    doctorId: doctor.id,
+                    scopes: Array(selectedScopes),
+                    level: .selected
                 )
                 withAnimation(.spring(response: 0.4)) {
                     isSaved = true
@@ -836,10 +1024,17 @@ struct EmergencyAccessSheet: View {
 
         Task {
             do {
+                let patientId = auth.currentUserId ?? dataStore.currentPatient.id
                 try await consentService.grantEmergencyAccess(
-                    patientId: auth.currentUserId ?? UUID(),
+                    patientId: patientId,
                     doctorId: doctor.id,
                     durationHours: durationHours
+                )
+                dataStore.upsertLocalConsentGrant(
+                    patientId: patientId,
+                    doctorId: doctor.id,
+                    scopes: ConsentScope.allCases,
+                    level: .fullAccess
                 )
                 withAnimation(.spring(response: 0.4)) {
                     isSaved = true

@@ -22,7 +22,7 @@ struct AppUser: Codable, Identifiable, Sendable {
 
 // MARK: - Patient
 
-struct HMSPatient: Codable, Identifiable, Sendable {
+struct HMSPatient: Codable, Identifiable, Sendable, Hashable {
     let id: UUID
     var name: String
     var dob: Date
@@ -111,7 +111,7 @@ struct ConsentGrant: Codable, Identifiable, Sendable {
     var doctorId: UUID
     var appointmentId: UUID?
     var level: ConsentLevel
-    var scope: [ConsentScope]       // only used when level == .selected
+    var scope: [ConsentScope]
     var grantedAt: Date
     var revokedAt: Date?
     var isActive: Bool
