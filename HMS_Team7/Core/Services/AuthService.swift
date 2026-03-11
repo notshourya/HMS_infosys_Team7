@@ -382,25 +382,115 @@ class AuthService: ObservableObject {
     // MARK: - Social Sign Up (Google — Patient only)
 
     func signUpWithGoogle() async throws {
-        // In production: Google Sign-In SDK → Supabase signUp with idToken
-        try await Task.sleep(nanoseconds: 1_200_000_000)
+        logSupabaseConfigSnapshot("patient-google-signup")
+        guard SupabaseConfig.isConfigured else {
+            Logger.auth.error("[SupabaseConfig] Missing URL/ANON for Google sign-up.")
+            throw AuthError.supabaseNotConfigured
+        }
 
-        let authId = UUID()
-        let userId = UUID()
+        let fallbackRedirectURL = URL(string: "hms-team7://auth/callback")!
+        let redirectURL = SupabaseConfig.oauthRedirectURL ?? fallbackRedirectURL
+        guard let callbackScheme = redirectURL.scheme else {
+            Logger.auth.error("[SupabaseConfig] Invalid OAuth redirect URL for sign-up: \(redirectURL.absoluteString, privacy: .public)")
+            throw AuthError.supabaseNotConfigured
+        }
 
-        self.currentAuthId = authId
-        self.currentUserEmail = "newpatient@gmail.com"
-        self.currentUserName = "New Patient"
-        self.currentUserId = userId
+        Logger.auth.info("[SupabaseAuth] Starting Google OAuth for sign-up. redirect=\(redirectURL.absoluteString, privacy: .public)")
+
+        let session: SupabaseAuthSession
+        do {
+            let authorizeURL = try await supabaseAuth.googleAuthorizeURL(redirectTo: redirectURL)
+            let callbackURL = try await beginWebAuthSession(url: authorizeURL, callbackScheme: callbackScheme)
+            session = try await supabaseAuth.completeOAuthSignIn(from: callbackURL)
+        } catch let e as SupabaseAuthClientError {
+            Logger.auth.error("[SupabaseAuth] Google sign-up failed in auth client: \(e.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        } catch {
+            Logger.auth.error("[SupabaseAuth] Google sign-up failed: \(error.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        }
+
+        let displayName = session.fullName
+            ?? session.email.components(separatedBy: "@").first?.capitalized
+            ?? "Patient"
+
+        // If profile exists, it must still be patient role.
+        let existingProfile: SupabaseProfileRecord?
+        do {
+            existingProfile = try await supabaseAuth.fetchProfile(accessToken: session.accessToken, authId: session.userId)
+        } catch let e as SupabaseAuthClientError {
+            Logger.auth.error("[SupabaseAuth] Sign-up profile fetch failed: \(e.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        } catch {
+            Logger.auth.error("[SupabaseAuth] Sign-up profile fetch failed: \(error.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        }
+
+        if let existingRole = existingProfile?.role?.lowercased(),
+           existingRole != UserRole.patient.rawValue {
+            throw AuthError.staffMustUsePasswordLogin
+        }
+
+        // Existing onboarded patient should skip onboarding and proceed to dashboard.
+        if let existingProfile, (existingProfile.isOnboarded ?? false) {
+            self.currentAuthId = session.userId
+            self.currentUserId = existingProfile.id
+            self.currentAccessToken = session.accessToken
+            self.currentUserEmail = session.email
+            self.currentUserName = displayName
+            self.userRole = .patient
+            self.isNewRegistration = false
+
+            if let crypto = cryptoService {
+                do { try await crypto.loadKeys() }
+                catch { Logger.auth.warning("No local keys found.") }
+            }
+
+            applySignedInState(
+                authId: session.userId,
+                email: session.email,
+                displayName: displayName,
+                role: .patient,
+                isNewRegistration: false,
+                userIdOverride: existingProfile.id,
+                accessToken: session.accessToken
+            )
+            return
+        }
+
+        // Bootstrap patient records so onboarding has DB row targets.
+        let profile: SupabaseProfileRecord
+        do {
+            if let existingProfile {
+                profile = existingProfile
+            } else {
+                profile = try await supabaseAuth.createPatientProfile(
+                    accessToken: session.accessToken,
+                    authId: session.userId,
+                    email: session.email,
+                    fullName: displayName
+                )
+            }
+            try await supabaseAuth.ensurePatientAccount(accessToken: session.accessToken, authId: session.userId)
+        } catch let e as SupabaseAuthClientError {
+            Logger.auth.error("[SupabaseAuth] Failed to bootstrap sign-up patient records: \(e.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        } catch {
+            Logger.auth.error("[SupabaseAuth] Failed to bootstrap sign-up patient records: \(error.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        }
+
+        self.currentAuthId = session.userId
+        self.currentUserId = profile.id
+        self.currentAccessToken = session.accessToken
+        self.currentUserEmail = session.email
+        self.currentUserName = displayName
         self.userRole = .patient
         self.isNewRegistration = true
 
         // Pre-fill onboarding data from Google profile
-        self.onboardingData.fullName = "New Patient"
-        self.onboardingData.email = "newpatient@gmail.com"
-
-        // Note: Account creation deferred to after onboarding completes
-        // so we can include the user's personal + medical details
+        self.onboardingData.fullName = displayName
+        self.onboardingData.email = session.email
     }
 
     // MARK: - Social Sign Up (Apple — Patient only)
