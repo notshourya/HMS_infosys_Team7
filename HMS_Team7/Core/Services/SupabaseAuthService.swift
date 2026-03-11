@@ -208,7 +208,7 @@ actor SupabaseAuthService {
         )
         components?.queryItems = [
             URLQueryItem(name: "id", value: "eq.\(authId.uuidString.lowercased())"),
-            URLQueryItem(name: "select", value: "id,email,role,full_name,is_onboarded"),
+            URLQueryItem(name: "select", value: "id,email,role,full_name,is_onboarded,is_active"),
             URLQueryItem(name: "limit", value: "1")
         ]
 
@@ -326,7 +326,14 @@ actor SupabaseAuthService {
         request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("resolution=merge-duplicates", forHTTPHeaderField: "Prefer")
-        request.httpBody = try JSONEncoder().encode(CreatePatientAccountPayload(userId: authId.uuidString.lowercased()))
+        request.httpBody = try JSONEncoder().encode(
+            CreatePatientAccountPayload(
+                userId: authId.uuidString.lowercased(),
+                dob: nil,
+                gender: nil,
+                emergencyContact: nil
+            )
+        )
 
         let (_, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
@@ -558,6 +565,7 @@ struct SupabaseProfileRecord: Decodable {
     let role: String?
     let fullName: String?
     let isOnboarded: Bool?
+    let isActive: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -565,6 +573,7 @@ struct SupabaseProfileRecord: Decodable {
         case role
         case fullName = "full_name"
         case isOnboarded = "is_onboarded"
+        case isActive = "is_active"
     }
 }
 

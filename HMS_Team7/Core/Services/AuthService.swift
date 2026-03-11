@@ -132,17 +132,38 @@ class AuthService: ObservableObject {
         }
 
         let authId = session.userId
-        let defaultName = session.email.components(separatedBy: "@").first?.capitalized ?? "User"
-
-        // Attempt to resolve role from app user table. If present, enforce role match.
-        if let db = database,
-           let appUser = try await db.fetchUser(authId: authId) {
-            guard appUser.role == role else {
-                throw AuthError.roleMismatch
+        let profile: SupabaseProfileRecord
+        do {
+            guard let fetched = try await supabaseAuth.fetchProfile(
+                accessToken: session.accessToken,
+                authId: authId
+            ) else {
+                throw AuthError.accountNotProvisioned
             }
-            self.currentAppUser = appUser
-            self.currentUserId = appUser.id
+            profile = fetched
+        } catch let authError as AuthError {
+            throw authError
+        } catch let e as SupabaseAuthClientError {
+            Logger.auth.error("[SupabaseAuth] Staff profile fetch failed: \(e.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        } catch {
+            Logger.auth.error("[SupabaseAuth] Staff profile fetch failed: \(error.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
         }
+
+        guard profile.isActive ?? true else { throw AuthError.accountDisabled }
+        guard let profileRoleRaw = profile.role,
+              let profileRole = UserRole(rawValue: profileRoleRaw),
+              profileRole != .patient else {
+            throw AuthError.accountNotProvisioned
+        }
+        guard profileRole == role else { throw AuthError.roleMismatch }
+
+        self.currentAppUser = nil
+        self.currentUserId = profile.id
+        let defaultName = profile.fullName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? (profile.fullName ?? "")
+            : session.email.components(separatedBy: "@").first?.capitalized ?? "User"
 
         if let crypto = cryptoService {
             do {
@@ -156,7 +177,8 @@ class AuthService: ObservableObject {
             authId: authId,
             email: session.email,
             displayName: defaultName,
-            role: role,
+            role: profileRole,
+            userIdOverride: profile.id,
             accessToken: session.accessToken
         )
     }

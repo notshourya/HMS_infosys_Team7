@@ -295,6 +295,8 @@ enum AuthError: Error, LocalizedError {
     case patientMustUseSocialLogin
     case staffMustUsePasswordLogin
     case roleMismatch
+    case accountNotProvisioned
+    case accountDisabled
     case supabaseNotConfigured
     case unknown
 
@@ -308,6 +310,8 @@ enum AuthError: Error, LocalizedError {
         case .patientMustUseSocialLogin: "Patients must use Google or Apple sign-in."
         case .staffMustUsePasswordLogin: "Staff, lab, pharmacy, and admin must use email/password login."
         case .roleMismatch: "Your account role does not match the selected role."
+        case .accountNotProvisioned: "Your staff account is not provisioned yet. Contact admin."
+        case .accountDisabled: "Your account is disabled. Contact admin."
         case .supabaseNotConfigured: "Supabase is not configured in this build."
         case .unknown: "An unknown error occurred."
         }
