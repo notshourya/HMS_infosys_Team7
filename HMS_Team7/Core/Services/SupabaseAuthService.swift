@@ -1,0 +1,635 @@
+//
+//  SupabaseAuthService.swift
+//  HMS
+//
+//  Minimal Supabase Auth REST client used by AuthService.
+//  Uses GoTrue endpoint: /auth/v1/token?grant_type=password
+//
+
+import Foundation
+import os
+
+struct SupabaseAuthSession: Sendable {
+    let userId: UUID
+    let email: String
+    let fullName: String?
+    let accessToken: String
+    let refreshToken: String?
+}
+
+enum SupabaseAuthClientError: Error, LocalizedError {
+    case notConfigured
+    case invalidOAuthRedirect
+    case invalidResponse
+    case unauthorized
+    case decodeFailed
+    case network(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notConfigured:
+            return "Supabase is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY in LocalSecrets.xcconfig."
+        case .invalidOAuthRedirect:
+            return "Supabase OAuth redirect URL is missing or invalid."
+        case .invalidResponse:
+            return "Supabase returned an invalid response."
+        case .unauthorized:
+            return "Invalid email or password."
+        case .decodeFailed:
+            return "Failed to decode Supabase auth response."
+        case .network(let message):
+            return message
+        }
+    }
+}
+
+actor SupabaseAuthService {
+    static let shared = SupabaseAuthService()
+
+    private init() {}
+
+    func signInWithPassword(email: String, password: String) async throws -> SupabaseAuthSession {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            Logger.auth.error("[SupabaseAuthService] signInWithPassword not configured. \(SupabaseConfig.debugSummary, privacy: .public)")
+            throw SupabaseAuthClientError.notConfigured
+        }
+
+        let endpoint = baseURL
+            .appendingPathComponent("auth")
+            .appendingPathComponent("v1")
+            .appendingPathComponent("token")
+
+        var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "grant_type", value: "password")]
+
+        guard let url = components?.url else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(SupabaseConfig.anonKey)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONEncoder().encode(SignInPayload(email: email, password: password))
+
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw SupabaseAuthClientError.network(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        if http.statusCode == 400 || http.statusCode == 401 {
+            throw SupabaseAuthClientError.unauthorized
+        }
+
+        guard (200...299).contains(http.statusCode) else {
+            let message = (try? JSONDecoder().decode(SupabaseErrorResponse.self, from: data).errorDescription)
+                ?? "Supabase auth failed (HTTP \(http.statusCode))."
+            throw SupabaseAuthClientError.network(message)
+        }
+
+        let decoded: TokenResponse
+        do {
+            decoded = try JSONDecoder().decode(TokenResponse.self, from: data)
+        } catch {
+            throw SupabaseAuthClientError.decodeFailed
+        }
+
+        guard let userId = UUID(uuidString: decoded.user.id) else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        return SupabaseAuthSession(
+            userId: userId,
+            email: decoded.user.email,
+            fullName: nil,
+            accessToken: decoded.accessToken,
+            refreshToken: decoded.refreshToken
+        )
+    }
+
+    func googleAuthorizeURL(redirectTo: URL) throws -> URL {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            Logger.auth.error("[SupabaseAuthService] googleAuthorizeURL not configured. \(SupabaseConfig.debugSummary, privacy: .public)")
+            throw SupabaseAuthClientError.notConfigured
+        }
+
+        let endpoint = baseURL
+            .appendingPathComponent("auth")
+            .appendingPathComponent("v1")
+            .appendingPathComponent("authorize")
+
+        var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
+        components?.queryItems = [
+            URLQueryItem(name: "provider", value: "google"),
+            URLQueryItem(name: "redirect_to", value: redirectTo.absoluteString),
+            URLQueryItem(name: "flow_type", value: "implicit"),
+            URLQueryItem(name: "prompt", value: "select_account"),
+            URLQueryItem(name: "scope", value: "email profile")
+        ]
+
+        guard let url = components?.url else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+        return url
+    }
+
+    func completeOAuthSignIn(from callbackURL: URL) async throws -> SupabaseAuthSession {
+        let params = parseOAuthParams(from: callbackURL)
+        guard let accessToken = params["access_token"], !accessToken.isEmpty else {
+            Logger.auth.error("[SupabaseAuthService] OAuth callback missing access_token.")
+            throw SupabaseAuthClientError.invalidResponse
+        }
+        Logger.auth.info("[SupabaseAuthService] OAuth callback parsed. tokenLen=\(accessToken.count, privacy: .public)")
+
+        let user = try await fetchCurrentUser(accessToken: accessToken)
+        guard let userId = UUID(uuidString: user.id) else {
+            Logger.auth.error("[SupabaseAuthService] OAuth user id is not a UUID: \(user.id, privacy: .public)")
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        return SupabaseAuthSession(
+            userId: userId,
+            email: user.email ?? "",
+            fullName: user.userMetadata?.fullName ?? user.userMetadata?.name,
+            accessToken: accessToken,
+            refreshToken: params["refresh_token"]
+        )
+    }
+
+    func fetchCurrentUser(accessToken: String) async throws -> SupabaseOAuthUser {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            Logger.auth.error("[SupabaseAuthService] fetchCurrentUser not configured. \(SupabaseConfig.debugSummary, privacy: .public)")
+            throw SupabaseAuthClientError.notConfigured
+        }
+
+        let endpoint = baseURL
+            .appendingPathComponent("auth")
+            .appendingPathComponent("v1")
+            .appendingPathComponent("user")
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "GET"
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            Logger.auth.error("[SupabaseAuthService] /auth/v1/user invalid response type.")
+            throw SupabaseAuthClientError.invalidResponse
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let message = String(data: data, encoding: .utf8) ?? "<non-utf8>"
+            Logger.auth.error("[SupabaseAuthService] /auth/v1/user failed HTTP \(http.statusCode, privacy: .public). body=\(message, privacy: .public)")
+            throw SupabaseAuthClientError.unauthorized
+        }
+        do {
+            return try JSONDecoder().decode(SupabaseOAuthUser.self, from: data)
+        } catch {
+            throw SupabaseAuthClientError.decodeFailed
+        }
+    }
+
+    func fetchProfile(accessToken: String, authId: UUID) async throws -> SupabaseProfileRecord? {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            Logger.auth.error("[SupabaseAuthService] fetchProfile not configured. \(SupabaseConfig.debugSummary, privacy: .public)")
+            throw SupabaseAuthClientError.notConfigured
+        }
+
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("rest").appendingPathComponent("v1").appendingPathComponent("profiles"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [
+            URLQueryItem(name: "id", value: "eq.\(authId.uuidString.lowercased())"),
+            URLQueryItem(name: "select", value: "id,email,role,full_name,is_onboarded"),
+            URLQueryItem(name: "limit", value: "1")
+        ]
+
+        guard let url = components?.url else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            Logger.auth.error("[SupabaseAuthService] /rest/v1/profiles invalid response type.")
+            throw SupabaseAuthClientError.invalidResponse
+        }
+        guard (200...299).contains(http.statusCode) else {
+            if http.statusCode == 404 { return nil }
+            let message = String(data: data, encoding: .utf8) ?? "<non-utf8>"
+            Logger.auth.error("[SupabaseAuthService] /rest/v1/profiles failed HTTP \(http.statusCode, privacy: .public). body=\(message, privacy: .public)")
+            throw SupabaseAuthClientError.network("Failed to fetch profile (HTTP \(http.statusCode)).")
+        }
+
+        do {
+            let profiles = try JSONDecoder().decode([SupabaseProfileRecord].self, from: data)
+            Logger.auth.info("[SupabaseAuthService] /rest/v1/profiles success. matched=\(profiles.count, privacy: .public)")
+            return profiles.first
+        } catch {
+            Logger.auth.error("[SupabaseAuthService] /rest/v1/profiles decode failed: \(error.localizedDescription, privacy: .public)")
+            throw SupabaseAuthClientError.decodeFailed
+        }
+    }
+
+    func createPatientProfile(
+        accessToken: String,
+        authId: UUID,
+        email: String,
+        fullName: String?
+    ) async throws -> SupabaseProfileRecord {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            throw SupabaseAuthClientError.notConfigured
+        }
+
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("rest").appendingPathComponent("v1").appendingPathComponent("profiles"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [
+            URLQueryItem(name: "on_conflict", value: "id"),
+            URLQueryItem(name: "select", value: "id,email,role,full_name,is_onboarded")
+        ]
+
+        guard let url = components?.url else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("resolution=merge-duplicates,return=representation", forHTTPHeaderField: "Prefer")
+
+        let payload = CreateProfilePayload(
+            id: authId.uuidString.lowercased(),
+            email: email,
+            role: "patient",
+            fullName: fullName,
+            phone: nil,
+            isOnboarded: false,
+            isActive: true
+        )
+        request.httpBody = try JSONEncoder().encode(payload)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let body = String(data: data, encoding: .utf8) ?? "<non-utf8>"
+            Logger.auth.error("[SupabaseAuthService] createPatientProfile failed HTTP \(status, privacy: .public). body=\(body, privacy: .public)")
+            throw SupabaseAuthClientError.network("Failed to create patient profile.")
+        }
+
+        if let asArray = try? JSONDecoder().decode([SupabaseProfileRecord].self, from: data),
+           let first = asArray.first {
+            return first
+        }
+        if let asObject = try? JSONDecoder().decode(SupabaseProfileRecord.self, from: data) {
+            return asObject
+        }
+
+        throw SupabaseAuthClientError.decodeFailed
+    }
+
+    func ensurePatientAccount(accessToken: String, authId: UUID) async throws {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            throw SupabaseAuthClientError.notConfigured
+        }
+
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("rest").appendingPathComponent("v1").appendingPathComponent("patient_accounts"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "on_conflict", value: "user_id")]
+
+        guard let url = components?.url else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("resolution=merge-duplicates", forHTTPHeaderField: "Prefer")
+        request.httpBody = try JSONEncoder().encode(CreatePatientAccountPayload(userId: authId.uuidString.lowercased()))
+
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            Logger.auth.error("[SupabaseAuthService] ensurePatientAccount failed HTTP \(status, privacy: .public).")
+            throw SupabaseAuthClientError.network("Failed to create patient account.")
+        }
+    }
+
+    func submitPatientOnboarding(
+        accessToken: String,
+        authId: UUID,
+        email: String,
+        data: OnboardingData
+    ) async throws {
+        try await upsertProfileOnboarding(accessToken: accessToken, authId: authId, email: email, data: data)
+        try await upsertPatientAccountOnboarding(accessToken: accessToken, authId: authId, data: data)
+    }
+
+    private func upsertProfileOnboarding(
+        accessToken: String,
+        authId: UUID,
+        email: String,
+        data: OnboardingData
+    ) async throws {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            throw SupabaseAuthClientError.notConfigured
+        }
+
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("rest").appendingPathComponent("v1").appendingPathComponent("profiles"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [
+            URLQueryItem(name: "on_conflict", value: "id"),
+            URLQueryItem(name: "select", value: "id")
+        ]
+
+        guard let url = components?.url else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("resolution=merge-duplicates,return=representation", forHTTPHeaderField: "Prefer")
+        request.httpBody = try JSONEncoder().encode(CreateProfilePayload(
+            id: authId.uuidString.lowercased(),
+            email: email,
+            role: "patient",
+            fullName: data.fullName,
+            phone: data.phoneNumber.isEmpty ? nil : data.phoneNumber,
+            isOnboarded: true,
+            isActive: true
+        ))
+
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            Logger.auth.error("[SupabaseAuthService] upsertProfileOnboarding failed HTTP \(status, privacy: .public).")
+            throw SupabaseAuthClientError.network("Failed to update patient profile.")
+        }
+    }
+
+    private func upsertPatientAccountOnboarding(
+        accessToken: String,
+        authId: UUID,
+        data: OnboardingData
+    ) async throws {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            throw SupabaseAuthClientError.notConfigured
+        }
+
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("rest").appendingPathComponent("v1").appendingPathComponent("patient_accounts"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "on_conflict", value: "user_id")]
+
+        guard let url = components?.url else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("resolution=merge-duplicates", forHTTPHeaderField: "Prefer")
+
+        // Rich payload with full onboarding fields.
+        let emergencyCombined = [data.emergencyContactName, data.emergencyContactPhone]
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .joined(separator: " | ")
+        let richPayload = RichPatientAccountPayload(
+            userId: authId.uuidString.lowercased(),
+            dob: Self.dateOnlyString(from: data.dateOfBirth),
+            gender: data.gender,
+            emergencyContact: emergencyCombined.isEmpty ? nil : emergencyCombined,
+            emergencyContactName: data.emergencyContactName.isEmpty ? nil : data.emergencyContactName,
+            emergencyContactPhone: data.emergencyContactPhone.isEmpty ? nil : data.emergencyContactPhone,
+            bloodType: data.bloodType,
+            heightCm: Double(data.height),
+            weightKg: Double(data.weight),
+            allergies: data.allergies,
+            existingConditions: data.existingConditions,
+            currentMedications: data.currentMedications,
+            hasUploadedRecords: data.hasUploadedRecords
+        )
+
+        request.httpBody = try JSONEncoder().encode(richPayload)
+        var (responseData, response) = try await URLSession.shared.data(for: request)
+        var status = (response as? HTTPURLResponse)?.statusCode ?? -1
+
+        // Fallback for minimal schemas that do not yet have extended columns.
+        if !(200...299).contains(status) {
+            Logger.auth.warning("[SupabaseAuthService] Rich onboarding payload failed (HTTP \(status, privacy: .public)); retrying with minimal patient_accounts schema.")
+            let minimalPayload = CreatePatientAccountPayload(
+                userId: authId.uuidString.lowercased(),
+                dob: Self.dateOnlyString(from: data.dateOfBirth),
+                gender: data.gender,
+                emergencyContact: emergencyCombined.isEmpty ? nil : emergencyCombined
+            )
+            request.httpBody = try JSONEncoder().encode(minimalPayload)
+            (responseData, response) = try await URLSession.shared.data(for: request)
+            status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        }
+
+        guard (200...299).contains(status) else {
+            let body = String(data: responseData, encoding: .utf8) ?? "<non-utf8>"
+            Logger.auth.error("[SupabaseAuthService] upsertPatientAccountOnboarding failed HTTP \(status, privacy: .public). body=\(body, privacy: .public)")
+            throw SupabaseAuthClientError.network("Failed to update patient onboarding details.")
+        }
+    }
+
+    private static func dateOnlyString(from date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
+    private func parseOAuthParams(from callbackURL: URL) -> [String: String] {
+        var merged: [String: String] = [:]
+
+        if let components = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false),
+           let queryItems = components.queryItems {
+            for item in queryItems {
+                if let value = item.value {
+                    merged[item.name] = value
+                }
+            }
+        }
+
+        if let fragment = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)?.fragment {
+            let pairs = fragment.split(separator: "&")
+            for pair in pairs {
+                let pieces = pair.split(separator: "=", maxSplits: 1).map(String.init)
+                guard let key = pieces.first else { continue }
+                let value = pieces.count > 1 ? pieces[1].removingPercentEncoding ?? pieces[1] : ""
+                merged[key] = value
+            }
+        }
+
+        return merged
+    }
+}
+
+private struct SignInPayload: Encodable {
+    let email: String
+    let password: String
+}
+
+private struct TokenResponse: Decodable {
+    let accessToken: String
+    let refreshToken: String?
+    let user: UserResponse
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token"
+        case refreshToken = "refresh_token"
+        case user
+    }
+}
+
+private struct UserResponse: Decodable {
+    let id: String
+    let email: String
+}
+
+private struct SupabaseErrorResponse: Decodable {
+    let message: String?
+    let error: String?
+
+    var errorDescription: String {
+        message ?? error ?? "Supabase auth request failed."
+    }
+}
+
+struct SupabaseOAuthUser: Decodable {
+    let id: String
+    let email: String?
+    let userMetadata: SupabaseOAuthUserMetadata?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case email
+        case userMetadata = "user_metadata"
+    }
+}
+
+struct SupabaseOAuthUserMetadata: Decodable {
+    let fullName: String?
+    let name: String?
+
+    enum CodingKeys: String, CodingKey {
+        case fullName = "full_name"
+        case name
+    }
+}
+
+struct SupabaseProfileRecord: Decodable {
+    let id: UUID
+    let email: String?
+    let role: String?
+    let fullName: String?
+    let isOnboarded: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case email
+        case role
+        case fullName = "full_name"
+        case isOnboarded = "is_onboarded"
+    }
+}
+
+private struct CreateProfilePayload: Encodable {
+    let id: String
+    let email: String
+    let role: String
+    let fullName: String?
+    let phone: String?
+    let isOnboarded: Bool
+    let isActive: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case email
+        case role
+        case fullName = "full_name"
+        case phone
+        case isOnboarded = "is_onboarded"
+        case isActive = "is_active"
+    }
+}
+
+private struct CreatePatientAccountPayload: Encodable {
+    let userId: String
+    let dob: String?
+    let gender: String?
+    let emergencyContact: String?
+
+    enum CodingKeys: String, CodingKey {
+        case userId = "user_id"
+        case dob
+        case gender
+        case emergencyContact = "emergency_contact"
+    }
+}
+
+private struct RichPatientAccountPayload: Encodable {
+    let userId: String
+    let dob: String?
+    let gender: String?
+    let emergencyContact: String?
+    let emergencyContactName: String?
+    let emergencyContactPhone: String?
+    let bloodType: String?
+    let heightCm: Double?
+    let weightKg: Double?
+    let allergies: [String]
+    let existingConditions: [String]
+    let currentMedications: [String]
+    let hasUploadedRecords: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case userId = "user_id"
+        case dob
+        case gender
+        case emergencyContact = "emergency_contact"
+        case emergencyContactName = "emergency_contact_name"
+        case emergencyContactPhone = "emergency_contact_phone"
+        case bloodType = "blood_type"
+        case heightCm = "height_cm"
+        case weightKg = "weight_kg"
+        case allergies
+        case existingConditions = "existing_conditions"
+        case currentMedications = "current_medications"
+        case hasUploadedRecords = "has_uploaded_records"
+    }
+}

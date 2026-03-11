@@ -292,6 +292,10 @@ enum AuthError: Error, LocalizedError {
     case passwordMismatch
     case weakPassword
     case networkError
+    case patientMustUseSocialLogin
+    case staffMustUsePasswordLogin
+    case roleMismatch
+    case supabaseNotConfigured
     case unknown
 
     var errorDescription: String? {
@@ -301,6 +305,10 @@ enum AuthError: Error, LocalizedError {
         case .passwordMismatch: "Passwords do not match."
         case .weakPassword: "Password must be at least 8 characters."
         case .networkError: "Network unavailable. Please try again."
+        case .patientMustUseSocialLogin: "Patients must use Google or Apple sign-in."
+        case .staffMustUsePasswordLogin: "Staff, lab, pharmacy, and admin must use email/password login."
+        case .roleMismatch: "Your account role does not match the selected role."
+        case .supabaseNotConfigured: "Supabase is not configured in this build."
         case .unknown: "An unknown error occurred."
         }
     }

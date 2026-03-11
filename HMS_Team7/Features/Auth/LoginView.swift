@@ -3,8 +3,9 @@
 //  HMS
 //
 //  Hospital Management System — Login Screen
-//  Social-only authentication: Google Sign-In & Apple Sign-In
-//  Patient / Staff toggle — staff can pick their role before signing in
+//  Role-based authentication
+//  - Patient: Google/Apple social sign-in
+//  - Staff/Lab/Admin/Doctor/Pharmacy: email + password login
 //
 
 import SwiftUI
@@ -23,6 +24,8 @@ struct LoginView: View {
     // Staff login
     @State private var isStaffMode = false
     @State private var selectedStaffRole: UserRole = .doctor
+    @State private var staffEmail = ""
+    @State private var staffPassword = ""
 
     enum AuthProvider { case google, apple }
 
@@ -91,53 +94,93 @@ struct LoginView: View {
 
                 // MARK: - Sign-In Buttons
                 VStack(spacing: 14) {
-                    // Google Sign-In
-                    Button {
-                        Task { await performSocialLogin(.google) }
-                    } label: {
-                        HStack(spacing: 12) {
-                            if loadingProvider == .google {
-                                ProgressView()
-                                    .tint(.primary)
-                            } else {
-                                Image(systemName: "g.circle.fill")
-                                    .font(.title2)
-                                    .foregroundStyle(.blue, .blue.opacity(0.15))
-                            }
-                            Text("Continue with Google")
-                                .font(.headline.weight(.semibold))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 22)
-                    }
-                    .controlSize(.large)
-                    .buttonStyle(.glass)
-                    .disabled(isLoading)
+                    if isStaffMode {
+                        FloatingTextField(
+                            icon: "envelope.fill",
+                            placeholder: "Work Email",
+                            text: $staffEmail,
+                            accentColor: selectedStaffRole.color
+                        )
 
-                    // Apple Sign-In — Adaptive: black in light mode, white in dark mode
-                    Button {
-                        Task { await performSocialLogin(.apple) }
-                    } label: {
-                        HStack(spacing: 12) {
-                            if loadingProvider == .apple {
-                                ProgressView()
-                                    .tint(colorScheme == .dark ? .black : .white)
-                            } else {
-                                Image(systemName: "apple.logo")
-                                    .font(.title2)
+                        FloatingTextField(
+                            icon: "lock.fill",
+                            placeholder: "Password",
+                            text: $staffPassword,
+                            accentColor: selectedStaffRole.color,
+                            isSecure: true
+                        )
+
+                        Button {
+                            Task { await performStaffLogin() }
+                        } label: {
+                            HStack(spacing: 12) {
+                                if isLoading {
+                                    ProgressView()
+                                        .tint(.primary)
+                                } else {
+                                    Image(systemName: "person.badge.key.fill")
+                                        .font(.title3)
+                                        .foregroundStyle(selectedStaffRole.color.gradient)
+                                }
+                                Text("Sign in as \(selectedStaffRole.displayName)")
+                                    .font(.headline.weight(.semibold))
                             }
-                            Text("Continue with Apple")
-                                .font(.headline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 22)
                         }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 22)
+                        .controlSize(.large)
+                        .buttonStyle(.glassProminent)
+                        .tint(selectedStaffRole.color.gradient)
+                        .disabled(isLoading || staffEmail.trimmingCharacters(in: .whitespaces).isEmpty || staffPassword.isEmpty)
+                    } else {
+                        // Google Sign-In
+                        Button {
+                            Task { await performSocialLogin(.google) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                if loadingProvider == .google {
+                                    ProgressView()
+                                        .tint(.primary)
+                                } else {
+                                    Image(systemName: "g.circle.fill")
+                                        .font(.title2)
+                                        .foregroundStyle(.blue, .blue.opacity(0.15))
+                                }
+                                Text("Continue with Google")
+                                    .font(.headline.weight(.semibold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 22)
+                        }
+                        .controlSize(.large)
+                        .buttonStyle(.glass)
+                        .disabled(isLoading)
+
+                        // Apple Sign-In — Adaptive: black in light mode, white in dark mode
+                        Button {
+                            Task { await performSocialLogin(.apple) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                if loadingProvider == .apple {
+                                    ProgressView()
+                                        .tint(colorScheme == .dark ? .black : .white)
+                                } else {
+                                    Image(systemName: "apple.logo")
+                                        .font(.title2)
+                                }
+                                Text("Continue with Apple")
+                                    .font(.headline.weight(.semibold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 22)
+                        }
+                        .controlSize(.large)
+                        .buttonStyle(.borderedProminent)
+                        .tint(colorScheme == .dark ? .white : .black)
+                        .foregroundStyle(colorScheme == .dark ? .black : .white)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .disabled(isLoading)
                     }
-                    .controlSize(.large)
-                    .buttonStyle(.borderedProminent)
-                    .tint(colorScheme == .dark ? .white : .black)
-                    .foregroundStyle(colorScheme == .dark ? .black : .white)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .disabled(isLoading)
 
                     // Error
                     if let error = errorMessage {
@@ -248,7 +291,33 @@ struct LoginView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Social Login Handler
+        // MARK: - Staff Login Handler
+
+    @MainActor
+    private func performStaffLogin() async {
+        errorMessage = nil
+        isLoading = true
+        loadingProvider = nil
+
+        do {
+            try await auth.signIn(
+                email: staffEmail.trimmingCharacters(in: .whitespacesAndNewlines),
+                password: staffPassword,
+                role: selectedStaffRole
+            )
+            HapticService.success()
+        } catch let error as AuthError {
+            HapticService.error()
+            errorMessage = error.errorDescription
+        } catch {
+            HapticService.error()
+            errorMessage = "An unexpected error occurred."
+        }
+
+        isLoading = false
+    }
+
+// MARK: - Social Login Handler
 
     @MainActor
     private func performSocialLogin(_ provider: AuthProvider) async {
@@ -262,6 +331,10 @@ struct LoginView: View {
                 try await auth.signInWithGoogle(role: loginRole)
             case .apple:
                 try await auth.signInWithApple(role: loginRole)
+            }
+
+            if auth.isNewRegistration {
+                authSheetState = .onboardingPersonal
             }
             HapticService.success()
         } catch let error as AuthError {

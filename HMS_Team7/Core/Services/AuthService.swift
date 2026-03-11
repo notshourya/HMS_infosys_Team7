@@ -11,6 +11,8 @@
 import SwiftUI
 import Combine
 import os
+import AuthenticationServices
+import UIKit
 
 // MARK: - Onboarding Data (collected during sign-up flow)
 
@@ -48,6 +50,7 @@ class AuthService: ObservableObject {
     @Published var currentUserName: String = ""
     @Published var currentUserEmail: String = ""
     @Published var currentAppUser: AppUser? = nil
+    @Published private(set) var currentAccessToken: String? = nil
 
     // Registration state
     @Published var registrationMnemonic: String? = nil
@@ -61,43 +64,31 @@ class AuthService: ObservableObject {
     var vaultService: VaultService?
     var database: HMSDatabaseService?
 
-    // MARK: - Sign In
+    private var supabaseAuth: SupabaseAuthService { .shared }
+    private var webAuthSession: ASWebAuthenticationSession?
+    private let webAuthPresentationProvider = WebAuthPresentationProvider()
 
-    // MARK: - Sign In (Email/Password — legacy, kept for backend integration)
+    private func logSupabaseConfigSnapshot(_ context: String) {
+        Logger.auth.info("[SupabaseConfig] \(context, privacy: .public) configured=\(SupabaseConfig.isConfigured, privacy: .public) \(SupabaseConfig.debugSummary, privacy: .public)")
+    }
 
-    func signIn(email: String, password: String, role: UserRole) async throws {
-        // Validate
-        guard email.isValidEmail else { throw AuthError.invalidEmail }
-        guard password.count >= 6 else { throw AuthError.weakPassword }
-
-        // Simulate Supabase Auth call
-        // In production: let session = try await supabase.auth.signIn(email:password:)
-        try await Task.sleep(nanoseconds: 800_000_000)
-
-        let authId = UUID()
+    private func applySignedInState(
+        authId: UUID,
+        email: String,
+        displayName: String,
+        role: UserRole,
+        isNewRegistration: Bool = false,
+        userIdOverride: UUID? = nil,
+        accessToken: String? = nil
+    ) {
         self.currentAuthId = authId
         self.currentUserEmail = email
-        self.currentUserName = email.components(separatedBy: "@").first?.capitalized ?? "User"
-        self.currentUserId = UUID()
+        self.currentUserName = displayName
+        self.currentUserId = userIdOverride ?? self.currentUserId ?? UUID()
         self.userRole = role
-        self.isNewRegistration = false
-
-        // Load user record from database
-        if let db = database {
-            if let appUser = try await db.fetchUser(authId: authId) {
-                self.currentAppUser = appUser
-                self.currentUserId = appUser.id
-            }
-        }
-
-        // Load E2EE keys from Keychain / Secure Enclave
-        if let crypto = cryptoService {
-            do {
-                try await crypto.loadKeys()
-            } catch {
-                // Keys not found on this device — user may need mnemonic recovery
-                Logger.auth.warning("No local keys found. Recovery may be needed.")
-            }
+        self.isNewRegistration = isNewRegistration
+        if let accessToken {
+            self.currentAccessToken = accessToken
         }
 
         withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
@@ -105,46 +96,184 @@ class AuthService: ObservableObject {
         }
     }
 
+    // MARK: - Sign In
+
+    // MARK: - Sign In (Email/Password — legacy, kept for backend integration)
+
+    func signIn(email: String, password: String, role: UserRole) async throws {
+        // Patients use social login only.
+        guard role != .patient else {
+            throw AuthError.patientMustUseSocialLogin
+        }
+
+        guard email.isValidEmail else { throw AuthError.invalidEmail }
+        guard password.count >= 8 else { throw AuthError.weakPassword }
+
+        logSupabaseConfigSnapshot("staff-password-signin")
+        guard SupabaseConfig.isConfigured else {
+            Logger.auth.error("[SupabaseConfig] Missing URL/ANON for staff sign-in.")
+            throw AuthError.supabaseNotConfigured
+        }
+
+        let session: SupabaseAuthSession
+        do {
+            session = try await supabaseAuth.signInWithPassword(email: email, password: password)
+        } catch let e as SupabaseAuthClientError {
+            switch e {
+            case .notConfigured:
+                throw AuthError.supabaseNotConfigured
+            case .unauthorized:
+                throw AuthError.invalidCredentials
+            default:
+                throw AuthError.networkError
+            }
+        } catch {
+            throw AuthError.networkError
+        }
+
+        let authId = session.userId
+        let defaultName = session.email.components(separatedBy: "@").first?.capitalized ?? "User"
+
+        // Attempt to resolve role from app user table. If present, enforce role match.
+        if let db = database,
+           let appUser = try await db.fetchUser(authId: authId) {
+            guard appUser.role == role else {
+                throw AuthError.roleMismatch
+            }
+            self.currentAppUser = appUser
+            self.currentUserId = appUser.id
+        }
+
+        if let crypto = cryptoService {
+            do {
+                try await crypto.loadKeys()
+            } catch {
+                Logger.auth.warning("No local keys found. Recovery may be needed.")
+            }
+        }
+
+        applySignedInState(
+            authId: authId,
+            email: session.email,
+            displayName: defaultName,
+            role: role,
+            accessToken: session.accessToken
+        )
+    }
+
     // MARK: - Social Sign In (Google)
 
     func signInWithGoogle(role: UserRole = .patient) async throws {
-        // In production: Use GoogleSignIn SDK → exchange id_token with Supabase
-        // let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: rootVC)
-        // let idToken = result.user.idToken?.tokenString
-        // let session = try await supabase.auth.signInWithIdToken(credentials: .init(provider: .google, idToken: idToken))
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        // Patients only: social login is reserved for patient accounts.
+        guard role == .patient else { throw AuthError.staffMustUsePasswordLogin }
 
-        let authId = UUID()
-        self.currentAuthId = authId
-        self.currentUserEmail = "user@gmail.com"
-        self.currentUserName = "Google User"
-        self.currentUserId = UUID()
-        self.isNewRegistration = false
+        logSupabaseConfigSnapshot("patient-google-signin")
+        guard SupabaseConfig.isConfigured else {
+            Logger.auth.error("[SupabaseConfig] Missing URL/ANON for Google sign-in.")
+            throw AuthError.supabaseNotConfigured
+        }
 
-        // In production: fetch user role from database (overrides passed role)
-        if let db = database {
-            if let appUser = try await db.fetchUser(authId: authId) {
-                self.currentAppUser = appUser
-                self.currentUserId = appUser.id
-                self.userRole = appUser.role
+        let fallbackRedirectURL = URL(string: "hms-team7://auth/callback")!
+        let redirectURL = SupabaseConfig.oauthRedirectURL ?? fallbackRedirectURL
+        guard let callbackScheme = redirectURL.scheme else {
+            Logger.auth.error("[SupabaseConfig] Invalid OAuth redirect URL: \(redirectURL.absoluteString, privacy: .public)")
+            throw AuthError.supabaseNotConfigured
+        }
+
+        Logger.auth.info("[SupabaseAuth] Starting Google OAuth. redirect=\(redirectURL.absoluteString, privacy: .public) callbackScheme=\(callbackScheme, privacy: .public)")
+
+        let session: SupabaseAuthSession
+        do {
+            let authorizeURL = try await supabaseAuth.googleAuthorizeURL(redirectTo: redirectURL)
+            let callbackURL = try await beginWebAuthSession(url: authorizeURL, callbackScheme: callbackScheme)
+            session = try await supabaseAuth.completeOAuthSignIn(from: callbackURL)
+        } catch let e as SupabaseAuthClientError {
+            Logger.auth.error("[SupabaseAuth] Google sign-in failed in auth client: \(e.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        } catch {
+            Logger.auth.error("[SupabaseAuth] Google sign-in failed: \(error.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        }
+
+        let displayName = session.fullName
+            ?? session.email.components(separatedBy: "@").first?.capitalized
+            ?? "Patient"
+
+        let profile: SupabaseProfileRecord?
+        do {
+            profile = try await supabaseAuth.fetchProfile(accessToken: session.accessToken, authId: session.userId)
+        } catch let e as SupabaseAuthClientError {
+            Logger.auth.error("[SupabaseAuth] Profile fetch failed: \(e.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        } catch {
+            Logger.auth.error("[SupabaseAuth] Profile fetch failed: \(error.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        }
+        let profileRole = profile?.role?.lowercased()
+        if let profileRole, profileRole != UserRole.patient.rawValue {
+            throw AuthError.staffMustUsePasswordLogin
+        }
+
+        self.currentAuthId = session.userId
+        self.currentUserEmail = session.email
+        self.currentUserName = displayName
+        self.userRole = .patient
+        self.currentAppUser = nil
+
+        if let profile {
+            // Existing patient account.
+            self.currentUserId = profile.id
+            self.isNewRegistration = !(profile.isOnboarded ?? false)
+            if !self.isNewRegistration {
+                if let crypto = cryptoService {
+                    do { try await crypto.loadKeys() }
+                    catch { Logger.auth.warning("No local keys found.") }
+                }
+
+                applySignedInState(
+                    authId: session.userId,
+                    email: session.email,
+                    displayName: displayName,
+                    role: .patient,
+                    isNewRegistration: false,
+                    userIdOverride: profile.id,
+                    accessToken: session.accessToken
+                )
             }
-        }
-        // Mock: use the role passed by the caller
-        self.userRole = role
+        } else {
+            // New patient account; bootstrap profile + patient account, then route to onboarding.
+            let createdProfile: SupabaseProfileRecord
+            do {
+                createdProfile = try await supabaseAuth.createPatientProfile(
+                    accessToken: session.accessToken,
+                    authId: session.userId,
+                    email: session.email,
+                    fullName: displayName
+                )
+                try await supabaseAuth.ensurePatientAccount(accessToken: session.accessToken, authId: session.userId)
+            } catch let e as SupabaseAuthClientError {
+                Logger.auth.error("[SupabaseAuth] Failed to bootstrap patient records: \(e.localizedDescription, privacy: .public)")
+                throw AuthError.networkError
+            } catch {
+                Logger.auth.error("[SupabaseAuth] Failed to bootstrap patient records: \(error.localizedDescription, privacy: .public)")
+                throw AuthError.networkError
+            }
 
-        if let crypto = cryptoService {
-            do { try await crypto.loadKeys() }
-            catch { Logger.auth.warning("No local keys found.") }
-        }
-
-        withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
-            self.isAuthenticating = true
+            self.currentUserId = createdProfile.id
+            self.isNewRegistration = true
+            self.currentAccessToken = session.accessToken
+            self.onboardingData.fullName = displayName
+            self.onboardingData.email = session.email
+            self.userRole = .patient
         }
     }
 
     // MARK: - Social Sign In (Apple)
 
     func signInWithApple(role: UserRole = .patient) async throws {
+        // Patients only: social login is reserved for patient accounts.
+        guard role == .patient else { throw AuthError.staffMustUsePasswordLogin }
+
         // In production: Use ASAuthorizationController → exchange identityToken with Supabase
         // let credential = authorization.credential as! ASAuthorizationAppleIDCredential
         // let idToken = String(data: credential.identityToken!, encoding: .utf8)
@@ -166,16 +295,65 @@ class AuthService: ObservableObject {
                 self.userRole = appUser.role
             }
         }
-        // Mock: use the role passed by the caller
-        self.userRole = role
+        // Mock fallback path until Sign in with Apple token exchange is integrated.
+        self.userRole = .patient
 
         if let crypto = cryptoService {
             do { try await crypto.loadKeys() }
             catch { Logger.auth.warning("No local keys found.") }
         }
 
-        withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
-            self.isAuthenticating = true
+        applySignedInState(
+            authId: authId,
+            email: self.currentUserEmail,
+            displayName: self.currentUserName,
+            role: .patient
+        )
+    }
+
+    private func beginWebAuthSession(url: URL, callbackScheme: String) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            let lock = NSLock()
+            var hasResumed = false
+
+            func resumeOnce(_ result: Result<URL, Error>) {
+                lock.lock()
+                defer { lock.unlock() }
+                guard !hasResumed else { return }
+                hasResumed = true
+                continuation.resume(with: result)
+            }
+
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { callbackURL, error in
+                self.webAuthSession = nil
+
+                if let callbackURL {
+                    let callbackSummary = "\(callbackURL.scheme ?? "<nil>")://\(callbackURL.host ?? "")\(callbackURL.path)"
+                    Logger.auth.info("[SupabaseAuth] OAuth callback received: \(callbackSummary, privacy: .public)")
+                    resumeOnce(.success(callbackURL))
+                    return
+                }
+
+                if let authError = error as? ASWebAuthenticationSessionError,
+                   authError.code == .canceledLogin {
+                    Logger.auth.info("[SupabaseAuth] OAuth canceled by user.")
+                    resumeOnce(.failure(AuthError.unknown))
+                    return
+                }
+
+                Logger.auth.error("[SupabaseAuth] OAuth failed: \(error?.localizedDescription ?? "unknown error", privacy: .public)")
+                resumeOnce(.failure(AuthError.networkError))
+            }
+
+            session.presentationContextProvider = self.webAuthPresentationProvider
+            session.prefersEphemeralWebBrowserSession = true
+            self.webAuthSession = session
+            let started = session.start()
+            if !started {
+                self.webAuthSession = nil
+                Logger.auth.error("[SupabaseAuth] Failed to start ASWebAuthenticationSession.")
+                resumeOnce(.failure(AuthError.networkError))
+            }
         }
     }
 
@@ -232,6 +410,23 @@ class AuthService: ObservableObject {
         // Create patient account with collected onboarding data
         if let authId = currentAuthId, let userId = currentUserId {
             self.currentUserName = onboardingData.fullName
+
+            if let accessToken = currentAccessToken {
+                do {
+                    try await supabaseAuth.submitPatientOnboarding(
+                        accessToken: accessToken,
+                        authId: authId,
+                        email: onboardingData.email,
+                        data: onboardingData
+                    )
+                    Logger.auth.info("[SupabaseAuth] Patient onboarding synced to Supabase.")
+                } catch let e as SupabaseAuthClientError {
+                    Logger.auth.error("[SupabaseAuth] Failed to sync onboarding to Supabase: \(e.localizedDescription, privacy: .public)")
+                } catch {
+                    Logger.auth.error("[SupabaseAuth] Failed to sync onboarding to Supabase: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+
             await createPatientAccountWithOnboardingData(
                 authId: authId,
                 userId: userId
@@ -491,6 +686,7 @@ class AuthService: ObservableObject {
         self.currentUserName = ""
         self.currentUserEmail = ""
         self.currentAppUser = nil
+        self.currentAccessToken = nil
         self.registrationMnemonic = nil
         self.isNewRegistration = false
         self.onboardingData = OnboardingData()
@@ -519,5 +715,18 @@ class AuthService: ObservableObject {
             }
         }
         return Data(hash).base64EncodedString()
+    }
+}
+
+private final class WebAuthPresentationProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let keyWindow = scenes.flatMap(\.windows).first(where: \.isKeyWindow) {
+            return keyWindow
+        }
+        if let fallbackWindow = scenes.first?.windows.first {
+            return fallbackWindow
+        }
+        return ASPresentationAnchor()
     }
 }

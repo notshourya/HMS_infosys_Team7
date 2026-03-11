@@ -579,11 +579,22 @@ actor MockDatabaseService: HMSDatabaseService {
 /// Values are injected through Build Settings -> Info.plist keys:
 ///   - SUPABASE_URL
 ///   - SUPABASE_ANON_KEY
+///   - SUPABASE_OAUTH_REDIRECT_URL
 /// Set them via `HMS_Team7/Config/LocalSecrets.xcconfig` (gitignored).
 struct SupabaseConfig {
+    private static func rawInfoValue(_ key: String) -> String {
+        (Bundle.main.object(forInfoDictionaryKey: key) as? String) ?? "<nil>"
+    }
+
     private static func infoValue(_ key: String) -> String? {
         guard let raw = Bundle.main.object(forInfoDictionaryKey: key) as? String else { return nil }
-        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var value = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\/", with: "/")
+        if value.hasPrefix("\""), value.hasSuffix("\""), value.count >= 2 {
+            value.removeFirst()
+            value.removeLast()
+        }
         return value.isEmpty ? nil : value
     }
 
@@ -593,9 +604,21 @@ struct SupabaseConfig {
     }()
 
     static let anonKey: String = infoValue("SUPABASE_ANON_KEY") ?? ""
+    static let oauthRedirectURL: URL? = {
+        guard let redirect = infoValue("SUPABASE_OAUTH_REDIRECT_URL") else { return nil }
+        return URL(string: redirect)
+    }()
+    static let oauthCallbackScheme: String? = oauthRedirectURL?.scheme
 
     static var isConfigured: Bool {
         url != nil && !anonKey.isEmpty
+    }
+
+    static var debugSummary: String {
+        let parsedURL = url?.absoluteString ?? "<nil>"
+        let parsedRedirect = oauthRedirectURL?.absoluteString ?? "<nil>"
+        let anonLen = anonKey.count
+        return "rawURL=\(rawInfoValue("SUPABASE_URL")) parsedURL=\(parsedURL) rawRedirect=\(rawInfoValue("SUPABASE_OAUTH_REDIRECT_URL")) parsedRedirect=\(parsedRedirect) anonLen=\(anonLen)"
     }
 
     // Storage buckets
