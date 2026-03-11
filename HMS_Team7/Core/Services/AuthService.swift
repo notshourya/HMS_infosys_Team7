@@ -67,6 +67,7 @@ class AuthService: ObservableObject {
     private var supabaseAuth: SupabaseAuthService { .shared }
     private var webAuthSession: ASWebAuthenticationSession?
     private let webAuthPresentationProvider = WebAuthPresentationProvider()
+    private let sessionStore = AuthSessionCacheStore.shared
 
     private func logSupabaseConfigSnapshot(_ context: String) {
         Logger.auth.info("[SupabaseConfig] \(context, privacy: .public) configured=\(SupabaseConfig.isConfigured, privacy: .public) \(SupabaseConfig.debugSummary, privacy: .public)")
@@ -89,6 +90,17 @@ class AuthService: ObservableObject {
         self.isNewRegistration = isNewRegistration
         if let accessToken {
             self.currentAccessToken = accessToken
+            sessionStore.save(
+                CachedAuthSession(
+                    authId: authId,
+                    userId: userIdOverride ?? self.currentUserId ?? authId,
+                    email: email,
+                    displayName: displayName,
+                    role: role.rawValue,
+                    accessToken: accessToken,
+                    expiresAt: Date().addingTimeInterval(24 * 60 * 60)
+                )
+            )
         }
 
         withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
@@ -537,6 +549,18 @@ class AuthService: ObservableObject {
                 } catch {
                     Logger.auth.error("[SupabaseAuth] Failed to sync onboarding to Supabase: \(error.localizedDescription, privacy: .public)")
                 }
+
+                sessionStore.save(
+                    CachedAuthSession(
+                        authId: authId,
+                        userId: userId,
+                        email: onboardingData.email,
+                        displayName: onboardingData.fullName,
+                        role: UserRole.patient.rawValue,
+                        accessToken: accessToken,
+                        expiresAt: Date().addingTimeInterval(24 * 60 * 60)
+                    )
+                )
             }
 
             await createPatientAccountWithOnboardingData(
@@ -818,14 +842,81 @@ class AuthService: ObservableObject {
         self.registrationMnemonic = nil
         self.isNewRegistration = false
         self.onboardingData = OnboardingData()
+        sessionStore.clear()
     }
 
     // MARK: - Session Check
 
     /// Check if there's an existing session (app launch)
     func checkExistingSession() async {
-        // In production: check supabase.auth.session
-        // For now: no persisted sessions in mock mode
+        guard !isAuthenticated, !isAuthenticating, !isSigningOut else { return }
+        guard let cached = sessionStore.load() else { return }
+
+        // Expired cache should be removed immediately.
+        guard cached.expiresAt > Date() else {
+            Logger.auth.info("[SessionCache] Cached session expired. Clearing cache.")
+            sessionStore.clear()
+            return
+        }
+
+        guard SupabaseConfig.isConfigured else {
+            Logger.auth.error("[SessionCache] Supabase not configured; cannot restore cached session.")
+            sessionStore.clear()
+            return
+        }
+
+        let profile: SupabaseProfileRecord?
+        do {
+            profile = try await supabaseAuth.fetchProfile(accessToken: cached.accessToken, authId: cached.authId)
+        } catch let e as SupabaseAuthClientError {
+            Logger.auth.error("[SessionCache] Restore failed: \(e.localizedDescription, privacy: .public)")
+            sessionStore.clear()
+            return
+        } catch {
+            Logger.auth.error("[SessionCache] Restore failed: \(error.localizedDescription, privacy: .public)")
+            sessionStore.clear()
+            return
+        }
+
+        guard let profile else {
+            Logger.auth.info("[SessionCache] Cached auth user has no profile. Clearing cache.")
+            sessionStore.clear()
+            return
+        }
+
+        guard profile.isActive ?? true else {
+            Logger.auth.info("[SessionCache] Cached auth user is inactive. Clearing cache.")
+            sessionStore.clear()
+            return
+        }
+
+        guard let roleRaw = profile.role, let role = UserRole(rawValue: roleRaw) else {
+            Logger.auth.info("[SessionCache] Cached auth user has invalid role. Clearing cache.")
+            sessionStore.clear()
+            return
+        }
+
+        self.currentAuthId = cached.authId
+        self.currentUserId = profile.id
+        self.currentUserEmail = profile.email ?? cached.email
+        self.currentUserName = (profile.fullName?.isEmpty == false ? profile.fullName : nil) ?? cached.displayName
+        self.userRole = role
+        self.currentAccessToken = cached.accessToken
+        self.isNewRegistration = false
+        self.requestedAuthState = nil
+        self.isAuthenticating = false
+        self.isSigningOut = false
+
+        if let crypto = cryptoService {
+            do { try await crypto.loadKeys() } catch {
+                Logger.auth.warning("[SessionCache] No local keys found on restore.")
+            }
+        }
+
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+            self.isAuthenticated = true
+        }
+        Logger.auth.info("[SessionCache] Restored cached session for role=\(role.rawValue, privacy: .public).")
     }
 
     // MARK: - Private Helpers
@@ -843,6 +934,39 @@ class AuthService: ObservableObject {
             }
         }
         return Data(hash).base64EncodedString()
+    }
+}
+
+private struct CachedAuthSession: Codable {
+    let authId: UUID
+    let userId: UUID
+    let email: String
+    let displayName: String
+    let role: String
+    let accessToken: String
+    let expiresAt: Date
+}
+
+private final class AuthSessionCacheStore {
+    static let shared = AuthSessionCacheStore()
+
+    private let defaults = UserDefaults.standard
+    private let key = "hms.cached_auth_session.v1"
+
+    private init() {}
+
+    func save(_ session: CachedAuthSession) {
+        guard let data = try? JSONEncoder().encode(session) else { return }
+        defaults.set(data, forKey: key)
+    }
+
+    func load() -> CachedAuthSession? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(CachedAuthSession.self, from: data)
+    }
+
+    func clear() {
+        defaults.removeObject(forKey: key)
     }
 }
 
