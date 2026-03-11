@@ -114,6 +114,37 @@ actor SupabaseAuthService {
         )
     }
 
+    func signOut(accessToken: String, scope: String = "local") async throws {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            throw SupabaseAuthClientError.notConfigured
+        }
+
+        let endpoint = baseURL
+            .appendingPathComponent("auth")
+            .appendingPathComponent("v1")
+            .appendingPathComponent("logout")
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONEncoder().encode(SignOutPayload(scope: scope))
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        guard (200...299).contains(http.statusCode) else {
+            let message = String(data: data, encoding: .utf8) ?? "<non-utf8>"
+            Logger.auth.error("[SupabaseAuthService] /auth/v1/logout failed HTTP \(http.statusCode, privacy: .public). body=\(message, privacy: .public)")
+            throw SupabaseAuthClientError.network("Failed to logout from Supabase (HTTP \(http.statusCode)).")
+        }
+
+        Logger.auth.info("[SupabaseAuthService] Supabase logout succeeded.")
+    }
+
     func googleAuthorizeURL(redirectTo: URL) throws -> URL {
         guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
             Logger.auth.error("[SupabaseAuthService] googleAuthorizeURL not configured. \(SupabaseConfig.debugSummary, privacy: .public)")
@@ -509,6 +540,10 @@ actor SupabaseAuthService {
 private struct SignInPayload: Encodable {
     let email: String
     let password: String
+}
+
+private struct SignOutPayload: Encodable {
+    let scope: String
 }
 
 private struct TokenResponse: Decodable {

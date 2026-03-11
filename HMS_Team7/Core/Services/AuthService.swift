@@ -782,7 +782,23 @@ class AuthService: ObservableObject {
         }
     }
 
-    func completeSignOut() {
+    func completeSignOut() async {
+        if let token = currentAccessToken {
+            do {
+                try await supabaseAuth.signOut(accessToken: token, scope: "local")
+            } catch let e as SupabaseAuthClientError {
+                Logger.auth.error("[SupabaseAuth] Remote sign-out failed: \(e.localizedDescription, privacy: .public)")
+            } catch {
+                Logger.auth.error("[SupabaseAuth] Remote sign-out failed: \(error.localizedDescription, privacy: .public)")
+            }
+        } else {
+            Logger.auth.info("[SupabaseAuth] No access token in memory; skipping remote logout call.")
+        }
+
+        clearLocalSession()
+    }
+
+    private func clearLocalSession() {
         // Purge E2EE keys from memory
         cryptoService?.purgeKeys()
 

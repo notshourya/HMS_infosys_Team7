@@ -65,7 +65,7 @@ struct SignOutLoadingView: View {
         .onAppear {
             withAnimation { hasAppeared = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                auth.completeSignOut()
+                Task { await auth.completeSignOut() }
             }
         }
     }
