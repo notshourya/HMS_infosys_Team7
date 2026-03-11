@@ -67,6 +67,7 @@ class AuthService: ObservableObject {
     private var supabaseAuth: SupabaseAuthService { .shared }
     private var webAuthSession: ASWebAuthenticationSession?
     private let webAuthPresentationProvider = WebAuthPresentationProvider()
+    private let sessionStore = AuthSessionCacheStore.shared
 
     private func logSupabaseConfigSnapshot(_ context: String) {
         Logger.auth.info("[SupabaseConfig] \(context, privacy: .public) configured=\(SupabaseConfig.isConfigured, privacy: .public) \(SupabaseConfig.debugSummary, privacy: .public)")
@@ -89,6 +90,17 @@ class AuthService: ObservableObject {
         self.isNewRegistration = isNewRegistration
         if let accessToken {
             self.currentAccessToken = accessToken
+            sessionStore.save(
+                CachedAuthSession(
+                    authId: authId,
+                    userId: userIdOverride ?? self.currentUserId ?? authId,
+                    email: email,
+                    displayName: displayName,
+                    role: role.rawValue,
+                    accessToken: accessToken,
+                    expiresAt: Date().addingTimeInterval(24 * 60 * 60)
+                )
+            )
         }
 
         withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
@@ -382,25 +394,115 @@ class AuthService: ObservableObject {
     // MARK: - Social Sign Up (Google — Patient only)
 
     func signUpWithGoogle() async throws {
-        // In production: Google Sign-In SDK → Supabase signUp with idToken
-        try await Task.sleep(nanoseconds: 1_200_000_000)
+        logSupabaseConfigSnapshot("patient-google-signup")
+        guard SupabaseConfig.isConfigured else {
+            Logger.auth.error("[SupabaseConfig] Missing URL/ANON for Google sign-up.")
+            throw AuthError.supabaseNotConfigured
+        }
 
-        let authId = UUID()
-        let userId = UUID()
+        let fallbackRedirectURL = URL(string: "hms-team7://auth/callback")!
+        let redirectURL = SupabaseConfig.oauthRedirectURL ?? fallbackRedirectURL
+        guard let callbackScheme = redirectURL.scheme else {
+            Logger.auth.error("[SupabaseConfig] Invalid OAuth redirect URL for sign-up: \(redirectURL.absoluteString, privacy: .public)")
+            throw AuthError.supabaseNotConfigured
+        }
 
-        self.currentAuthId = authId
-        self.currentUserEmail = "newpatient@gmail.com"
-        self.currentUserName = "New Patient"
-        self.currentUserId = userId
+        Logger.auth.info("[SupabaseAuth] Starting Google OAuth for sign-up. redirect=\(redirectURL.absoluteString, privacy: .public)")
+
+        let session: SupabaseAuthSession
+        do {
+            let authorizeURL = try await supabaseAuth.googleAuthorizeURL(redirectTo: redirectURL)
+            let callbackURL = try await beginWebAuthSession(url: authorizeURL, callbackScheme: callbackScheme)
+            session = try await supabaseAuth.completeOAuthSignIn(from: callbackURL)
+        } catch let e as SupabaseAuthClientError {
+            Logger.auth.error("[SupabaseAuth] Google sign-up failed in auth client: \(e.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        } catch {
+            Logger.auth.error("[SupabaseAuth] Google sign-up failed: \(error.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        }
+
+        let displayName = session.fullName
+            ?? session.email.components(separatedBy: "@").first?.capitalized
+            ?? "Patient"
+
+        // If profile exists, it must still be patient role.
+        let existingProfile: SupabaseProfileRecord?
+        do {
+            existingProfile = try await supabaseAuth.fetchProfile(accessToken: session.accessToken, authId: session.userId)
+        } catch let e as SupabaseAuthClientError {
+            Logger.auth.error("[SupabaseAuth] Sign-up profile fetch failed: \(e.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        } catch {
+            Logger.auth.error("[SupabaseAuth] Sign-up profile fetch failed: \(error.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        }
+
+        if let existingRole = existingProfile?.role?.lowercased(),
+           existingRole != UserRole.patient.rawValue {
+            throw AuthError.staffMustUsePasswordLogin
+        }
+
+        // Existing onboarded patient should skip onboarding and proceed to dashboard.
+        if let existingProfile, (existingProfile.isOnboarded ?? false) {
+            self.currentAuthId = session.userId
+            self.currentUserId = existingProfile.id
+            self.currentAccessToken = session.accessToken
+            self.currentUserEmail = session.email
+            self.currentUserName = displayName
+            self.userRole = .patient
+            self.isNewRegistration = false
+
+            if let crypto = cryptoService {
+                do { try await crypto.loadKeys() }
+                catch { Logger.auth.warning("No local keys found.") }
+            }
+
+            applySignedInState(
+                authId: session.userId,
+                email: session.email,
+                displayName: displayName,
+                role: .patient,
+                isNewRegistration: false,
+                userIdOverride: existingProfile.id,
+                accessToken: session.accessToken
+            )
+            return
+        }
+
+        // Bootstrap patient records so onboarding has DB row targets.
+        let profile: SupabaseProfileRecord
+        do {
+            if let existingProfile {
+                profile = existingProfile
+            } else {
+                profile = try await supabaseAuth.createPatientProfile(
+                    accessToken: session.accessToken,
+                    authId: session.userId,
+                    email: session.email,
+                    fullName: displayName
+                )
+            }
+            try await supabaseAuth.ensurePatientAccount(accessToken: session.accessToken, authId: session.userId)
+        } catch let e as SupabaseAuthClientError {
+            Logger.auth.error("[SupabaseAuth] Failed to bootstrap sign-up patient records: \(e.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        } catch {
+            Logger.auth.error("[SupabaseAuth] Failed to bootstrap sign-up patient records: \(error.localizedDescription, privacy: .public)")
+            throw AuthError.networkError
+        }
+
+        self.currentAuthId = session.userId
+        self.currentUserId = profile.id
+        self.currentAccessToken = session.accessToken
+        self.currentUserEmail = session.email
+        self.currentUserName = displayName
         self.userRole = .patient
         self.isNewRegistration = true
 
         // Pre-fill onboarding data from Google profile
-        self.onboardingData.fullName = "New Patient"
-        self.onboardingData.email = "newpatient@gmail.com"
-
-        // Note: Account creation deferred to after onboarding completes
-        // so we can include the user's personal + medical details
+        self.onboardingData.fullName = displayName
+        self.onboardingData.email = session.email
     }
 
     // MARK: - Social Sign Up (Apple — Patient only)
@@ -447,6 +549,18 @@ class AuthService: ObservableObject {
                 } catch {
                     Logger.auth.error("[SupabaseAuth] Failed to sync onboarding to Supabase: \(error.localizedDescription, privacy: .public)")
                 }
+
+                sessionStore.save(
+                    CachedAuthSession(
+                        authId: authId,
+                        userId: userId,
+                        email: onboardingData.email,
+                        displayName: onboardingData.fullName,
+                        role: UserRole.patient.rawValue,
+                        accessToken: accessToken,
+                        expiresAt: Date().addingTimeInterval(24 * 60 * 60)
+                    )
+                )
             }
 
             await createPatientAccountWithOnboardingData(
@@ -692,7 +806,23 @@ class AuthService: ObservableObject {
         }
     }
 
-    func completeSignOut() {
+    func completeSignOut() async {
+        if let token = currentAccessToken {
+            do {
+                try await supabaseAuth.signOut(accessToken: token, scope: "local")
+            } catch let e as SupabaseAuthClientError {
+                Logger.auth.error("[SupabaseAuth] Remote sign-out failed: \(e.localizedDescription, privacy: .public)")
+            } catch {
+                Logger.auth.error("[SupabaseAuth] Remote sign-out failed: \(error.localizedDescription, privacy: .public)")
+            }
+        } else {
+            Logger.auth.info("[SupabaseAuth] No access token in memory; skipping remote logout call.")
+        }
+
+        clearLocalSession()
+    }
+
+    private func clearLocalSession() {
         // Purge E2EE keys from memory
         cryptoService?.purgeKeys()
 
@@ -712,14 +842,81 @@ class AuthService: ObservableObject {
         self.registrationMnemonic = nil
         self.isNewRegistration = false
         self.onboardingData = OnboardingData()
+        sessionStore.clear()
     }
 
     // MARK: - Session Check
 
     /// Check if there's an existing session (app launch)
     func checkExistingSession() async {
-        // In production: check supabase.auth.session
-        // For now: no persisted sessions in mock mode
+        guard !isAuthenticated, !isAuthenticating, !isSigningOut else { return }
+        guard let cached = sessionStore.load() else { return }
+
+        // Expired cache should be removed immediately.
+        guard cached.expiresAt > Date() else {
+            Logger.auth.info("[SessionCache] Cached session expired. Clearing cache.")
+            sessionStore.clear()
+            return
+        }
+
+        guard SupabaseConfig.isConfigured else {
+            Logger.auth.error("[SessionCache] Supabase not configured; cannot restore cached session.")
+            sessionStore.clear()
+            return
+        }
+
+        let profile: SupabaseProfileRecord?
+        do {
+            profile = try await supabaseAuth.fetchProfile(accessToken: cached.accessToken, authId: cached.authId)
+        } catch let e as SupabaseAuthClientError {
+            Logger.auth.error("[SessionCache] Restore failed: \(e.localizedDescription, privacy: .public)")
+            sessionStore.clear()
+            return
+        } catch {
+            Logger.auth.error("[SessionCache] Restore failed: \(error.localizedDescription, privacy: .public)")
+            sessionStore.clear()
+            return
+        }
+
+        guard let profile else {
+            Logger.auth.info("[SessionCache] Cached auth user has no profile. Clearing cache.")
+            sessionStore.clear()
+            return
+        }
+
+        guard profile.isActive ?? true else {
+            Logger.auth.info("[SessionCache] Cached auth user is inactive. Clearing cache.")
+            sessionStore.clear()
+            return
+        }
+
+        guard let roleRaw = profile.role, let role = UserRole(rawValue: roleRaw) else {
+            Logger.auth.info("[SessionCache] Cached auth user has invalid role. Clearing cache.")
+            sessionStore.clear()
+            return
+        }
+
+        self.currentAuthId = cached.authId
+        self.currentUserId = profile.id
+        self.currentUserEmail = profile.email ?? cached.email
+        self.currentUserName = (profile.fullName?.isEmpty == false ? profile.fullName : nil) ?? cached.displayName
+        self.userRole = role
+        self.currentAccessToken = cached.accessToken
+        self.isNewRegistration = false
+        self.requestedAuthState = nil
+        self.isAuthenticating = false
+        self.isSigningOut = false
+
+        if let crypto = cryptoService {
+            do { try await crypto.loadKeys() } catch {
+                Logger.auth.warning("[SessionCache] No local keys found on restore.")
+            }
+        }
+
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+            self.isAuthenticated = true
+        }
+        Logger.auth.info("[SessionCache] Restored cached session for role=\(role.rawValue, privacy: .public).")
     }
 
     // MARK: - Private Helpers
@@ -737,6 +934,39 @@ class AuthService: ObservableObject {
             }
         }
         return Data(hash).base64EncodedString()
+    }
+}
+
+private struct CachedAuthSession: Codable {
+    let authId: UUID
+    let userId: UUID
+    let email: String
+    let displayName: String
+    let role: String
+    let accessToken: String
+    let expiresAt: Date
+}
+
+private final class AuthSessionCacheStore {
+    static let shared = AuthSessionCacheStore()
+
+    private let defaults = UserDefaults.standard
+    private let key = "hms.cached_auth_session.v1"
+
+    private init() {}
+
+    func save(_ session: CachedAuthSession) {
+        guard let data = try? JSONEncoder().encode(session) else { return }
+        defaults.set(data, forKey: key)
+    }
+
+    func load() -> CachedAuthSession? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(CachedAuthSession.self, from: data)
+    }
+
+    func clear() {
+        defaults.removeObject(forKey: key)
     }
 }
 

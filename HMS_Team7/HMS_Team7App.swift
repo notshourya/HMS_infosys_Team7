@@ -75,6 +75,7 @@ struct HMS_Team7App: App {
                     auth.database = HMS_Team7App.sharedDatabase
                     // Wire intent data provider for Siri / Shortcuts
                     HMSIntentDataProvider.shared.configure(with: dataStore)
+                    Task { await auth.checkExistingSession() }
                 }
         }
         .modelContainer(for: [
