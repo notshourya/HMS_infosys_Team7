@@ -31,6 +31,9 @@ struct RootView: View {
                 case .doctor:
                     DoctorContentView()
                         .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                case .nurse:
+                    DoctorContentView()
+                        .transition(.opacity.combined(with: .scale(scale: 0.95)))
                 case .admin:
                     AdminContentView()
                         .transition(.opacity.combined(with: .scale(scale: 0.95)))

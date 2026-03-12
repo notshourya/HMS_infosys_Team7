@@ -13,6 +13,7 @@ import SwiftUI
 enum UserRole: String, Codable, CaseIterable, Identifiable {
     case patient
     case doctor
+    case nurse
     case labStaff = "lab_staff"
     case pharmacyStaff = "pharmacy_staff"
     case admin
@@ -23,6 +24,7 @@ enum UserRole: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .patient: "Patient"
         case .doctor: "Doctor"
+        case .nurse: "Nurse"
         case .labStaff: "Lab Staff"
         case .pharmacyStaff: "Pharmacy Staff"
         case .admin: "Admin"
@@ -33,6 +35,7 @@ enum UserRole: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .patient: "person.fill"
         case .doctor: "stethoscope"
+        case .nurse: "cross.vial.fill"
         case .labStaff: "flask.fill"
         case .pharmacyStaff: "cross.case.fill"
         case .admin: "gearshape.fill"
@@ -43,6 +46,7 @@ enum UserRole: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .patient: .blue
         case .doctor: .green
+        case .nurse: .mint
         case .admin: .purple
         case .labStaff: .orange
         case .pharmacyStaff: .pink
@@ -308,7 +312,7 @@ enum AuthError: Error, LocalizedError {
         case .weakPassword: "Password must be at least 8 characters."
         case .networkError: "Network unavailable. Please try again."
         case .patientMustUseSocialLogin: "Patients must use Google or Apple sign-in."
-        case .staffMustUsePasswordLogin: "Staff, lab, pharmacy, and admin must use email/password login."
+        case .staffMustUsePasswordLogin: "Staff, nurse, lab, pharmacy, and admin must use email/password login."
         case .roleMismatch: "Your account role does not match the selected role."
         case .accountNotProvisioned: "Your staff account is not provisioned yet. Contact admin."
         case .accountDisabled: "Your account is disabled. Contact admin."

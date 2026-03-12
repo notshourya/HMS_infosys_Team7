@@ -196,7 +196,7 @@ struct AddStaffSheet: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Picker("Role", selection: $role) {
-                                ForEach([UserRole.doctor, .labStaff, .pharmacyStaff], id: \.self) { role in
+                                ForEach([UserRole.doctor, .nurse, .labStaff, .pharmacyStaff], id: \.self) { role in
                                     Text(role.displayName).tag(role)
                                 }
                             }

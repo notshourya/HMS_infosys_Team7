@@ -29,7 +29,7 @@ struct LoginView: View {
 
     enum AuthProvider { case google, apple }
 
-    private static let staffRoles: [UserRole] = [.doctor, .admin, .labStaff, .pharmacyStaff]
+    private static let staffRoles: [UserRole] = [.doctor, .nurse, .admin, .labStaff, .pharmacyStaff]
 
     /// The role to authenticate with — `.patient` normally, or the chosen staff role
     private var loginRole: UserRole {

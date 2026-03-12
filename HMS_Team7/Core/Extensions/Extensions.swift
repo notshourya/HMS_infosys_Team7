@@ -72,6 +72,7 @@ extension Color {
         switch role {
         case .patient: .hmsBlue
         case .doctor: .hmsTeal
+        case .nurse: .hmsGreen
         case .labStaff: .hmsPurple
         case .pharmacyStaff: .hmsGreen
         case .admin: .hmsRed
