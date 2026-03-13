@@ -69,6 +69,12 @@ actor SupabaseAppointmentService {
             if let parsed = fallback.date(from: raw) {
                 return parsed
             }
+            let dateOnly = DateFormatter()
+            dateOnly.locale = Locale(identifier: "en_US_POSIX")
+            dateOnly.dateFormat = "yyyy-MM-dd"
+            if let parsed = dateOnly.date(from: raw) {
+                return parsed
+            }
             throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 date: \(raw)")
         }
         self.decoder = decoder
@@ -117,7 +123,7 @@ actor SupabaseAppointmentService {
         guard !profiles.isEmpty else { return [] }
 
         let staffRows: [StaffRecord] = try await get(
-            path: "rest/v1/staff_accounts",
+            path: "rest/v1/doctor_accounts",
             queryItems: [
                 URLQueryItem(name: "select", value: "user_id,department_id,designation,license_no"),
                 URLQueryItem(name: "user_id", value: "in.(\(profiles.map { $0.id.uuidString.lowercased() }.joined(separator: ",")))")
@@ -141,6 +147,60 @@ actor SupabaseAppointmentService {
                 isActive: profile.isActive ?? true
             )
         }
+    }
+
+    func fetchPatients(accessToken: String, patientIds: [UUID]) async throws -> [HMSPatient] {
+        let uniquePatientIds = Array(Set(patientIds))
+        guard !uniquePatientIds.isEmpty else { return [] }
+
+        let profiles: [ProfileRecord] = try await get(
+            path: "rest/v1/profiles",
+            queryItems: [
+                URLQueryItem(name: "select", value: "id,full_name,is_active"),
+                URLQueryItem(name: "id", value: "in.(\(uniquePatientIds.map { $0.uuidString.lowercased() }.joined(separator: ",")))")
+            ],
+            accessToken: accessToken
+        )
+
+        let patientRows: [PatientAccountRecord] = try await get(
+            path: "rest/v1/patient_accounts",
+            queryItems: [
+                URLQueryItem(name: "select", value: "user_id,dob,gender,blood_type"),
+                URLQueryItem(name: "user_id", value: "in.(\(uniquePatientIds.map { $0.uuidString.lowercased() }.joined(separator: ",")))")
+            ],
+            accessToken: accessToken
+        )
+
+        let patientByUserId = Dictionary(uniqueKeysWithValues: patientRows.map { ($0.userId, $0) })
+        let fallbackDOB = Calendar.current.date(byAdding: .year, value: -30, to: Date()) ?? Date()
+
+        return profiles.map { profile in
+            let patient = patientByUserId[profile.id]
+            return HMSPatient(
+                id: profile.id,
+                name: profile.fullName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                    ? (profile.fullName ?? "Patient")
+                    : "Patient",
+                dob: patient?.dob ?? fallbackDOB,
+                gender: patient?.gender ?? "Unknown",
+                bloodType: patient?.bloodType,
+                encryptedProfile: nil,
+                healthkitConsent: false
+            )
+        }
+    }
+
+    func fetchDoctorAppointments(accessToken: String, doctorId: UUID) async throws -> [SupabaseAppointmentRecord] {
+        try await get(
+            path: "rest/v1/appointments",
+            queryItems: [
+                URLQueryItem(name: "select", value: "id,patient_id,doctor_id,starts_at,ends_at,status,reason,notes,created_at,updated_at"),
+                URLQueryItem(name: "doctor_id", value: "eq.\(doctorId.uuidString.lowercased())"),
+                URLQueryItem(name: "starts_at", value: "gte.\(iso8601.string(from: Calendar.current.startOfDay(for: Date())))"),
+                URLQueryItem(name: "order", value: "starts_at.asc")
+            ],
+            accessToken: accessToken
+        )
     }
 
     func fetchPatientAppointments(accessToken: String, patientId: UUID) async throws -> [SupabaseAppointmentRecord] {
@@ -431,6 +491,13 @@ private struct StaffRecord: Decodable {
     let departmentId: UUID?
     let designation: String?
     let licenseNo: String?
+}
+
+private struct PatientAccountRecord: Decodable {
+    let userId: UUID
+    let dob: Date?
+    let gender: String?
+    let bloodType: String?
 }
 
 private struct AvailabilityRecord: Decodable {

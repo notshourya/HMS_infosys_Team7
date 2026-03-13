@@ -130,19 +130,19 @@ actor MockDatabaseService: HMSDatabaseService {
 
     // In-memory storage — mirrors HMSDataStore data
     private var users: [AppUser] = []
-    private var patients: [HMSPatient] = HMSPatient.samplePatients
-    private var doctors: [HMSDoctor] = HMSDoctor.sampleDoctors
-    private var departments: [Department] = Department.sampleDepartments
-    private var appointments: [HMSAppointment] = HMSAppointment.generateSampleAppointments()
+    private var patients: [HMSPatient] = []
+    private var doctors: [HMSDoctor] = []
+    private var departments: [Department] = []
+    private var appointments: [HMSAppointment] = []
     private var consents: [ConsentGrant] = []
     private var medicalRecords: [MedicalRecord] = []
-    private var prescriptions: [HMSPrescription] = HMSPrescription.generateSamplePrescriptions()
-    private var labTests: [HMSLabTest] = HMSLabTest.generateSampleLabTests()
+    private var prescriptions: [HMSPrescription] = []
+    private var labTests: [HMSLabTest] = []
     private var labResults: [LabResult] = []
-    private var medicationOrders: [MedicationOrder] = MedicationOrder.generateSampleOrders()
-    private var inventory: [InventoryItem] = InventoryItem.sampleInventory
-    private var billingRecords: [BillingRecord] = BillingRecord.generateSampleBilling()
-    private var reminders: [HMSReminder] = HMSReminder.generateSampleReminders()
+    private var medicationOrders: [MedicationOrder] = []
+    private var inventory: [InventoryItem] = []
+    private var billingRecords: [BillingRecord] = []
+    private var reminders: [HMSReminder] = []
     private var calendarEvents: [HMSCalendarEvent] = []
     private var auditLog: [AuditLogEntry] = []
     private var staffEntries: [StaffManagement] = []

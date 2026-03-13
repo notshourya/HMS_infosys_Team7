@@ -13,47 +13,47 @@ class HMSDataStore: ObservableObject {
     private let supabaseAppointments = SupabaseAppointmentService.shared
 
     // MARK: - Patient Data
-    @Published var currentPatient: HMSPatient = HMSPatient.samplePatient
-    @Published var patients: [HMSPatient] = HMSPatient.samplePatients
+    @Published var currentPatient: HMSPatient = HMSDataStore.emptyPatient()
+    @Published var patients: [HMSPatient] = []
 
     // MARK: - Appointments
-    @Published var appointments: [HMSAppointment] = HMSAppointment.generateSampleAppointments()
+    @Published var appointments: [HMSAppointment] = []
     @Published var isSyncingAppointments: Bool = false
 
     // MARK: - Reminders
-    @Published var reminders: [HMSReminder] = HMSReminder.generateSampleReminders()
+    @Published var reminders: [HMSReminder] = []
 
     // MARK: - Doctors, Nurses & Departments
-    @Published var doctors: [HMSDoctor] = HMSDoctor.sampleDoctors
-    @Published var nurses: [HMSNurse] = HMSNurse.sampleNurses
-    @Published var departments: [Department] = Department.sampleDepartments
+    @Published var doctors: [HMSDoctor] = []
+    @Published var nurses: [HMSNurse] = []
+    @Published var departments: [Department] = []
 
     // MARK: - Inventory
-    @Published var inventory: [InventoryItem] = InventoryItem.sampleInventory
+    @Published var inventory: [InventoryItem] = []
 
     // MARK: - Prescriptions
-    @Published var prescriptions: [HMSPrescription] = HMSPrescription.generateSamplePrescriptions()
+    @Published var prescriptions: [HMSPrescription] = []
 
     // MARK: - Lab Tests
-    @Published var labTests: [HMSLabTest] = HMSLabTest.generateSampleLabTests()
+    @Published var labTests: [HMSLabTest] = []
 
     // MARK: - Medication Orders
-    @Published var medicationOrders: [MedicationOrder] = MedicationOrder.generateSampleOrders()
+    @Published var medicationOrders: [MedicationOrder] = []
 
     // MARK: - Billing Records
-    @Published var billingRecords: [BillingRecord] = BillingRecord.generateSampleBilling()
+    @Published var billingRecords: [BillingRecord] = []
 
     // MARK: - Consent Grants
-    @Published var consentGrants: [ConsentGrant] = ConsentGrant.generateSampleConsents()
+    @Published var consentGrants: [ConsentGrant] = []
 
     // MARK: - Medical History Access Requests
-    @Published var medicalHistoryAccessRequests: [MedicalHistoryAccessRequest] = MedicalHistoryAccessRequest.sampleRequests()
+    @Published var medicalHistoryAccessRequests: [MedicalHistoryAccessRequest] = []
 
     // MARK: - Admin Instructions
-    @Published var adminInstructions: [AdminInstruction] = AdminInstruction.sampleInstructions()
+    @Published var adminInstructions: [AdminInstruction] = []
 
     // MARK: - Medical Profile
-    @Published var medicalProfile: PatientMedicalProfile = PatientMedicalProfile.sampleProfile()
+    @Published var medicalProfile: PatientMedicalProfile = HMSDataStore.emptyMedicalProfile()
 
     // MARK: - Computed Properties
 
@@ -482,6 +482,14 @@ class HMSDataStore: ObservableObject {
         self.departments = mergeDepartmentKeywords(existing: self.departments, incoming: departments)
         self.doctors = doctors
 
+        if let fetchedPatient = try await supabaseAppointments.fetchPatients(
+            accessToken: accessToken,
+            patientIds: [patientId]
+        ).first {
+            self.currentPatient = fetchedPatient
+            self.patients = mergePatients(existing: self.patients, incoming: [fetchedPatient])
+        }
+
         let appointmentRows = try await supabaseAppointments.fetchPatientAppointments(
             accessToken: accessToken,
             patientId: patientId
@@ -504,6 +512,65 @@ class HMSDataStore: ObservableObject {
                 updatedAt: row.updatedAt
             )
         }
+    }
+
+    func refreshDoctorAppointmentsData(accessToken: String, doctorId: UUID) async throws {
+        isSyncingAppointments = true
+        defer { isSyncingAppointments = false }
+
+        async let fetchedDepartments = supabaseAppointments.fetchDepartments(accessToken: accessToken)
+        async let fetchedDoctors = supabaseAppointments.fetchDoctors(accessToken: accessToken)
+        async let fetchedAppointmentRows = supabaseAppointments.fetchDoctorAppointments(
+            accessToken: accessToken,
+            doctorId: doctorId
+        )
+
+        let (departments, doctors, appointmentRows) = try await (
+            fetchedDepartments,
+            fetchedDoctors,
+            fetchedAppointmentRows
+        )
+
+        self.departments = mergeDepartmentKeywords(existing: self.departments, incoming: departments)
+        self.doctors = doctors
+
+        let fetchedPatients = try await supabaseAppointments.fetchPatients(
+            accessToken: accessToken,
+            patientIds: appointmentRows.map(\.patientId)
+        )
+        self.patients = mergePatients(existing: self.patients, incoming: fetchedPatients)
+
+        let doctorDeptById = Dictionary(uniqueKeysWithValues: doctors.map { ($0.id, $0.departmentId) })
+        self.appointments = appointmentRows.map { row in
+            HMSAppointment(
+                id: row.id,
+                patientId: row.patientId,
+                doctorId: row.doctorId,
+                departmentId: doctorDeptById[row.doctorId] ?? UUID(),
+                scheduledDate: row.startsAt,
+                timeSlot: slotLabel(from: row.startsAt),
+                status: mapAppointmentStatus(from: row.status),
+                declineReason: row.status.lowercased() == "declined" ? row.notes : nil,
+                followUpReason: row.reason,
+                parentAppointmentId: nil,
+                createdAt: row.createdAt,
+                updatedAt: row.updatedAt
+            )
+        }
+    }
+
+    func updateDoctorAppointmentStatus(
+        accessToken: String,
+        appointmentId: UUID,
+        status: AppointmentStatus,
+        reason: String? = nil
+    ) async throws {
+        try await supabaseAppointments.updateAppointmentStatus(
+            accessToken: accessToken,
+            appointmentId: appointmentId,
+            status: mapDatabaseStatus(from: status),
+            reason: reason
+        )
     }
 
     func fetchAvailableSlots(accessToken: String, doctorId: UUID, date: Date) async throws -> [String] {
@@ -576,11 +643,28 @@ class HMSDataStore: ObservableObject {
 
     private func mapAppointmentStatus(from dbStatus: String) -> AppointmentStatus {
         switch dbStatus.lowercased() {
+        case "pending": return .pending
         case "booked": return .confirmed
         case "completed": return .completed
         case "cancelled": return .cancelled
+        case "declined": return .declined
+        case "in_progress": return .inProgress
+        case "follow_up_pending": return .followUpPending
         case "rescheduled": return .rescheduled
         default: return .pending
+        }
+    }
+
+    private func mapDatabaseStatus(from status: AppointmentStatus) -> String {
+        switch status {
+        case .pending: return "pending"
+        case .confirmed: return "booked"
+        case .inProgress: return "in_progress"
+        case .completed: return "completed"
+        case .declined: return "declined"
+        case .cancelled: return "cancelled"
+        case .followUpPending: return "follow_up_pending"
+        case .rescheduled: return "rescheduled"
         }
     }
 
@@ -623,5 +707,74 @@ class HMSDataStore: ObservableObject {
                 updatedAt: dept.updatedAt
             )
         }
+    }
+
+    private func mergePatients(existing: [HMSPatient], incoming: [HMSPatient]) -> [HMSPatient] {
+        var merged = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+        for patient in incoming {
+            merged[patient.id] = patient
+        }
+        return merged.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private static func emptyPatient() -> HMSPatient {
+        HMSPatient(
+            id: UUID(),
+            name: "",
+            dob: Date.distantPast,
+            gender: "",
+            bloodType: nil,
+            encryptedProfile: nil,
+            healthkitConsent: false
+        )
+    }
+
+    private static func emptyMedicalProfile() -> PatientMedicalProfile {
+        let now = Date()
+        return PatientMedicalProfile(
+            id: UUID(),
+            patientId: UUID(),
+            bloodType: nil,
+            heightCm: nil,
+            weightKg: nil,
+            allergies: [],
+            existingConditions: [],
+            diagnoses: [],
+            surgicalHistory: [],
+            familyHistory: [],
+            currentMedications: [],
+            immunizations: [],
+            latestVitals: nil,
+            linkedPrescriptionIds: [],
+            linkedLabTestIds: [],
+            linkedMedicalRecordIds: [],
+            emergencyContactName: nil,
+            emergencyContactPhone: nil,
+            pendingReviewItems: [],
+            dataSourceLog: [],
+            versionHistory: [],
+            lastUpdatedAt: now,
+            createdAt: now
+        )
+    }
+
+    func resetRuntimeData() {
+        currentPatient = Self.emptyPatient()
+        patients = []
+        appointments = []
+        reminders = []
+        doctors = []
+        nurses = []
+        departments = []
+        inventory = []
+        prescriptions = []
+        labTests = []
+        medicationOrders = []
+        billingRecords = []
+        consentGrants = []
+        medicalHistoryAccessRequests = []
+        adminInstructions = []
+        medicalProfile = Self.emptyMedicalProfile()
+        isSyncingAppointments = false
     }
 }

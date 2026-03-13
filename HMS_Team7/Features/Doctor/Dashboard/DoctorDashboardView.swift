@@ -14,6 +14,32 @@ struct DoctorDashboardView: View {
 
     private let accentColor: Color = .teal
     @State private var showProfile = false
+    @State private var loadErrorMessage: String?
+
+    private var doctorAppointments: [HMSAppointment] {
+        guard let doctorId = auth.currentUserId else { return [] }
+        return dataStore.appointmentsForDoctor(doctorId)
+    }
+
+    private var todayAppointments: [HMSAppointment] {
+        doctorAppointments
+            .filter { Calendar.current.isDateInToday($0.scheduledAt) }
+            .sorted { $0.scheduledAt < $1.scheduledAt }
+    }
+
+    private var upcomingAppointments: [HMSAppointment] {
+        doctorAppointments
+            .filter { $0.scheduledDate > Date() && ($0.status == .confirmed || $0.status == .pending) }
+            .sorted { $0.scheduledDate < $1.scheduledDate }
+    }
+
+    private var completedCount: Int {
+        doctorAppointments.filter { $0.status == .completed }.count
+    }
+
+    private var pendingCount: Int {
+        doctorAppointments.filter { $0.status == .pending }.count
+    }
 
     var body: some View {
         NavigationStack {
@@ -37,10 +63,10 @@ struct DoctorDashboardView: View {
                     // MARK: - Stats Row
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
-                            DashboardStatPill(icon: "person.2.fill", label: "Patients Today", value: "\(dataStore.todayAppointments.count)", color: .teal)
-                            DashboardStatPill(icon: "calendar.badge.clock", label: "Scheduled", value: "\(dataStore.upcomingAppointments.count)", color: .blue)
-                            DashboardStatPill(icon: "checkmark.circle.fill", label: "Completed", value: "\(dataStore.appointments.filter { $0.status == .completed }.count)", color: .green)
-                            DashboardStatPill(icon: "exclamationmark.triangle.fill", label: "Pending Review", value: "\(dataStore.appointments.filter { $0.status == .pending }.count)", color: .orange)
+                            DashboardStatPill(icon: "person.2.fill", label: "Patients Today", value: "\(todayAppointments.count)", color: .teal)
+                            DashboardStatPill(icon: "calendar.badge.clock", label: "Scheduled", value: "\(upcomingAppointments.count)", color: .blue)
+                            DashboardStatPill(icon: "checkmark.circle.fill", label: "Completed", value: "\(completedCount)", color: .green)
+                            DashboardStatPill(icon: "exclamationmark.triangle.fill", label: "Pending Review", value: "\(pendingCount)", color: .orange)
                         }
                         .padding(.horizontal, 20)
                     }
@@ -51,14 +77,24 @@ struct DoctorDashboardView: View {
                         SectionHeader(title: "Today's Schedule", icon: "calendar")
                             .padding(.horizontal, 20)
 
-                        if dataStore.todayAppointments.isEmpty {
+                        if let loadErrorMessage {
+                            Text(loadErrorMessage)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                                .padding(.horizontal, 20)
+                        }
+
+                        if dataStore.isSyncingAppointments && todayAppointments.isEmpty {
+                            ProgressView("Loading today's appointments...")
+                                .padding(.horizontal, 20)
+                        } else if todayAppointments.isEmpty {
                             EmptyStateView(
                                 icon: "calendar.badge.checkmark",
                                 title: "No Appointments Today",
                                 message: "Your schedule is clear for today."
                             )
                         } else {
-                            ForEach(Array(dataStore.todayAppointments.enumerated()), id: \.element.id) { index, appointment in
+                            ForEach(Array(todayAppointments.enumerated()), id: \.element.id) { index, appointment in
                                 doctorAppointmentCard(appointment)
                                     .padding(.horizontal, 20)
                                     .animateOnAppear(delay: 0.15 + Double(index) * 0.06)
@@ -124,6 +160,9 @@ struct DoctorDashboardView: View {
             .sheet(isPresented: $showProfile) {
                 DoctorProfileSheet()
             }
+            .task(id: auth.currentUserId) {
+                await refreshLoop()
+            }
         }
     }
 
@@ -144,8 +183,8 @@ struct DoctorDashboardView: View {
                 Text(appointment.scheduledAt.timeString)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                if let reason = appointment.reasonText {
-                    Text(reason)
+                if let consultationType = consultationType(for: appointment) {
+                    Text("Consultation: \(consultationType)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -165,7 +204,7 @@ struct DoctorDashboardView: View {
         .padding(16)
         .glassCard()
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(patient?.fullName ?? "Patient") at \(appointment.scheduledAt.timeString). Status: \(appointment.status.displayName)")
+        .accessibilityLabel("\(patient?.fullName ?? "Patient") at \(appointment.scheduledAt.timeString)\(consultationType(for: appointment).map { ", consultation type: \($0)" } ?? ""). Status: \(appointment.status.displayName)")
     }
 
     @ViewBuilder
@@ -198,6 +237,36 @@ struct DoctorDashboardView: View {
         case 0..<12: return "Morning"
         case 12..<17: return "Afternoon"
         default: return "Evening"
+        }
+    }
+
+    private func consultationType(for appointment: HMSAppointment) -> String? {
+        let trimmed = appointment.reasonText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed?.isEmpty == false ? trimmed : nil
+    }
+
+    private func refreshLoop() async {
+        while !Task.isCancelled {
+            await refreshAppointments()
+            try? await Task.sleep(for: .seconds(20))
+        }
+    }
+
+    private func refreshAppointments() async {
+        guard let accessToken = auth.currentAccessToken,
+              let doctorId = auth.currentUserId else {
+            loadErrorMessage = "Sign in again to load appointments."
+            return
+        }
+
+        do {
+            try await dataStore.refreshDoctorAppointmentsData(
+                accessToken: accessToken,
+                doctorId: doctorId
+            )
+            loadErrorMessage = nil
+        } catch {
+            loadErrorMessage = error.localizedDescription
         }
     }
 }
