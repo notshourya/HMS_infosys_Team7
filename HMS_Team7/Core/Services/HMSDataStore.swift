@@ -623,7 +623,6 @@ class HMSDataStore: ObservableObject {
             if let originalIndex = appointments.firstIndex(where: { $0.id == originalId }) {
                 appointments[originalIndex].status = .rescheduled
                 appointments[originalIndex].updatedAt = Date()
-                appointments[originalIndex].declineReason = "Rescheduled by patient"
             }
         } else {
             inserted = try await supabaseAppointments.bookAppointment(

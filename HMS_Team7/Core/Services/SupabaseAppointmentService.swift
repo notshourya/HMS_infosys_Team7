@@ -88,7 +88,7 @@ actor SupabaseAppointmentService {
         let records: [DepartmentRecord] = try await get(
             path: "rest/v1/departments",
             queryItems: [
-                URLQueryItem(name: "select", value: "id,name,description"),
+                URLQueryItem(name: "select", value: "id,name,description,department_type,is_active,symptom_keywords,created_at,updated_at"),
                 URLQueryItem(name: "is_active", value: "eq.true"),
                 URLQueryItem(name: "order", value: "name.asc")
             ],
@@ -97,15 +97,16 @@ actor SupabaseAppointmentService {
 
         return records.map {
             let generatedKeywords = Self.derivedKeywords(name: $0.name, description: $0.description)
+            let now = Date()
             return Department(
                 id: $0.id,
                 name: $0.name,
                 description: $0.description,
-                departmentType: .medical,
-                isActive: true,
-                symptomKeywords: generatedKeywords,
-                createdAt: Date(),
-                updatedAt: Date()
+                departmentType: $0.departmentType ?? .medical,
+                isActive: $0.isActive ?? true,
+                symptomKeywords: ($0.symptomKeywords?.isEmpty == false) ? ($0.symptomKeywords ?? []) : generatedKeywords,
+                createdAt: $0.createdAt ?? now,
+                updatedAt: $0.updatedAt ?? now
             )
         }
     }
@@ -123,7 +124,7 @@ actor SupabaseAppointmentService {
         guard !profiles.isEmpty else { return [] }
 
         let staffRows: [StaffRecord] = try await get(
-            path: "rest/v1/doctor_accounts",
+            path: "rest/v1/staff_accounts",
             queryItems: [
                 URLQueryItem(name: "select", value: "user_id,department_id,designation,license_no"),
                 URLQueryItem(name: "user_id", value: "in.(\(profiles.map { $0.id.uuidString.lowercased() }.joined(separator: ",")))")
@@ -479,6 +480,12 @@ actor SupabaseAppointmentService {
         let body = String(data: data, encoding: .utf8) ?? "<non-utf8>"
         Logger.auth.error("[SupabaseAppointmentService] \(context, privacy: .public) failed HTTP \(statusCode, privacy: .public). body=\(body, privacy: .public)")
 
+        if statusCode == 404 && context.localizedCaseInsensitiveContains("rpc/reschedule_appointment") {
+            return .network("Reschedule API is not installed on Supabase (HTTP 404).")
+        }
+        if statusCode == 404 && context.localizedCaseInsensitiveContains("rpc/cancel_appointment") {
+            return .network("Cancel API is not installed on Supabase (HTTP 404).")
+        }
         if body.localizedCaseInsensitiveContains("doctor_not_available") {
             return .network("Doctor is not available at the selected time.")
         }
@@ -554,6 +561,11 @@ private struct DepartmentRecord: Decodable {
     let id: UUID
     let name: String
     let description: String?
+    let departmentType: DepartmentType?
+    let isActive: Bool?
+    let symptomKeywords: [String]?
+    let createdAt: Date?
+    let updatedAt: Date?
 }
 
 private struct ProfileRecord: Decodable {
@@ -584,6 +596,20 @@ private struct AvailabilityRecord: Decodable {
 }
 
 private struct BookAppointmentRPCPayload: Encodable {
+    let pDoctorId: UUID
+    let pStartsAt: String
+    let pEndsAt: String
+    let pReason: String?
+    let pNotes: String?
+}
+
+private struct CancelAppointmentRPCPayload: Encodable {
+    let pAppointmentId: UUID
+    let pReason: String?
+}
+
+private struct RescheduleAppointmentRPCPayload: Encodable {
+    let pOriginalAppointmentId: UUID
     let pDoctorId: UUID
     let pStartsAt: String
     let pEndsAt: String

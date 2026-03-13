@@ -19,6 +19,11 @@ struct PatientDashboardView: View {
     @State private var expandedAdherence = false
 
     private let accentColor: Color = .blue
+    private var todaysConfirmedAppointments: [HMSAppointment] {
+        dataStore.todayAppointments
+            .filter { $0.status == .confirmed }
+            .sorted { $0.scheduledDate < $1.scheduledDate }
+    }
 
     var body: some View {
         NavigationStack {
@@ -73,12 +78,12 @@ struct PatientDashboardView: View {
                     .animateOnAppear(delay: 0.1)
 
                     // MARK: - Today's Appointments (Clickable)
-                    if !dataStore.todayAppointments.isEmpty {
+                    if !todaysConfirmedAppointments.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
                             SectionHeader(title: "Today's Appointments", icon: "calendar")
                                 .padding(.horizontal, 20)
 
-                            ForEach(dataStore.todayAppointments) { appointment in
+                            ForEach(todaysConfirmedAppointments) { appointment in
                                 Button {
                                     selectedAppointment = appointment
                                 } label: {
@@ -976,6 +981,7 @@ struct AppointmentDetailSheet: View {
             let cancellationReason = "Cancelled by patient"
             if SupabaseConfig.isConfigured, let token = auth.currentAccessToken {
                 isCancelling = true
+                cancelErrorMessage = nil
                 defer { isCancelling = false }
                 do {
                     _ = try await dataStore.cancelAppointment(

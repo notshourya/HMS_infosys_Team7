@@ -173,6 +173,10 @@ struct AppointmentBookingView: View {
         return dataStore.doctors.filter { $0.departmentId == dept.id && $0.isActive }
     }
 
+    private var medicalDepartments: [Department] {
+        dataStore.departments.filter { $0.departmentType == .medical && $0.isActive }
+    }
+
     // MARK: - Body
 
     var body: some View {
@@ -256,7 +260,11 @@ struct AppointmentBookingView: View {
         .onAppear {
             if isPrefilledMode {
                 selectedDoctor = followUpDoctor
-                selectedDepartment = followUpDepartment
+                if let followUpDepartment {
+                    selectedDepartment = followUpDepartment
+                } else if let followUpDoctor {
+                    selectedDepartment = dataStore.department(for: followUpDoctor.departmentId)
+                }
                 currentStep = .dateTimeSelection
             }
             Task {
@@ -545,7 +553,7 @@ struct AppointmentBookingView: View {
             let isSymptomSearch = bookingMethod == .symptom && !symptomText.trimmingCharacters(in: .whitespaces).isEmpty
             let depts = isSymptomSearch && !matchedDepartments.isEmpty
                 ? matchedDepartments
-                : dataStore.departments
+                : medicalDepartments
 
             // "No exact match" hint
             if isSymptomSearch && matchedDepartments.isEmpty && !symptomText.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -1087,14 +1095,31 @@ struct AppointmentBookingView: View {
     // MARK: - Submit Booking
 
     private func submitBooking() async {
+        if isReschedule, followUpParentAppointmentId == nil {
+            submitErrorMessage = "Unable to reschedule this appointment. Please reopen from appointment details."
+            return
+        }
+
         guard let doctor = selectedDoctor,
-              let dept = selectedDepartment,
               let timeSlot = selectedTimeSlot,
               let patientId = auth.currentUserId,
               let accessToken = auth.currentAccessToken else {
             submitErrorMessage = "Session expired. Please sign in again."
             return
         }
+
+        let resolvedDepartmentId: UUID = {
+            if let selectedDepartment {
+                return selectedDepartment.id
+            }
+            if let doctorDepartment = dataStore.department(for: doctor.departmentId) {
+                return doctorDepartment.id
+            }
+            if let firstDepartment = medicalDepartments.first {
+                return firstDepartment.id
+            }
+            return doctor.departmentId
+        }()
 
         isSubmitting = true
         submitErrorMessage = nil
@@ -1117,7 +1142,7 @@ struct AppointmentBookingView: View {
                 accessToken: accessToken,
                 patientId: patientId,
                 doctorId: doctor.id,
-                departmentId: dept.id,
+                departmentId: resolvedDepartmentId,
                 date: selectedDate,
                 timeSlot: timeSlot,
                 reason: isReschedule ? nil : followUpReasonText,
@@ -1129,7 +1154,9 @@ struct AppointmentBookingView: View {
             await calendarService.createEventsFromAppointment(
                 appointment,
                 doctorName: doctor.fullName,
-                departmentName: dept.name
+                departmentName: selectedDepartment?.name
+                    ?? dataStore.department(for: resolvedDepartmentId)?.name
+                    ?? "Department"
             )
 
             // Refresh in-memory state from Supabase
@@ -1250,7 +1277,7 @@ struct AppointmentBookingView: View {
 
         var scored: [ScoredDept] = []
 
-        for dept in dataStore.departments {
+        for dept in medicalDepartments {
             var score = 0
             var reasons: [String] = []
 
