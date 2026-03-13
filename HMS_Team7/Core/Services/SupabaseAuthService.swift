@@ -457,6 +457,104 @@ actor SupabaseAuthService {
         throw SupabaseAuthClientError.decodeFailed
     }
 
+    func fetchDepartments(accessToken: String) async throws -> [Department] {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            throw SupabaseAuthClientError.notConfigured
+        }
+
+        var components = URLComponents(
+            url: baseURL
+                .appendingPathComponent("rest")
+                .appendingPathComponent("v1")
+                .appendingPathComponent("departments"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [
+            URLQueryItem(name: "select", value: "id,name,description,department_type,is_active,symptom_keywords,created_at,updated_at"),
+            URLQueryItem(name: "order", value: "name.asc")
+        ]
+
+        guard let url = components?.url else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let message = String(data: data, encoding: .utf8) ?? "Failed to fetch departments (HTTP \(http.statusCode))."
+            throw SupabaseAuthClientError.network(message)
+        }
+
+        do {
+            let decoder = Self.supabaseJSONDecoder()
+            return try decoder.decode([Department].self, from: data)
+        } catch {
+            throw SupabaseAuthClientError.decodeFailed
+        }
+    }
+
+    func createDepartment(accessToken: String, department: Department) async throws -> Department {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            throw SupabaseAuthClientError.notConfigured
+        }
+
+        var components = URLComponents(
+            url: baseURL
+                .appendingPathComponent("rest")
+                .appendingPathComponent("v1")
+                .appendingPathComponent("departments"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [
+            URLQueryItem(name: "select", value: "id,name,description,department_type,is_active,symptom_keywords,created_at,updated_at")
+        ]
+
+        guard let url = components?.url else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("return=representation", forHTTPHeaderField: "Prefer")
+        request.httpBody = try JSONEncoder().encode(SupabaseDepartmentInsertPayload(from: department))
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let message = String(data: data, encoding: .utf8) ?? "Failed to create department (HTTP \(http.statusCode))."
+            throw SupabaseAuthClientError.network(message)
+        }
+
+        do {
+            let decoder = Self.supabaseJSONDecoder()
+            if let created = try decoder.decode([Department].self, from: data).first {
+                return created
+            }
+            if let created = try? decoder.decode(Department.self, from: data) {
+                return created
+            }
+            throw SupabaseAuthClientError.decodeFailed
+        } catch let error as SupabaseAuthClientError {
+            throw error
+        } catch {
+            throw SupabaseAuthClientError.decodeFailed
+        }
+    }
+
     func ensurePatientAccount(accessToken: String, authId: UUID) async throws {
         guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
             throw SupabaseAuthClientError.notConfigured
@@ -632,6 +730,23 @@ actor SupabaseAuthService {
         return formatter.string(from: date)
     }
 
+    private static func supabaseJSONDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        let formatterWithFractional = ISO8601DateFormatter()
+        formatterWithFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let formatterBasic = ISO8601DateFormatter()
+        formatterBasic.formatOptions = [.withInternetDateTime]
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            if let date = formatterWithFractional.date(from: raw) ?? formatterBasic.date(from: raw) {
+                return date
+            }
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 date: \(raw)")
+        }
+        return decoder
+    }
+
     private func parseOAuthParams(from callbackURL: URL) -> [String: String] {
         var merged: [String: String] = [:]
 
@@ -684,6 +799,33 @@ private struct StaffForgotPasswordPayload: Encodable {
     enum CodingKeys: String, CodingKey {
         case employeeCode = "employee_code"
         case redirectTo = "redirect_to"
+    }
+}
+
+private struct SupabaseDepartmentInsertPayload: Encodable {
+    let id: UUID
+    let name: String
+    let description: String?
+    let departmentType: DepartmentType
+    let isActive: Bool
+    let symptomKeywords: [String]
+
+    init(from department: Department) {
+        self.id = department.id
+        self.name = department.name
+        self.description = department.description
+        self.departmentType = department.departmentType
+        self.isActive = department.isActive
+        self.symptomKeywords = department.symptomKeywords
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case description
+        case departmentType = "department_type"
+        case isActive = "is_active"
+        case symptomKeywords = "symptom_keywords"
     }
 }
 

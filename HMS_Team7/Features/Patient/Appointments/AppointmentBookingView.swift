@@ -646,7 +646,18 @@ struct AppointmentBookingView: View {
     private func doctorCard(_ doctor: HMSDoctor) -> some View {
         let dept = dataStore.department(for: doctor.departmentId)
         let isSelected = selectedDoctor?.id == doctor.id
-        let cardColor = departmentColor(dept ?? Department(id: UUID(), name: "", description: nil, symptomKeywords: []))
+        let cardColor = departmentColor(
+            dept ?? Department(
+                id: UUID(),
+                name: "",
+                description: nil,
+                departmentType: .medical,
+                isActive: true,
+                symptomKeywords: [],
+                createdAt: Date(),
+                updatedAt: Date()
+            )
+        )
 
         Button {
             withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
