@@ -625,17 +625,3 @@ private struct UpdateAppointmentPayload: Encodable {
 private struct AppointmentIDOnly: Decodable {
     let id: UUID
 }
-
-private struct CancelAppointmentRPCPayload: Encodable {
-    let pAppointmentId: UUID
-    let pReason: String?
-}
-
-private struct RescheduleAppointmentRPCPayload: Encodable {
-    let pOriginalAppointmentId: UUID
-    let pDoctorId: UUID
-    let pStartsAt: String
-    let pEndsAt: String
-    let pReason: String?
-    let pNotes: String?
-}
