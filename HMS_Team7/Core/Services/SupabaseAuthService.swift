@@ -22,6 +22,8 @@ enum SupabaseAuthClientError: Error, LocalizedError {
     case invalidOAuthRedirect
     case invalidResponse
     case unauthorized
+    case accountDisabled
+    case accountNotProvisioned
     case decodeFailed
     case network(String)
 
@@ -35,6 +37,10 @@ enum SupabaseAuthClientError: Error, LocalizedError {
             return "Supabase returned an invalid response."
         case .unauthorized:
             return "Invalid email or password."
+        case .accountDisabled:
+            return "Your account is disabled."
+        case .accountNotProvisioned:
+            return "Your staff account is not provisioned yet."
         case .decodeFailed:
             return "Failed to decode Supabase auth response."
         case .network(let message):
@@ -47,6 +53,16 @@ actor SupabaseAuthService {
     static let shared = SupabaseAuthService()
 
     private init() {}
+
+    private func edgeFunctionURL(named functionName: String) throws -> URL {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            throw SupabaseAuthClientError.notConfigured
+        }
+        return baseURL
+            .appendingPathComponent("functions")
+            .appendingPathComponent("v1")
+            .appendingPathComponent(functionName)
+    }
 
     func signInWithPassword(email: String, password: String) async throws -> SupabaseAuthSession {
         guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
@@ -112,6 +128,111 @@ actor SupabaseAuthService {
             accessToken: decoded.accessToken,
             refreshToken: decoded.refreshToken
         )
+    }
+
+    func signInStaff(employeeCode: String, password: String) async throws -> StaffEmployeeSession {
+        let endpoint = try edgeFunctionURL(named: "staff-login")
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.httpBody = try JSONEncoder().encode(StaffLoginFunctionPayload(
+            employeeCode: employeeCode,
+            password: password
+        ))
+
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw SupabaseAuthClientError.network(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        if http.statusCode == 403 {
+            let backendError = (try? JSONDecoder().decode(SupabaseErrorResponse.self, from: data).errorDescription.lowercased()) ?? ""
+            if backendError.contains("account_disabled") {
+                throw SupabaseAuthClientError.accountDisabled
+            }
+            if backendError.contains("account_not_provisioned") {
+                throw SupabaseAuthClientError.accountNotProvisioned
+            }
+            throw SupabaseAuthClientError.unauthorized
+        }
+
+        if http.statusCode == 400 || http.statusCode == 401 {
+            throw SupabaseAuthClientError.unauthorized
+        }
+
+        guard (200...299).contains(http.statusCode) else {
+            if http.statusCode == 404 {
+                throw SupabaseAuthClientError.network("staff-login function is not deployed.")
+            }
+            let message = (try? JSONDecoder().decode(SupabaseErrorResponse.self, from: data).errorDescription)
+                ?? String(data: data, encoding: .utf8)
+                ?? "Staff sign-in failed (HTTP \(http.statusCode))."
+            throw SupabaseAuthClientError.network(message)
+        }
+
+        let decoded: StaffLoginFunctionResponse
+        do {
+            decoded = try JSONDecoder().decode(StaffLoginFunctionResponse.self, from: data)
+        } catch {
+            Logger.auth.error("[SupabaseAuthService] staff-login decode failed: \(error.localizedDescription, privacy: .public)")
+            throw SupabaseAuthClientError.decodeFailed
+        }
+
+        guard let authId = decoded.authId else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+        guard !decoded.accessToken.isEmpty else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        return StaffEmployeeSession(
+            authId: authId,
+            profileId: decoded.profileId,
+            email: decoded.email,
+            fullName: decoded.fullName,
+            role: decoded.role,
+            employeeCode: decoded.employeeCode,
+            accessToken: decoded.accessToken,
+            refreshToken: decoded.refreshToken,
+            isActive: decoded.isActive
+        )
+    }
+
+    func requestStaffPasswordReset(employeeCode: String, redirectTo: URL) async throws {
+        let endpoint = try edgeFunctionURL(named: "staff-forgot-password")
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.httpBody = try JSONEncoder().encode(StaffForgotPasswordPayload(
+            employeeCode: employeeCode,
+            redirectTo: redirectTo.absoluteString
+        ))
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        guard (200...299).contains(http.statusCode) else {
+            if http.statusCode == 404 {
+                throw SupabaseAuthClientError.network("staff-forgot-password function is not deployed.")
+            }
+            let message = (try? JSONDecoder().decode(SupabaseErrorResponse.self, from: data).errorDescription)
+                ?? String(data: data, encoding: .utf8)
+                ?? "Password reset request failed (HTTP \(http.statusCode))."
+            throw SupabaseAuthClientError.network(message)
+        }
     }
 
     func signOut(accessToken: String, scope: String = "local") async throws {
@@ -544,6 +665,90 @@ private struct SignInPayload: Encodable {
 
 private struct SignOutPayload: Encodable {
     let scope: String
+}
+
+private struct StaffLoginFunctionPayload: Encodable {
+    let employeeCode: String
+    let password: String
+
+    enum CodingKeys: String, CodingKey {
+        case employeeCode = "employee_code"
+        case password
+    }
+}
+
+private struct StaffForgotPasswordPayload: Encodable {
+    let employeeCode: String
+    let redirectTo: String
+
+    enum CodingKeys: String, CodingKey {
+        case employeeCode = "employee_code"
+        case redirectTo = "redirect_to"
+    }
+}
+
+struct StaffEmployeeSession: Sendable {
+    let authId: UUID
+    let profileId: UUID?
+    let email: String?
+    let fullName: String?
+    let role: String?
+    let employeeCode: String?
+    let accessToken: String
+    let refreshToken: String?
+    let isActive: Bool?
+}
+
+private struct StaffLoginFunctionResponse: Decodable {
+    let accessToken: String
+    let refreshToken: String?
+    let authId: UUID?
+    let profileId: UUID?
+    let email: String?
+    let fullName: String?
+    let role: String?
+    let employeeCode: String?
+    let isActive: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token"
+        case refreshToken = "refresh_token"
+        case authId = "auth_id"
+        case userId = "user_id"
+        case id
+        case profileId = "profile_id"
+        case email
+        case fullName = "full_name"
+        case role
+        case employeeCode = "employee_code"
+        case isActive = "is_active"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        accessToken = try container.decode(String.self, forKey: .accessToken)
+        refreshToken = try container.decodeIfPresent(String.self, forKey: .refreshToken)
+        email = try container.decodeIfPresent(String.self, forKey: .email)
+        fullName = try container.decodeIfPresent(String.self, forKey: .fullName)
+        role = try container.decodeIfPresent(String.self, forKey: .role)
+        employeeCode = try container.decodeIfPresent(String.self, forKey: .employeeCode)
+        isActive = try container.decodeIfPresent(Bool.self, forKey: .isActive)
+
+        let authIdRaw = try container.decodeIfPresent(String.self, forKey: .authId)
+            ?? (try container.decodeIfPresent(String.self, forKey: .userId))
+            ?? (try container.decodeIfPresent(String.self, forKey: .id))
+        if let authIdRaw {
+            authId = UUID(uuidString: authIdRaw)
+        } else {
+            authId = nil
+        }
+
+        if let profileRaw = try container.decodeIfPresent(String.self, forKey: .profileId) {
+            profileId = UUID(uuidString: profileRaw)
+        } else {
+            profileId = nil
+        }
+    }
 }
 
 private struct TokenResponse: Decodable {

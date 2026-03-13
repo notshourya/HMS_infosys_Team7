@@ -8,3 +8,7 @@ xcuserdata/
 HMS_Team7/Config/LocalSecrets.xcconfig
 HMS_Team7/Config/.env
 HMS_Team7/Config/.env.local
+
+# Supabase function local env
+supabase/functions/.env
+supabase/functions/.env.local

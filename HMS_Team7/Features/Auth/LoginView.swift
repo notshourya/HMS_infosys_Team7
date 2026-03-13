@@ -3,13 +3,12 @@
 //  HMS
 //
 //  Hospital Management System — Login Screen
-//  Role-based authentication
+//  Role-resolved authentication
 //  - Patient: Google/Apple social sign-in
-//  - Staff/Lab/Admin/Doctor/Pharmacy: email + password login
+//  - Staff/Lab/Admin/Doctor/Pharmacy: employee ID + password login
 //
 
 import SwiftUI
-import AuthenticationServices
 
 struct LoginView: View {
     @EnvironmentObject var auth: AuthService
@@ -23,34 +22,35 @@ struct LoginView: View {
 
     // Staff login
     @State private var isStaffMode = false
-    @State private var selectedStaffRole: UserRole = .doctor
-    @State private var staffEmail = ""
+    @State private var staffEmployeeCode = ""
     @State private var staffPassword = ""
+    @State private var infoMessage: String?
 
     enum AuthProvider { case google, apple }
 
-    private static let staffRoles: [UserRole] = [.doctor, .nurse, .admin, .labStaff, .pharmacyStaff]
-
-    /// The role to authenticate with — `.patient` normally, or the chosen staff role
-    private var loginRole: UserRole {
-        isStaffMode ? selectedStaffRole : .patient
-    }
+    private let staffTint: Color = .teal
 
     var body: some View {
         ScrollView {
             VStack(spacing: 28) {
                 Spacer(minLength: 40)
 
+                modeSwitch
+                    .padding(.horizontal, 30)
+                    .opacity(hasAppeared ? 1 : 0)
+                    .offset(y: hasAppeared ? 0 : 12)
+                    .animation(.easeOut(duration: 0.35), value: hasAppeared)
+
                 // MARK: - Hospital Branding
                 VStack(spacing: 16) {
                     ZStack {
                         Circle()
-                            .fill(isStaffMode ? selectedStaffRole.color.opacity(0.12) : Color.blue.opacity(0.1))
-                            .frame(width: 100, height: 100)
+                            .fill(isStaffMode ? staffTint.opacity(0.12) : Color.blue.opacity(0.1))
+                            .frame(width: isStaffMode ? 84 : 100, height: isStaffMode ? 84 : 100)
 
-                        Image(systemName: isStaffMode ? selectedStaffRole.icon : "cross.case.fill")
-                            .font(.system(size: 40))
-                            .foregroundStyle(isStaffMode ? AnyShapeStyle(selectedStaffRole.color.gradient) : AnyShapeStyle(Color.blue.gradient))
+                        Image(systemName: isStaffMode ? "person.text.rectangle.fill" : "cross.case.fill")
+                            .font(.system(size: isStaffMode ? 34 : 40))
+                            .foregroundStyle(isStaffMode ? AnyShapeStyle(staffTint.gradient) : AnyShapeStyle(Color.blue.gradient))
                             .contentTransition(.symbolEffect(.replace))
                     }
                     .opacity(hasAppeared ? 1 : 0)
@@ -58,12 +58,12 @@ struct LoginView: View {
                     .animation(.spring(response: 0.6, dampingFraction: 0.7), value: hasAppeared)
 
                     VStack(spacing: 6) {
-                        Text(isStaffMode ? "Staff Sign In" : "Welcome Back")
+                        Text(isStaffMode ? "Clinical Staff Portal" : "Welcome Back")
                             .font(.system(size: 30, weight: .bold, design: .rounded))
                             .contentTransition(.numericText())
 
                         Text(isStaffMode
-                             ? "Sign in with your assigned credentials"
+                             ? "Secure sign in with your hospital credentials"
                              : "Sign in to your HMS account")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -74,41 +74,42 @@ struct LoginView: View {
                     .animation(.easeOut(duration: 0.5).delay(0.1), value: hasAppeared)
                 }
 
-                // MARK: - Staff Role Picker (only in staff mode)
-                if isStaffMode {
-                    VStack(spacing: 12) {
-                        Text("Select your role")
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        HStack(spacing: 10) {
-                            ForEach(Self.staffRoles) { role in
-                                staffRoleButton(for: role)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 30)
-                    .transition(.opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.95)))
-                }
-
                 // MARK: - Sign-In Buttons
                 VStack(spacing: 14) {
                     if isStaffMode {
-                        FloatingTextField(
-                            icon: "envelope.fill",
-                            placeholder: "Work Email",
-                            text: $staffEmail,
-                            accentColor: selectedStaffRole.color
-                        )
+                        VStack(spacing: 12) {
+                            FloatingTextField(
+                                icon: "person.text.rectangle.fill",
+                                placeholder: "Employee ID",
+                                text: $staffEmployeeCode,
+                                accentColor: staffTint
+                            )
 
-                        FloatingTextField(
-                            icon: "lock.fill",
-                            placeholder: "Password",
-                            text: $staffPassword,
-                            accentColor: selectedStaffRole.color,
-                            isSecure: true
-                        )
+                            FloatingTextField(
+                                icon: "lock.fill",
+                                placeholder: "Password",
+                                text: $staffPassword,
+                                accentColor: staffTint,
+                                isSecure: true
+                            )
+
+                            HStack(alignment: .center, spacing: 8) {
+                                Text("Use credentials issued by hospital administration.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                                Button("Forgot password?") {
+                                    Task { await performStaffPasswordReset() }
+                                }
+                                .font(.caption.weight(.semibold))
+                                .buttonStyle(.plain)
+                                .foregroundStyle(staffTint)
+                                .disabled(isLoading || staffEmployeeCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                        }
+                        .padding(14)
+                        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
 
                         Button {
                             Task { await performStaffLogin() }
@@ -120,9 +121,9 @@ struct LoginView: View {
                                 } else {
                                     Image(systemName: "person.badge.key.fill")
                                         .font(.title3)
-                                        .foregroundStyle(selectedStaffRole.color.gradient)
+                                        .foregroundStyle(staffTint.gradient)
                                 }
-                                Text("Sign in as \(selectedStaffRole.displayName)")
+                                Text("Sign in to Staff Portal")
                                     .font(.headline.weight(.semibold))
                             }
                             .frame(maxWidth: .infinity)
@@ -130,8 +131,8 @@ struct LoginView: View {
                         }
                         .controlSize(.large)
                         .buttonStyle(.glassProminent)
-                        .tint(selectedStaffRole.color.gradient)
-                        .disabled(isLoading || staffEmail.trimmingCharacters(in: .whitespaces).isEmpty || staffPassword.isEmpty)
+                        .tint(staffTint)
+                        .disabled(isLoading || staffEmployeeCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || staffPassword.isEmpty)
                     } else {
                         // Google Sign-In
                         Button {
@@ -187,6 +188,21 @@ struct LoginView: View {
                         ErrorTextView(message: error)
                             .transition(.opacity.combined(with: .move(edge: .top)))
                     }
+
+                    if let infoMessage {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.green)
+                            Text(infoMessage)
+                                .font(.footnote)
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(14)
+                        .glassEffect(in: .capsule)
+                        .overlay(Capsule().stroke(Color.green.opacity(0.35), lineWidth: 1))
+                    }
                 }
                 .padding(.horizontal, 30)
                 .opacity(hasAppeared ? 1 : 0)
@@ -207,31 +223,8 @@ struct LoginView: View {
 
                 Spacer(minLength: 20)
 
-                // MARK: - Staff / Patient Toggle + Sign Up
+                // MARK: - Footer
                 VStack(spacing: 10) {
-                    Rectangle()
-                        .fill(.secondary.opacity(0.2))
-                        .frame(height: 0.5)
-                        .padding(.horizontal, 50)
-
-                    // Toggle between patient and staff mode
-                    Button {
-                        withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
-                            isStaffMode.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: isStaffMode ? "person.fill" : "person.badge.key.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            Text(isStaffMode
-                                 ? "Patient? **Sign in here**"
-                                 : "Hospital staff? **Sign in here**")
-                                .font(.footnote)
-                                .foregroundColor(.primary)
-                        }
-                    }
-
                     // Only show sign-up option in patient mode
                     if !isStaffMode {
                         Button {
@@ -257,54 +250,75 @@ struct LoginView: View {
         }
     }
 
-    // MARK: - Staff Role Button
+    private var modeSwitch: some View {
+        HStack(spacing: 8) {
+            modeSwitchButton(
+                title: "Patient",
+                icon: "person.fill",
+                isSelected: !isStaffMode,
+                tint: .blue
+            ) {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                    isStaffMode = false
+                    errorMessage = nil
+                    infoMessage = nil
+                }
+            }
+
+            modeSwitchButton(
+                title: "Staff",
+                icon: "person.badge.key.fill",
+                isSelected: isStaffMode,
+                tint: staffTint
+            ) {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                    isStaffMode = true
+                    errorMessage = nil
+                    infoMessage = nil
+                }
+            }
+        }
+        .padding(6)
+        .background(Color.secondary.opacity(0.12), in: Capsule())
+    }
 
     @ViewBuilder
-    private func staffRoleButton(for role: UserRole) -> some View {
-        let isSelected = selectedStaffRole == role
-        Button {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                selectedStaffRole = role
+    private func modeSwitchButton(
+        title: String,
+        icon: String,
+        isSelected: Bool,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.caption.weight(.semibold))
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
             }
-        } label: {
-            VStack(spacing: 6) {
-                Image(systemName: role.icon)
-                    .font(.system(size: 20))
-                    .frame(height: 24)
-                Text(role.displayName)
-                    .font(.system(size: 10, weight: .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
+            .foregroundStyle(isSelected ? .white : .secondary)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
+            .padding(.vertical, 10)
             .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(isSelected ? role.color.opacity(0.15) : Color.clear)
+                Capsule()
+                    .fill(isSelected ? AnyShapeStyle(tint.gradient) : AnyShapeStyle(Color.clear))
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(isSelected ? role.color : Color.secondary.opacity(0.2), lineWidth: isSelected ? 1.5 : 0.5)
-            )
-            .foregroundStyle(isSelected ? role.color : .secondary)
         }
         .buttonStyle(.plain)
     }
 
-        // MARK: - Staff Login Handler
+    // MARK: - Staff Login Handler
 
     @MainActor
     private func performStaffLogin() async {
         errorMessage = nil
+        infoMessage = nil
         isLoading = true
         loadingProvider = nil
 
         do {
-            try await auth.signIn(
-                email: staffEmail.trimmingCharacters(in: .whitespacesAndNewlines),
-                password: staffPassword,
-                role: selectedStaffRole
-            )
+            try await auth.signIn(employeeCode: staffEmployeeCode, password: staffPassword)
             HapticService.success()
         } catch let error as AuthError {
             HapticService.error()
@@ -312,6 +326,28 @@ struct LoginView: View {
         } catch {
             HapticService.error()
             errorMessage = "An unexpected error occurred."
+        }
+
+        isLoading = false
+    }
+
+    @MainActor
+    private func performStaffPasswordReset() async {
+        errorMessage = nil
+        infoMessage = nil
+        isLoading = true
+        loadingProvider = nil
+
+        do {
+            try await auth.requestStaffPasswordReset(employeeCode: staffEmployeeCode)
+            HapticService.success()
+            infoMessage = "If the employee ID exists, a reset link has been sent to the registered email."
+        } catch let error as AuthError {
+            HapticService.error()
+            errorMessage = error.errorDescription
+        } catch {
+            HapticService.error()
+            errorMessage = "Failed to request password reset."
         }
 
         isLoading = false
@@ -328,9 +364,9 @@ struct LoginView: View {
         do {
             switch provider {
             case .google:
-                try await auth.signInWithGoogle(role: loginRole)
+                try await auth.signInWithGoogle(role: .patient)
             case .apple:
-                try await auth.signInWithApple(role: loginRole)
+                try await auth.signInWithApple(role: .patient)
             }
 
             if auth.isNewRegistration {

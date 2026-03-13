@@ -293,6 +293,7 @@ enum AuthState: Equatable, Identifiable {
 enum AuthError: Error, LocalizedError {
     case invalidCredentials
     case invalidEmail
+    case invalidEmployeeCode
     case passwordMismatch
     case weakPassword
     case networkError
@@ -306,13 +307,14 @@ enum AuthError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidCredentials: "Invalid email or password."
+        case .invalidCredentials: "Invalid credentials."
         case .invalidEmail: "Please enter a valid email address."
+        case .invalidEmployeeCode: "Please enter a valid employee ID."
         case .passwordMismatch: "Passwords do not match."
         case .weakPassword: "Password must be at least 8 characters."
         case .networkError: "Network unavailable. Please try again."
         case .patientMustUseSocialLogin: "Patients must use Google or Apple sign-in."
-        case .staffMustUsePasswordLogin: "Staff, nurse, lab, pharmacy, and admin must use email/password login."
+        case .staffMustUsePasswordLogin: "Staff, nurse, lab, pharmacy, and admin must use employee ID and password login."
         case .roleMismatch: "Your account role does not match the selected role."
         case .accountNotProvisioned: "Your staff account is not provisioned yet. Contact admin."
         case .accountDisabled: "Your account is disabled. Contact admin."

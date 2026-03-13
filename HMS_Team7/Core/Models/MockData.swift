@@ -32,6 +32,40 @@ extension HMSDoctor {
     ]
 }
 
+// MARK: - Mock Nurses
+
+extension HMSNurse {
+    static let sampleNurses: [HMSNurse] = [
+        HMSNurse(
+            id: UUID(),
+            name: "Neha Iyer",
+            departmentId: Department.sampleDepartments[0].id,
+            designation: "Senior Staff Nurse",
+            registrationNumber: "NMC-10933",
+            shiftSchedule: nil,
+            isActive: true
+        ),
+        HMSNurse(
+            id: UUID(),
+            name: "Karan Mehta",
+            departmentId: Department.sampleDepartments[1].id,
+            designation: "Critical Care Nurse",
+            registrationNumber: "NMC-11872",
+            shiftSchedule: nil,
+            isActive: true
+        ),
+        HMSNurse(
+            id: UUID(),
+            name: "Anjali Verma",
+            departmentId: Department.sampleDepartments[5].id,
+            designation: "Pediatric Nurse",
+            registrationNumber: "NMC-12741",
+            shiftSchedule: nil,
+            isActive: true
+        ),
+    ]
+}
+
 // MARK: - Mock Patients
 
 extension HMSPatient {

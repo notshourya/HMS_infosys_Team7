@@ -580,6 +580,7 @@ actor MockDatabaseService: HMSDatabaseService {
 ///   - SUPABASE_URL
 ///   - SUPABASE_ANON_KEY
 ///   - SUPABASE_OAUTH_REDIRECT_URL
+///   - SUPABASE_PASSWORD_RESET_REDIRECT_URL (optional, defaults to hms-team7://auth/reset)
 /// Set them via `HMS_Team7/Config/LocalSecrets.xcconfig` (gitignored).
 struct SupabaseConfig {
     private static func rawInfoValue(_ key: String) -> String {
@@ -609,6 +610,13 @@ struct SupabaseConfig {
         return URL(string: redirect)
     }()
     static let oauthCallbackScheme: String? = oauthRedirectURL?.scheme
+    static let passwordResetRedirectURL: URL = {
+        guard let redirect = infoValue("SUPABASE_PASSWORD_RESET_REDIRECT_URL"),
+              let parsed = URL(string: redirect) else {
+            return URL(string: "hms-team7://auth/reset")!
+        }
+        return parsed
+    }()
 
     static var isConfigured: Bool {
         url != nil && !anonKey.isEmpty
@@ -617,8 +625,9 @@ struct SupabaseConfig {
     static var debugSummary: String {
         let parsedURL = url?.absoluteString ?? "<nil>"
         let parsedRedirect = oauthRedirectURL?.absoluteString ?? "<nil>"
+        let parsedPasswordResetRedirect = passwordResetRedirectURL.absoluteString
         let anonLen = anonKey.count
-        return "rawURL=\(rawInfoValue("SUPABASE_URL")) parsedURL=\(parsedURL) rawRedirect=\(rawInfoValue("SUPABASE_OAUTH_REDIRECT_URL")) parsedRedirect=\(parsedRedirect) anonLen=\(anonLen)"
+        return "rawURL=\(rawInfoValue("SUPABASE_URL")) parsedURL=\(parsedURL) rawRedirect=\(rawInfoValue("SUPABASE_OAUTH_REDIRECT_URL")) parsedRedirect=\(parsedRedirect) rawPasswordResetRedirect=\(rawInfoValue("SUPABASE_PASSWORD_RESET_REDIRECT_URL")) parsedPasswordResetRedirect=\(parsedPasswordResetRedirect) anonLen=\(anonLen)"
     }
 
     // Storage buckets

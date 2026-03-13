@@ -20,8 +20,9 @@ class HMSDataStore: ObservableObject {
     // MARK: - Reminders
     @Published var reminders: [HMSReminder] = HMSReminder.generateSampleReminders()
 
-    // MARK: - Doctors & Departments
+    // MARK: - Doctors, Nurses & Departments
     @Published var doctors: [HMSDoctor] = HMSDoctor.sampleDoctors
+    @Published var nurses: [HMSNurse] = HMSNurse.sampleNurses
     @Published var departments: [Department] = Department.sampleDepartments
 
     // MARK: - Inventory
@@ -102,12 +103,20 @@ class HMSDataStore: ObservableObject {
         doctors.first { $0.id == id }
     }
 
+    func nurse(for id: UUID) -> HMSNurse? {
+        nurses.first { $0.id == id }
+    }
+
     func department(for id: UUID) -> Department? {
         departments.first { $0.id == id }
     }
 
     func patient(for id: UUID) -> HMSPatient? {
         patients.first { $0.id == id }
+    }
+
+    func dutyNurse(for departmentId: UUID) -> HMSNurse? {
+        nurses.first { $0.departmentId == departmentId && $0.isActive }
     }
 
     func appointmentsForDoctor(_ doctorId: UUID) -> [HMSAppointment] {

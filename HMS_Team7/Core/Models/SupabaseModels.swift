@@ -68,6 +68,27 @@ struct HMSDoctor: Codable, Identifiable, Sendable {
     var specialization: String { designation }
 }
 
+// MARK: - Nurse
+
+struct HMSNurse: Codable, Identifiable, Sendable {
+    let id: UUID
+    var name: String
+    var departmentId: UUID
+    var designation: String
+    var registrationNumber: String?
+    var shiftSchedule: [String: [[String]]]?
+    var isActive: Bool
+
+    var initials: String {
+        let parts = name.split(separator: " ")
+        let first = parts.first?.prefix(1) ?? ""
+        let last = parts.count > 1 ? parts.last!.prefix(1) : ""
+        return "\(first)\(last)".uppercased()
+    }
+
+    var fullName: String { name }
+}
+
 // MARK: - Department
 
 struct Department: Codable, Identifiable, Sendable {

@@ -110,6 +110,108 @@ class AuthService: ObservableObject {
 
     // MARK: - Sign In
 
+    // MARK: - Sign In (Employee Code + Password)
+
+    func signIn(employeeCode: String, password: String) async throws {
+        let normalizedCode = employeeCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard normalizedCode.range(of: #"^[A-Za-z0-9_-]{4,40}$"#, options: .regularExpression) != nil else {
+            throw AuthError.invalidEmployeeCode
+        }
+        guard password.count >= 8 else { throw AuthError.weakPassword }
+
+        logSupabaseConfigSnapshot("staff-employee-signin")
+        guard SupabaseConfig.isConfigured else {
+            Logger.auth.error("[SupabaseConfig] Missing URL/ANON for employee sign-in.")
+            throw AuthError.supabaseNotConfigured
+        }
+
+        let session: StaffEmployeeSession
+        do {
+            session = try await supabaseAuth.signInStaff(
+                employeeCode: normalizedCode,
+                password: password
+            )
+        } catch let e as SupabaseAuthClientError {
+            switch e {
+            case .notConfigured:
+                throw AuthError.supabaseNotConfigured
+            case .unauthorized:
+                throw AuthError.invalidCredentials
+            case .accountDisabled:
+                throw AuthError.accountDisabled
+            case .accountNotProvisioned:
+                throw AuthError.accountNotProvisioned
+            default:
+                throw AuthError.networkError
+            }
+        } catch {
+            throw AuthError.networkError
+        }
+
+        guard session.isActive ?? true else { throw AuthError.accountDisabled }
+        guard let roleRaw = session.role?.lowercased(),
+              let profileRole = UserRole(rawValue: roleRaw),
+              profileRole != .patient else {
+            throw AuthError.accountNotProvisioned
+        }
+
+        self.currentAppUser = nil
+        self.currentUserId = session.profileId ?? session.authId
+
+        let email = session.email?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? (session.email ?? "")
+            : "\(normalizedCode.lowercased())@staff.local"
+        let displayName = session.fullName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? (session.fullName ?? "")
+            : email.components(separatedBy: "@").first?.capitalized ?? normalizedCode
+
+        if let crypto = cryptoService {
+            do {
+                try await crypto.loadKeys()
+            } catch {
+                Logger.auth.warning("No local keys found. Recovery may be needed.")
+            }
+        }
+
+        applySignedInState(
+            authId: session.authId,
+            email: email,
+            displayName: displayName,
+            role: profileRole,
+            userIdOverride: session.profileId ?? session.authId,
+            accessToken: session.accessToken
+        )
+    }
+
+    func requestStaffPasswordReset(employeeCode: String) async throws {
+        let normalizedCode = employeeCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard normalizedCode.range(of: #"^[A-Za-z0-9_-]{4,40}$"#, options: .regularExpression) != nil else {
+            throw AuthError.invalidEmployeeCode
+        }
+
+        logSupabaseConfigSnapshot("staff-forgot-password")
+        guard SupabaseConfig.isConfigured else {
+            Logger.auth.error("[SupabaseConfig] Missing URL/ANON for staff password reset.")
+            throw AuthError.supabaseNotConfigured
+        }
+
+        do {
+            try await supabaseAuth.requestStaffPasswordReset(
+                employeeCode: normalizedCode,
+                redirectTo: SupabaseConfig.passwordResetRedirectURL
+            )
+        } catch let e as SupabaseAuthClientError {
+            switch e {
+            case .notConfigured:
+                throw AuthError.supabaseNotConfigured
+            default:
+                throw AuthError.networkError
+            }
+        } catch {
+            throw AuthError.networkError
+        }
+    }
+
     // MARK: - Sign In (Email/Password — legacy, kept for backend integration)
 
     func signIn(email: String, password: String, role: UserRole) async throws {
