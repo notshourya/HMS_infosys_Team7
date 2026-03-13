@@ -24,6 +24,7 @@ struct LoginView: View {
     @State private var isStaffMode = false
     @State private var staffEmployeeCode = ""
     @State private var staffPassword = ""
+    @State private var showStaffPassword = false
     @State private var infoMessage: String?
 
     enum AuthProvider { case google, apple }
@@ -31,16 +32,16 @@ struct LoginView: View {
     private let staffTint: Color = .teal
 
     var body: some View {
-        ScrollView {
+        VStack(spacing: 0) {
+            modeSwitch
+                .padding(.horizontal, 30)
+                .padding(.top, 16)
+                .padding(.bottom, 24)
+                .opacity(hasAppeared ? 1 : 0)
+                .animation(.easeOut(duration: 0.35), value: hasAppeared)
+                .animation(.spring(response: 0.35, dampingFraction: 0.86), value: isStaffMode)
+
             VStack(spacing: 28) {
-                Spacer(minLength: 40)
-
-                modeSwitch
-                    .padding(.horizontal, 30)
-                    .opacity(hasAppeared ? 1 : 0)
-                    .offset(y: hasAppeared ? 0 : 12)
-                    .animation(.easeOut(duration: 0.35), value: hasAppeared)
-
                 // MARK: - Hospital Branding
                 VStack(spacing: 16) {
                     ZStack {
@@ -90,7 +91,8 @@ struct LoginView: View {
                                 placeholder: "Password",
                                 text: $staffPassword,
                                 accentColor: staffTint,
-                                isSecure: true
+                                isSecure: true,
+                                showPasswordToggle: $showStaffPassword
                             )
 
                             HStack(alignment: .center, spacing: 8) {
@@ -108,8 +110,6 @@ struct LoginView: View {
                                 .disabled(isLoading || staffEmployeeCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
                         }
-                        .padding(14)
-                        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
 
                         Button {
                             Task { await performStaffLogin() }
@@ -244,68 +244,21 @@ struct LoginView: View {
                 .animation(.easeOut(duration: 0.5).delay(0.35), value: hasAppeared)
             }
         }
-        .scrollDismissesKeyboard(.interactively)
         .onAppear {
             withAnimation { hasAppeared = true }
         }
     }
 
     private var modeSwitch: some View {
-        HStack(spacing: 8) {
-            modeSwitchButton(
-                title: "Patient",
-                icon: "person.fill",
-                isSelected: !isStaffMode,
-                tint: .blue
-            ) {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                    isStaffMode = false
-                    errorMessage = nil
-                    infoMessage = nil
-                }
-            }
-
-            modeSwitchButton(
-                title: "Staff",
-                icon: "person.badge.key.fill",
-                isSelected: isStaffMode,
-                tint: staffTint
-            ) {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
-                    isStaffMode = true
-                    errorMessage = nil
-                    infoMessage = nil
-                }
-            }
+        Picker("Login Mode", selection: $isStaffMode) {
+            Label("Patient", systemImage: "person.fill").tag(false)
+            Label("Staff", systemImage: "person.badge.key.fill").tag(true)
         }
-        .padding(6)
-        .background(Color.secondary.opacity(0.12), in: Capsule())
-    }
-
-    @ViewBuilder
-    private func modeSwitchButton(
-        title: String,
-        icon: String,
-        isSelected: Bool,
-        tint: Color,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.caption.weight(.semibold))
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-            }
-            .foregroundStyle(isSelected ? .white : .secondary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .background(
-                Capsule()
-                    .fill(isSelected ? AnyShapeStyle(tint.gradient) : AnyShapeStyle(Color.clear))
-            )
+        .pickerStyle(.segmented)
+        .onChange(of: isStaffMode) {
+            errorMessage = nil
+            infoMessage = nil
         }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Staff Login Handler
