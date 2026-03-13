@@ -235,6 +235,34 @@ actor SupabaseAuthService {
         }
     }
 
+    func refreshTokens(refreshToken: String) async throws -> (accessToken: String, newRefreshToken: String?) {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            throw SupabaseAuthClientError.notConfigured
+        }
+
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("auth").appendingPathComponent("v1").appendingPathComponent("token"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "grant_type", value: "refresh_token")]
+        guard let url = components?.url else { throw SupabaseAuthClientError.invalidResponse }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(SupabaseConfig.anonKey)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONEncoder().encode(["refresh_token": refreshToken])
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw SupabaseAuthClientError.unauthorized
+        }
+
+        let decoded = try JSONDecoder().decode(TokenResponse.self, from: data)
+        return (decoded.accessToken, decoded.refreshToken)
+    }
+
     func signOut(accessToken: String, scope: String = "local") async throws {
         guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
             throw SupabaseAuthClientError.notConfigured

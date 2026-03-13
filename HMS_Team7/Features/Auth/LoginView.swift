@@ -47,10 +47,10 @@ struct LoginView: View {
                     ZStack {
                         Circle()
                             .fill(isStaffMode ? staffTint.opacity(0.12) : Color.blue.opacity(0.1))
-                            .frame(width: isStaffMode ? 84 : 100, height: isStaffMode ? 84 : 100)
+                            .frame(width: 100, height: 100)
 
                         Image(systemName: isStaffMode ? "person.text.rectangle.fill" : "cross.case.fill")
-                            .font(.system(size: isStaffMode ? 34 : 40))
+                            .font(.system(size: 40))
                             .foregroundStyle(isStaffMode ? AnyShapeStyle(staffTint.gradient) : AnyShapeStyle(Color.blue.gradient))
                             .contentTransition(.symbolEffect(.replace))
                     }

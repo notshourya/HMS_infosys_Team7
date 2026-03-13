@@ -11,6 +11,7 @@ import SwiftData
 @main
 struct HMS_Team7App: App {
     @StateObject private var auth = AuthService()
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var dataStore = HMSDataStore()
     @StateObject private var cryptoService: CryptoService
     @StateObject private var vaultService = VaultService()
@@ -76,6 +77,11 @@ struct HMS_Team7App: App {
                     // Wire intent data provider for Siri / Shortcuts
                     HMSIntentDataProvider.shared.configure(with: dataStore)
                     Task { await auth.checkExistingSession() }
+                }
+                .onChange(of: scenePhase) { _, newPhase in
+                    if newPhase == .active {
+                        Task { await auth.refreshSession() }
+                    }
                 }
         }
         .modelContainer(for: [

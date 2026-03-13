@@ -51,6 +51,7 @@ class AuthService: ObservableObject {
     @Published var currentUserEmail: String = ""
     @Published var currentAppUser: AppUser? = nil
     @Published private(set) var currentAccessToken: String? = nil
+    @Published private(set) var currentRefreshToken: String? = nil
 
     // Registration state
     @Published var registrationMnemonic: String? = nil
@@ -80,7 +81,8 @@ class AuthService: ObservableObject {
         role: UserRole,
         isNewRegistration: Bool = false,
         userIdOverride: UUID? = nil,
-        accessToken: String? = nil
+        accessToken: String? = nil,
+        refreshToken: String? = nil
     ) {
         self.currentAuthId = authId
         self.currentUserEmail = email
@@ -90,6 +92,7 @@ class AuthService: ObservableObject {
         self.isNewRegistration = isNewRegistration
         if let accessToken {
             self.currentAccessToken = accessToken
+            self.currentRefreshToken = refreshToken
             sessionStore.save(
                 CachedAuthSession(
                     authId: authId,
@@ -98,6 +101,7 @@ class AuthService: ObservableObject {
                     displayName: displayName,
                     role: role.rawValue,
                     accessToken: accessToken,
+                    refreshToken: refreshToken,
                     expiresAt: Date().addingTimeInterval(24 * 60 * 60)
                 )
             )
@@ -179,7 +183,8 @@ class AuthService: ObservableObject {
             displayName: displayName,
             role: profileRole,
             userIdOverride: session.profileId ?? session.authId,
-            accessToken: session.accessToken
+            accessToken: session.accessToken,
+            refreshToken: session.refreshToken
         )
     }
 
@@ -293,7 +298,8 @@ class AuthService: ObservableObject {
             displayName: defaultName,
             role: profileRole,
             userIdOverride: profile.id,
-            accessToken: session.accessToken
+            accessToken: session.accessToken,
+            refreshToken: session.refreshToken
         )
     }
 
@@ -373,7 +379,8 @@ class AuthService: ObservableObject {
                     role: .patient,
                     isNewRegistration: false,
                     userIdOverride: profile.id,
-                    accessToken: session.accessToken
+                    accessToken: session.accessToken,
+                    refreshToken: session.refreshToken
                 )
             }
         } else {
@@ -567,7 +574,8 @@ class AuthService: ObservableObject {
                 role: .patient,
                 isNewRegistration: false,
                 userIdOverride: existingProfile.id,
-                accessToken: session.accessToken
+                accessToken: session.accessToken,
+                refreshToken: session.refreshToken
             )
             return
         }
@@ -660,6 +668,7 @@ class AuthService: ObservableObject {
                         displayName: onboardingData.fullName,
                         role: UserRole.patient.rawValue,
                         accessToken: accessToken,
+                        refreshToken: nil,
                         expiresAt: Date().addingTimeInterval(24 * 60 * 60)
                     )
                 )
@@ -941,10 +950,38 @@ class AuthService: ObservableObject {
         self.currentUserEmail = ""
         self.currentAppUser = nil
         self.currentAccessToken = nil
+        self.currentRefreshToken = nil
         self.registrationMnemonic = nil
         self.isNewRegistration = false
         self.onboardingData = OnboardingData()
         sessionStore.clear()
+    }
+
+    // MARK: - Token Refresh
+
+    func refreshSession() async {
+        guard let refreshToken = currentRefreshToken, !refreshToken.isEmpty else { return }
+        guard isAuthenticated || isAuthenticating else { return }
+        do {
+            let (newAccess, newRefresh) = try await supabaseAuth.refreshTokens(refreshToken: refreshToken)
+            self.currentAccessToken = newAccess
+            if let newRefresh { self.currentRefreshToken = newRefresh }
+            if let cached = sessionStore.load() {
+                sessionStore.save(CachedAuthSession(
+                    authId: cached.authId,
+                    userId: cached.userId,
+                    email: cached.email,
+                    displayName: cached.displayName,
+                    role: cached.role,
+                    accessToken: newAccess,
+                    refreshToken: newRefresh ?? refreshToken,
+                    expiresAt: Date().addingTimeInterval(24 * 60 * 60)
+                ))
+            }
+            Logger.auth.info("[AuthService] Session refreshed successfully.")
+        } catch {
+            Logger.auth.warning("[AuthService] Silent token refresh failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     // MARK: - Session Check
@@ -967,17 +1004,40 @@ class AuthService: ObservableObject {
             return
         }
 
-        let profile: SupabaseProfileRecord?
+        var activeToken = cached.accessToken
+        var profile: SupabaseProfileRecord?
         do {
-            profile = try await supabaseAuth.fetchProfile(accessToken: cached.accessToken, authId: cached.authId)
-        } catch let e as SupabaseAuthClientError {
-            Logger.auth.error("[SessionCache] Restore failed: \(e.localizedDescription, privacy: .public)")
-            sessionStore.clear()
-            return
+            profile = try await supabaseAuth.fetchProfile(accessToken: activeToken, authId: cached.authId)
         } catch {
-            Logger.auth.error("[SessionCache] Restore failed: \(error.localizedDescription, privacy: .public)")
-            sessionStore.clear()
-            return
+            // JWT may have expired — try refreshing with the stored refresh token
+            if let refreshToken = cached.refreshToken {
+                do {
+                    let (newAccess, newRefresh) = try await supabaseAuth.refreshTokens(refreshToken: refreshToken)
+                    activeToken = newAccess
+                    let activeRefresh = newRefresh ?? refreshToken
+                    sessionStore.save(CachedAuthSession(
+                        authId: cached.authId,
+                        userId: cached.userId,
+                        email: cached.email,
+                        displayName: cached.displayName,
+                        role: cached.role,
+                        accessToken: newAccess,
+                        refreshToken: activeRefresh,
+                        expiresAt: Date().addingTimeInterval(24 * 60 * 60)
+                    ))
+                    self.currentRefreshToken = activeRefresh
+                    profile = try await supabaseAuth.fetchProfile(accessToken: newAccess, authId: cached.authId)
+                    Logger.auth.info("[SessionCache] Token refreshed successfully.")
+                } catch {
+                    Logger.auth.error("[SessionCache] Token refresh failed: \(error.localizedDescription, privacy: .public)")
+                    sessionStore.clear()
+                    return
+                }
+            } else {
+                Logger.auth.error("[SessionCache] Restore failed and no refresh token available.")
+                sessionStore.clear()
+                return
+            }
         }
 
         guard let profile else {
@@ -1003,7 +1063,8 @@ class AuthService: ObservableObject {
         self.currentUserEmail = profile.email ?? cached.email
         self.currentUserName = (profile.fullName?.isEmpty == false ? profile.fullName : nil) ?? cached.displayName
         self.userRole = role
-        self.currentAccessToken = cached.accessToken
+        self.currentAccessToken = activeToken
+        if self.currentRefreshToken == nil { self.currentRefreshToken = cached.refreshToken }
         self.isNewRegistration = false
         self.requestedAuthState = nil
         self.isAuthenticating = false
@@ -1046,6 +1107,7 @@ private struct CachedAuthSession: Codable {
     let displayName: String
     let role: String
     let accessToken: String
+    let refreshToken: String?
     let expiresAt: Date
 }
 
