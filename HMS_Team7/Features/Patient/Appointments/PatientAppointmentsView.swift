@@ -10,12 +10,14 @@ import SwiftUI
 
 struct PatientAppointmentsView: View {
     @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
 
     @State private var selectedFilter: AppointmentStatus? = nil
     @State private var showBooking = false
     @State private var showCalendar = true
     @State private var selectedDate: Date = Date()
     @State private var selectedAppointment: HMSAppointment?
+    @State private var loadErrorMessage: String?
 
     private let accentColor: Color = .blue
     private let calendar = Calendar.current
@@ -38,6 +40,11 @@ struct PatientAppointmentsView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    if let loadErrorMessage {
+                        ErrorTextView(message: loadErrorMessage)
+                            .padding(.horizontal, 20)
+                    }
+
                     // MARK: - Calendar Section
                     if showCalendar {
                         calendarSection
@@ -119,6 +126,14 @@ struct PatientAppointmentsView: View {
             }
             .sheet(item: $selectedAppointment) { appointment in
                 AppointmentDetailSheet(appointment: appointment)
+            }
+            .task {
+                await loadAppointmentsFromSupabase()
+            }
+            .onChange(of: showBooking) {
+                if !showBooking {
+                    Task { await loadAppointmentsFromSupabase() }
+                }
             }
         }
     }
@@ -267,6 +282,21 @@ struct PatientAppointmentsView: View {
         case .cancelled, .declined: .red
         case .followUpPending: .purple
         case .rescheduled: .orange
+        }
+    }
+
+    @MainActor
+    private func loadAppointmentsFromSupabase() async {
+        guard let accessToken = auth.currentAccessToken,
+              let patientId = auth.currentUserId else {
+            return
+        }
+
+        do {
+            try await dataStore.refreshPatientBookingData(accessToken: accessToken, patientId: patientId)
+            loadErrorMessage = nil
+        } catch {
+            loadErrorMessage = "Could not refresh appointments right now."
         }
     }
 }

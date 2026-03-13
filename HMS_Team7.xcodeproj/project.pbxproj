@@ -297,7 +297,7 @@
 				DEVELOPMENT_TEAM = SF5MFV26TD;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = HMS_Team7-Info.plist;
+				INFOPLIST_FILE = "HMS_Team7-Info.plist";
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "HMS adds your appointments and medication schedules to your calendar so you never miss them.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "HMS uses the camera to scan prescriptions and medical documents using on-device OCR.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "HMS reads your health data to display health metrics on your dashboard. All data stays on-device.";
@@ -338,7 +338,7 @@
 				DEVELOPMENT_TEAM = SF5MFV26TD;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = HMS_Team7-Info.plist;
+				INFOPLIST_FILE = "HMS_Team7-Info.plist";
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "HMS adds your appointments and medication schedules to your calendar so you never miss them.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "HMS uses the camera to scan prescriptions and medical documents using on-device OCR.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "HMS reads your health data to display health metrics on your dashboard. All data stays on-device.";

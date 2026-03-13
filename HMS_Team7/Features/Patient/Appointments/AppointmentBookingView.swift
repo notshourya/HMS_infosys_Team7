@@ -109,6 +109,9 @@ struct AppointmentBookingView: View {
     // Result
     @State private var bookingComplete: Bool = false
     @State private var isSubmitting: Bool = false
+    @State private var submitErrorMessage: String?
+    @State private var availableSlotsLive: [String] = []
+    @State private var isLoadingSlots: Bool = false
 
     private let accentColor: Color = .blue
 
@@ -137,6 +140,12 @@ struct AppointmentBookingView: View {
     // MARK: - Available Slots
 
     private var availableTimeSlots: [String] {
+        // For authenticated users, always rely on live availability from Supabase.
+        // This prevents showing stale/fallback slots that the doctor hasn't opened.
+        if auth.currentAccessToken != nil, selectedDoctor != nil {
+            return availableSlotsLive
+        }
+
         let allSlots = [
             "9:00 AM", "9:30 AM", "10:00 AM", "10:30 AM",
             "11:00 AM", "11:30 AM", "12:00 PM",
@@ -243,6 +252,16 @@ struct AppointmentBookingView: View {
                 selectedDepartment = followUpDepartment
                 currentStep = .dateTimeSelection
             }
+            Task {
+                await refreshBookingData()
+                await reloadAvailableSlots()
+            }
+        }
+        .onChange(of: selectedDoctor?.id) {
+            Task { await reloadAvailableSlots() }
+        }
+        .onChange(of: selectedDate) {
+            Task { await reloadAvailableSlots() }
         }
     }
 
@@ -780,12 +799,22 @@ struct AppointmentBookingView: View {
                     .padding(.horizontal, 20)
 
                 if availableTimeSlots.isEmpty {
-                    EmptyStateView(
-                        icon: "clock.badge.xmark",
-                        title: "No Slots Available",
-                        message: "All slots are booked for this day. Please choose another date."
-                    )
-                    .padding(.horizontal, 20)
+                    if isLoadingSlots {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Loading available slots...")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 20)
+                    } else {
+                        EmptyStateView(
+                            icon: "clock.badge.xmark",
+                            title: "No Slots Available",
+                            message: "All slots are booked for this day. Please choose another date."
+                        )
+                        .padding(.horizontal, 20)
+                    }
                 } else {
                     LazyVGrid(columns: [
                         GridItem(.adaptive(minimum: 100), spacing: 10)
@@ -941,10 +970,10 @@ struct AppointmentBookingView: View {
                         .symbolEffect(.bounce, value: bookingComplete)
                         .accessibilityHidden(true)
 
-                    Text("Booking Requested!")
+                    Text("Appointment Booked!")
                         .font(.title2.bold())
 
-                    Text("Your appointment request has been sent. The doctor will review and confirm shortly.")
+                    Text("Your appointment has been booked successfully and added to your upcoming appointments.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -1014,6 +1043,11 @@ struct AppointmentBookingView: View {
                 .padding(.horizontal, 20)
                 .animateOnAppear(delay: 0.15)
 
+                if let submitErrorMessage {
+                    ErrorTextView(message: submitErrorMessage)
+                        .padding(.horizontal, 20)
+                }
+
                 // Terms
                 Text("By booking, the doctor will be notified and will approve or decline your request.")
                     .font(.caption2)
@@ -1049,51 +1083,101 @@ struct AppointmentBookingView: View {
         guard let doctor = selectedDoctor,
               let dept = selectedDepartment,
               let timeSlot = selectedTimeSlot,
-              let patientId = auth.currentUserId else { return }
-
-        isSubmitting = true
-
-        // Create appointment with status = pending
-        let appointment = HMSAppointment(
-            id: UUID(),
-            patientId: patientId,
-            doctorId: doctor.id,
-            departmentId: dept.id,
-            scheduledDate: selectedDate,
-            timeSlot: timeSlot,
-            status: .pending,
-            declineReason: nil,
-            followUpReason: isReschedule ? nil : followUpReasonText,
-            parentAppointmentId: isReschedule ? nil : followUpParentAppointmentId,
-            createdAt: Date(),
-            updatedAt: Date()
-        )
-
-        // Add to data store
-        dataStore.appointments.append(appointment)
-
-        // If rescheduling, mark the original appointment as rescheduled
-        if isReschedule, let originalId = followUpParentAppointmentId,
-           let idx = dataStore.appointments.firstIndex(where: { $0.id == originalId }) {
-            dataStore.appointments[idx].status = .rescheduled
-            dataStore.appointments[idx].updatedAt = Date()
+              let patientId = auth.currentUserId,
+              let accessToken = auth.currentAccessToken else {
+            submitErrorMessage = "Session expired. Please sign in again."
+            return
         }
 
-        // Create calendar event
-        await calendarService.createEventsFromAppointment(
-            appointment,
-            doctorName: doctor.fullName,
-            departmentName: dept.name
-        )
+        isSubmitting = true
+        submitErrorMessage = nil
 
-        // Simulate network delay
-        try? await Task.sleep(nanoseconds: 800_000_000)
+        do {
+            // Re-check slot availability just before booking to avoid stale selections.
+            let latestSlots = try await dataStore.fetchAvailableSlots(
+                accessToken: accessToken,
+                doctorId: doctor.id,
+                date: selectedDate
+            )
+            guard latestSlots.contains(timeSlot) else {
+                isSubmitting = false
+                submitErrorMessage = "Selected slot is no longer available. Please choose another time."
+                await reloadAvailableSlots()
+                return
+            }
 
-        isSubmitting = false
+            let appointment = try await dataStore.bookAppointment(
+                accessToken: accessToken,
+                patientId: patientId,
+                doctorId: doctor.id,
+                departmentId: dept.id,
+                date: selectedDate,
+                timeSlot: timeSlot,
+                reason: isReschedule ? "Reschedule request" : followUpReasonText,
+                notes: "Consent: \(shareHistory.rawValue)",
+                rescheduleOriginalAppointmentId: isReschedule ? followUpParentAppointmentId : nil
+            )
 
-        HapticService.success()
-        withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) {
-            bookingComplete = true
+            // Create calendar event
+            await calendarService.createEventsFromAppointment(
+                appointment,
+                doctorName: doctor.fullName,
+                departmentName: dept.name
+            )
+
+            // Refresh in-memory state from Supabase
+            try? await dataStore.refreshPatientBookingData(accessToken: accessToken, patientId: patientId)
+            await reloadAvailableSlots()
+
+            isSubmitting = false
+            HapticService.success()
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) {
+                bookingComplete = true
+            }
+        } catch let error as SupabaseAppointmentClientError {
+            isSubmitting = false
+            HapticService.error()
+            submitErrorMessage = error.errorDescription
+        } catch {
+            isSubmitting = false
+            HapticService.error()
+            submitErrorMessage = "Failed to book appointment. Please try again."
+        }
+    }
+
+    // MARK: - Live Sync
+
+    @MainActor
+    private func refreshBookingData() async {
+        guard let accessToken = auth.currentAccessToken,
+              let patientId = auth.currentUserId else { return }
+        do {
+            try await dataStore.refreshPatientBookingData(accessToken: accessToken, patientId: patientId)
+        } catch {
+            // Keep fallback mock values if network fetch fails.
+        }
+    }
+
+    @MainActor
+    private func reloadAvailableSlots() async {
+        guard let accessToken = auth.currentAccessToken,
+              let doctorId = selectedDoctor?.id else {
+            availableSlotsLive = []
+            return
+        }
+        isLoadingSlots = true
+        defer { isLoadingSlots = false }
+        do {
+            availableSlotsLive = try await dataStore.fetchAvailableSlots(
+                accessToken: accessToken,
+                doctorId: doctorId,
+                date: selectedDate
+            )
+            if let selectedTimeSlot, !availableSlotsLive.contains(selectedTimeSlot) {
+                self.selectedTimeSlot = nil
+            }
+        } catch {
+            availableSlotsLive = []
         }
     }
 
