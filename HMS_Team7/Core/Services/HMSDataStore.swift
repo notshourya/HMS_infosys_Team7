@@ -10,12 +10,15 @@ import Combine
 
 @MainActor
 class HMSDataStore: ObservableObject {
+    private let supabaseAppointments = SupabaseAppointmentService.shared
+
     // MARK: - Patient Data
     @Published var currentPatient: HMSPatient = HMSPatient.samplePatient
     @Published var patients: [HMSPatient] = HMSPatient.samplePatients
 
     // MARK: - Appointments
     @Published var appointments: [HMSAppointment] = HMSAppointment.generateSampleAppointments()
+    @Published var isSyncingAppointments: Bool = false
 
     // MARK: - Reminders
     @Published var reminders: [HMSReminder] = HMSReminder.generateSampleReminders()
@@ -464,5 +467,161 @@ class HMSDataStore: ObservableObject {
     private func logProfileSource(source: ProfileSourceType, field: String, detail: String?) {
         let entry = ProfileDataSource(id: UUID(), source: source, fieldUpdated: field, detail: detail, timestamp: Date())
         medicalProfile.dataSourceLog.append(entry)
+    }
+
+    // MARK: - Supabase Appointment Sync
+
+    func refreshPatientBookingData(accessToken: String, patientId: UUID) async throws {
+        isSyncingAppointments = true
+        defer { isSyncingAppointments = false }
+
+        async let fetchedDepartments = supabaseAppointments.fetchDepartments(accessToken: accessToken)
+        async let fetchedDoctors = supabaseAppointments.fetchDoctors(accessToken: accessToken)
+
+        let (departments, doctors) = try await (fetchedDepartments, fetchedDoctors)
+        self.departments = mergeDepartmentKeywords(existing: self.departments, incoming: departments)
+        self.doctors = doctors
+
+        let appointmentRows = try await supabaseAppointments.fetchPatientAppointments(
+            accessToken: accessToken,
+            patientId: patientId
+        )
+        let doctorDeptById = Dictionary(uniqueKeysWithValues: doctors.map { ($0.id, $0.departmentId) })
+
+        self.appointments = appointmentRows.map { row in
+            HMSAppointment(
+                id: row.id,
+                patientId: row.patientId,
+                doctorId: row.doctorId,
+                departmentId: doctorDeptById[row.doctorId] ?? UUID(),
+                scheduledDate: row.startsAt,
+                timeSlot: slotLabel(from: row.startsAt),
+                status: mapAppointmentStatus(from: row.status),
+                declineReason: nil,
+                followUpReason: row.reason,
+                parentAppointmentId: nil,
+                createdAt: row.createdAt,
+                updatedAt: row.updatedAt
+            )
+        }
+    }
+
+    func fetchAvailableSlots(accessToken: String, doctorId: UUID, date: Date) async throws -> [String] {
+        try await supabaseAppointments.fetchAvailableTimeSlots(
+            accessToken: accessToken,
+            doctorId: doctorId,
+            on: date
+        )
+    }
+
+    func bookAppointment(
+        accessToken: String,
+        patientId: UUID,
+        doctorId: UUID,
+        departmentId: UUID,
+        date: Date,
+        timeSlot: String,
+        reason: String?,
+        notes: String?,
+        rescheduleOriginalAppointmentId: UUID?
+    ) async throws -> HMSAppointment {
+        guard let startsAt = combineDate(date, with: timeSlot) else {
+            throw SupabaseAppointmentClientError.invalidResponse
+        }
+        guard let endsAt = Calendar.current.date(byAdding: .minute, value: 30, to: startsAt) else {
+            throw SupabaseAppointmentClientError.invalidResponse
+        }
+
+        let inserted = try await supabaseAppointments.bookAppointment(
+            accessToken: accessToken,
+            doctorId: doctorId,
+            startsAt: startsAt,
+            endsAt: endsAt,
+            reason: reason,
+            notes: notes
+        )
+
+        if let originalId = rescheduleOriginalAppointmentId {
+            try? await supabaseAppointments.updateAppointmentStatus(
+                accessToken: accessToken,
+                appointmentId: originalId,
+                status: "rescheduled",
+                reason: "Rescheduled by patient"
+            )
+        }
+
+        let appointment = HMSAppointment(
+            id: inserted.id,
+            patientId: inserted.patientId,
+            doctorId: inserted.doctorId,
+            departmentId: departmentId,
+            scheduledDate: inserted.startsAt,
+            timeSlot: slotLabel(from: inserted.startsAt),
+            status: mapAppointmentStatus(from: inserted.status),
+            declineReason: nil,
+            followUpReason: inserted.reason,
+            parentAppointmentId: rescheduleOriginalAppointmentId,
+            createdAt: inserted.createdAt,
+            updatedAt: inserted.updatedAt
+        )
+
+        if let index = appointments.firstIndex(where: { $0.id == appointment.id }) {
+            appointments[index] = appointment
+        } else {
+            appointments.append(appointment)
+        }
+        appointments.sort { $0.scheduledDate < $1.scheduledDate }
+        return appointment
+    }
+
+    private func mapAppointmentStatus(from dbStatus: String) -> AppointmentStatus {
+        switch dbStatus.lowercased() {
+        case "booked": return .confirmed
+        case "completed": return .completed
+        case "cancelled": return .cancelled
+        case "rescheduled": return .rescheduled
+        default: return .pending
+        }
+    }
+
+    private func slotLabel(from date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "h:mm a"
+        return formatter.string(from: date)
+    }
+
+    private func combineDate(_ date: Date, with slot: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "h:mm a"
+        guard let slotDate = formatter.date(from: slot) else { return nil }
+        let calendar = Calendar.current
+        let dateComponents = calendar.dateComponents([.year, .month, .day], from: date)
+        let timeComponents = calendar.dateComponents([.hour, .minute], from: slotDate)
+        return calendar.date(from: DateComponents(
+            year: dateComponents.year,
+            month: dateComponents.month,
+            day: dateComponents.day,
+            hour: timeComponents.hour,
+            minute: timeComponents.minute
+        ))
+    }
+
+    private func mergeDepartmentKeywords(existing: [Department], incoming: [Department]) -> [Department] {
+        let keywordsByName = Dictionary(uniqueKeysWithValues: existing.map { ($0.name.lowercased(), $0.symptomKeywords) })
+        return incoming.map { dept in
+            let existingKeywords = keywordsByName[dept.name.lowercased()] ?? dept.symptomKeywords
+            return Department(
+                id: dept.id,
+                name: dept.name,
+                description: dept.description,
+                departmentType: dept.departmentType,
+                isActive: dept.isActive,
+                symptomKeywords: existingKeywords,
+                createdAt: dept.createdAt,
+                updatedAt: dept.updatedAt
+            )
+        }
     }
 }

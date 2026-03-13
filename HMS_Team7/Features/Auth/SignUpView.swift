@@ -234,12 +234,12 @@ struct SignUpView: View {
             }
             HapticService.success()
 
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
-                if auth.isNewRegistration {
+            if auth.isNewRegistration {
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
                     authSheetState = .onboardingPersonal
-                } else {
-                    auth.requestedAuthState = nil
                 }
+            } else {
+                auth.requestedAuthState = nil
             }
         } catch let error as AuthError {
             HapticService.error()
