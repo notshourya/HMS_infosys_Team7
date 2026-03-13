@@ -301,6 +301,36 @@ actor SupabaseAppointmentService {
         throw SupabaseAppointmentClientError.invalidResponse
     }
 
+    func rescheduleAppointment(
+        accessToken: String,
+        originalAppointmentId: UUID,
+        doctorId: UUID,
+        startsAt: Date,
+        endsAt: Date,
+        reason: String?,
+        notes: String?
+    ) async throws -> SupabaseAppointmentRecord {
+        let rpcPayload = RescheduleAppointmentRPCPayload(
+            pOriginalAppointmentId: originalAppointmentId,
+            pDoctorId: doctorId,
+            pStartsAt: iso8601.string(from: startsAt),
+            pEndsAt: iso8601.string(from: endsAt),
+            pReason: reason,
+            pNotes: notes
+        )
+
+        if let booked: SupabaseAppointmentRecord = try await post(
+            path: "rest/v1/rpc/reschedule_appointment",
+            queryItems: [],
+            body: rpcPayload,
+            accessToken: accessToken,
+            allowConflictAsNil: false
+        ) {
+            return booked
+        }
+        throw SupabaseAppointmentClientError.invalidResponse
+    }
+
     func updateAppointmentStatus(
         accessToken: String,
         appointmentId: UUID,
@@ -317,6 +347,28 @@ actor SupabaseAppointmentService {
             body: payload,
             accessToken: accessToken
         )
+    }
+
+    func cancelAppointment(
+        accessToken: String,
+        appointmentId: UUID,
+        reason: String?
+    ) async throws -> SupabaseAppointmentRecord {
+        let rpcPayload = CancelAppointmentRPCPayload(
+            pAppointmentId: appointmentId,
+            pReason: reason
+        )
+
+        if let cancelled: SupabaseAppointmentRecord = try await post(
+            path: "rest/v1/rpc/cancel_appointment",
+            queryItems: [],
+            body: rpcPayload,
+            accessToken: accessToken,
+            allowConflictAsNil: false
+        ) {
+            return cancelled
+        }
+        throw SupabaseAppointmentClientError.invalidResponse
     }
 
     // MARK: - HTTP Helpers
@@ -439,6 +491,30 @@ actor SupabaseAppointmentService {
         if body.localizedCaseInsensitiveContains("invalid_time_window") {
             return .network("Invalid appointment time. Please choose another slot.")
         }
+        if body.localizedCaseInsensitiveContains("appointment_not_found") {
+            return .network("Appointment was not found.")
+        }
+        if body.localizedCaseInsensitiveContains("appointment_in_past") {
+            return .network("Past appointments cannot be cancelled.")
+        }
+        if body.localizedCaseInsensitiveContains("appointment_not_cancellable") {
+            return .network("This appointment can no longer be cancelled.")
+        }
+        if body.localizedCaseInsensitiveContains("only_patients_can_cancel") {
+            return .network("Only patients can cancel appointments.")
+        }
+        if body.localizedCaseInsensitiveContains("original_appointment_not_found") {
+            return .network("Original appointment was not found.")
+        }
+        if body.localizedCaseInsensitiveContains("original_appointment_in_past") {
+            return .network("Past appointments cannot be rescheduled.")
+        }
+        if body.localizedCaseInsensitiveContains("original_appointment_not_reschedulable") {
+            return .network("This appointment can no longer be rescheduled.")
+        }
+        if body.localizedCaseInsensitiveContains("only_patients_can_reschedule") {
+            return .network("Only patients can reschedule appointments.")
+        }
         if body.localizedCaseInsensitiveContains("not_authenticated") {
             return .network("Session expired. Please sign in again.")
         }
@@ -522,4 +598,18 @@ private struct UpdateAppointmentPayload: Encodable {
 
 private struct AppointmentIDOnly: Decodable {
     let id: UUID
+}
+
+private struct CancelAppointmentRPCPayload: Encodable {
+    let pAppointmentId: UUID
+    let pReason: String?
+}
+
+private struct RescheduleAppointmentRPCPayload: Encodable {
+    let pOriginalAppointmentId: UUID
+    let pDoctorId: UUID
+    let pStartsAt: String
+    let pEndsAt: String
+    let pReason: String?
+    let pNotes: String?
 }

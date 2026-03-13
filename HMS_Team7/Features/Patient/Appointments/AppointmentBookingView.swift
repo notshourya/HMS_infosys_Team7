@@ -156,7 +156,14 @@ struct AppointmentBookingView: View {
         guard let doctor = selectedDoctor else { return allSlots }
         let bookedSlots = dataStore.appointmentsForDoctor(doctor.id)
             .filter { Calendar.current.isDate($0.scheduledDate, inSameDayAs: selectedDate) }
-            .filter { $0.status != .cancelled && $0.status != .declined }
+            .filter {
+                switch $0.status {
+                case .pending, .confirmed, .inProgress, .followUpPending:
+                    return true
+                case .completed, .cancelled, .declined, .rescheduled:
+                    return false
+                }
+            }
             .map { $0.timeSlot }
         return allSlots.filter { !bookedSlots.contains($0) }
     }
@@ -1113,7 +1120,7 @@ struct AppointmentBookingView: View {
                 departmentId: dept.id,
                 date: selectedDate,
                 timeSlot: timeSlot,
-                reason: isReschedule ? "Reschedule request" : followUpReasonText,
+                reason: isReschedule ? nil : followUpReasonText,
                 notes: "Consent: \(shareHistory.rawValue)",
                 rescheduleOriginalAppointmentId: isReschedule ? followUpParentAppointmentId : nil
             )

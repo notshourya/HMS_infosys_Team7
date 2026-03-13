@@ -497,15 +497,24 @@ class HMSDataStore: ObservableObject {
         let doctorDeptById = Dictionary(uniqueKeysWithValues: doctors.map { ($0.id, $0.departmentId) })
 
         self.appointments = appointmentRows.map { row in
-            HMSAppointment(
+            let mappedStatus = mapAppointmentStatus(from: row.status)
+            let cancellationReason: String? = {
+                switch mappedStatus {
+                case .cancelled, .declined:
+                    return row.notes ?? row.reason
+                default:
+                    return nil
+                }
+            }()
+            return HMSAppointment(
                 id: row.id,
                 patientId: row.patientId,
                 doctorId: row.doctorId,
                 departmentId: doctorDeptById[row.doctorId] ?? UUID(),
                 scheduledDate: row.startsAt,
                 timeSlot: slotLabel(from: row.startsAt),
-                status: mapAppointmentStatus(from: row.status),
-                declineReason: nil,
+                status: mappedStatus,
+                declineReason: cancellationReason,
                 followUpReason: row.reason,
                 parentAppointmentId: nil,
                 createdAt: row.createdAt,
@@ -599,21 +608,31 @@ class HMSDataStore: ObservableObject {
             throw SupabaseAppointmentClientError.invalidResponse
         }
 
-        let inserted = try await supabaseAppointments.bookAppointment(
-            accessToken: accessToken,
-            doctorId: doctorId,
-            startsAt: startsAt,
-            endsAt: endsAt,
-            reason: reason,
-            notes: notes
-        )
-
+        let inserted: SupabaseAppointmentRecord
         if let originalId = rescheduleOriginalAppointmentId {
-            try? await supabaseAppointments.updateAppointmentStatus(
+            inserted = try await supabaseAppointments.rescheduleAppointment(
                 accessToken: accessToken,
-                appointmentId: originalId,
-                status: "rescheduled",
-                reason: "Rescheduled by patient"
+                originalAppointmentId: originalId,
+                doctorId: doctorId,
+                startsAt: startsAt,
+                endsAt: endsAt,
+                reason: reason,
+                notes: notes
+            )
+
+            if let originalIndex = appointments.firstIndex(where: { $0.id == originalId }) {
+                appointments[originalIndex].status = .rescheduled
+                appointments[originalIndex].updatedAt = Date()
+                appointments[originalIndex].declineReason = "Rescheduled by patient"
+            }
+        } else {
+            inserted = try await supabaseAppointments.bookAppointment(
+                accessToken: accessToken,
+                doctorId: doctorId,
+                startsAt: startsAt,
+                endsAt: endsAt,
+                reason: reason,
+                notes: notes
             )
         }
 
@@ -637,6 +656,47 @@ class HMSDataStore: ObservableObject {
         } else {
             appointments.append(appointment)
         }
+        appointments.sort { $0.scheduledDate < $1.scheduledDate }
+        return appointment
+    }
+
+    func cancelAppointment(
+        accessToken: String,
+        appointmentId: UUID,
+        reason: String
+    ) async throws -> HMSAppointment {
+        let cancelled = try await supabaseAppointments.cancelAppointment(
+            accessToken: accessToken,
+            appointmentId: appointmentId,
+            reason: reason
+        )
+
+        let existingDepartmentId = appointments.first(where: { $0.id == cancelled.id })?.departmentId
+            ?? doctors.first(where: { $0.id == cancelled.doctorId })?.departmentId
+            ?? UUID()
+        let mappedStatus = mapAppointmentStatus(from: cancelled.status)
+
+        let appointment = HMSAppointment(
+            id: cancelled.id,
+            patientId: cancelled.patientId,
+            doctorId: cancelled.doctorId,
+            departmentId: existingDepartmentId,
+            scheduledDate: cancelled.startsAt,
+            timeSlot: slotLabel(from: cancelled.startsAt),
+            status: mappedStatus,
+            declineReason: cancelled.notes ?? cancelled.reason ?? reason,
+            followUpReason: cancelled.reason,
+            parentAppointmentId: appointments.first(where: { $0.id == cancelled.id })?.parentAppointmentId,
+            createdAt: cancelled.createdAt,
+            updatedAt: cancelled.updatedAt
+        )
+
+        if let index = appointments.firstIndex(where: { $0.id == appointment.id }) {
+            appointments[index] = appointment
+        } else {
+            appointments.append(appointment)
+        }
+
         appointments.sort { $0.scheduledDate < $1.scheduledDate }
         return appointment
     }

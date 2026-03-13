@@ -12,7 +12,6 @@ struct PatientAppointmentsView: View {
     @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var auth: AuthService
 
-    @State private var selectedFilter: AppointmentStatus? = nil
     @State private var showBooking = false
     @State private var showCalendar = true
     @State private var selectedDate: Date = Date()
@@ -22,12 +21,14 @@ struct PatientAppointmentsView: View {
     private let accentColor: Color = .blue
     private let calendar = Calendar.current
 
-    private var filteredAppointments: [HMSAppointment] {
-        var result = dataStore.appointments
+    private var bookedAppointments: [HMSAppointment] {
+        dataStore.appointments
+            .filter { $0.status == .confirmed }
+            .sorted { $0.scheduledAt < $1.scheduledAt }
+    }
 
-        if let filter = selectedFilter {
-            result = result.filter { $0.status == filter }
-        }
+    private var filteredAppointments: [HMSAppointment] {
+        var result = bookedAppointments
 
         if showCalendar {
             result = result.filter { calendar.isDate($0.scheduledDate, inSameDayAs: selectedDate) }
@@ -51,25 +52,12 @@ struct PatientAppointmentsView: View {
                             .animateOnAppear(delay: 0)
                     }
 
-                    // MARK: - Filter Pills
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            filterPill(label: "All", filter: nil)
-                            filterPill(label: "Upcoming", filter: .confirmed)
-                            filterPill(label: "Pending", filter: .pending)
-                            filterPill(label: "Completed", filter: .completed)
-                            filterPill(label: "Cancelled", filter: .cancelled)
-                        }
-                        .padding(.horizontal, 20)
-                    }
-                    .animateOnAppear(delay: 0.05)
-
                     // MARK: - Appointment List
                     if filteredAppointments.isEmpty {
                         EmptyStateView(
                             icon: "calendar.badge.exclamationmark",
-                            title: showCalendar ? "No Appointments on \(selectedDate.formatted(.dateTime.month().day()))" : "No Appointments",
-                            message: "You don't have any \(selectedFilter?.displayName.lowercased() ?? "") appointments\(showCalendar ? " for this date" : " yet").",
+                            title: showCalendar ? "No Booked Appointments on \(selectedDate.formatted(.dateTime.month().day()))" : "No Booked Appointments",
+                            message: "You don't have any currently booked appointments\(showCalendar ? " for this date" : "").",
                             actionTitle: "Book Appointment"
                         ) {
                             showBooking = true
@@ -186,35 +174,10 @@ struct PatientAppointmentsView: View {
             // Multi-week calendar (4 weeks)
             ExtendedCalendarView(
                 selectedDate: $selectedDate,
-                appointments: dataStore.appointments,
+                appointments: bookedAppointments,
                 accentColor: accentColor
             )
         }
-    }
-
-    // MARK: - Filter Pill
-
-    @ViewBuilder
-    private func filterPill(label: String, filter: AppointmentStatus?) -> some View {
-        Button {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                selectedFilter = filter
-            }
-        } label: {
-            Text(label)
-                .font(.caption.bold())
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .foregroundStyle(selectedFilter == filter ? .white : .primary)
-                .background {
-                    if selectedFilter == filter {
-                        Capsule().glassEffect(.clear.tint(accentColor), in: .capsule)
-                    } else {
-                        Capsule().glassEffect(in: .capsule)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Appointment Row (Clickable)

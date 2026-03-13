@@ -542,6 +542,7 @@ struct PatientProfileSheet: View {
 
 struct AppointmentDetailSheet: View {
     let appointment: HMSAppointment
+    @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
     @Environment(\.dismiss) private var dismiss
 
@@ -549,6 +550,8 @@ struct AppointmentDetailSheet: View {
     @State private var showRescheduleSheet = false
     @State private var showCancelledBanner = false
     @State private var selectedPrescription: HMSPrescription?
+    @State private var isCancelling = false
+    @State private var cancelErrorMessage: String?
 
     /// Whether this appointment can be cancelled or rescheduled
     private var canModify: Bool {
@@ -589,7 +592,7 @@ struct AppointmentDetailSheet: View {
             }
             .confirmationDialog("Cancel this appointment?", isPresented: $showCancelConfirmation, titleVisibility: .visible) {
                 Button("Cancel Appointment", role: .destructive) {
-                    cancelAppointment()
+                    Task { await cancelAppointment() }
                 }
             } message: {
                 Text("This will cancel your appointment with \(dataStore.doctor(for: appointment.doctorId)?.fullName ?? "the doctor") on \(appointment.scheduledDate.mediumDateString). You can book a new appointment at any time.")
@@ -599,6 +602,14 @@ struct AppointmentDetailSheet: View {
             }
             .sheet(item: $selectedPrescription) { rx in
                 PatientPrescriptionDetailSheet(prescription: rx)
+            }
+            .alert("Unable to Cancel", isPresented: Binding(
+                get: { cancelErrorMessage != nil },
+                set: { if !$0 { cancelErrorMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) { cancelErrorMessage = nil }
+            } message: {
+                Text(cancelErrorMessage ?? "Please try again.")
             }
         }
     }
@@ -667,10 +678,17 @@ struct AppointmentDetailSheet: View {
             if let dept = dataStore.department(for: appointment.departmentId) {
                 detailRow(icon: "building.2", label: "Department", value: dept.name)
             }
-            if let reason = appointment.reasonText, !reason.isEmpty {
+            let normalizedReasonText = appointment.reasonText?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            let shouldHideReasonForStatus =
+                appointment.status == .cancelled ||
+                appointment.status == .rescheduled ||
+                normalizedReasonText == "reschedule request"
+            if !shouldHideReasonForStatus, let reason = appointment.reasonText, !reason.isEmpty {
                 detailRow(icon: "note.text", label: "Reason", value: reason)
             }
-            if appointment.status == .cancelled, let reason = appointment.declineReason, !reason.isEmpty {
+            if !shouldHideReasonForStatus, appointment.status == .cancelled, let reason = appointment.declineReason, !reason.isEmpty {
                 detailRow(icon: "xmark.circle", label: "Cancel Reason", value: reason)
             }
         }
@@ -896,8 +914,12 @@ struct AppointmentDetailSheet: View {
                     showCancelConfirmation = true
                 } label: {
                     HStack {
-                        Image(systemName: "xmark.circle.fill")
-                        Text("Cancel Appointment")
+                        if isCancelling {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        Text(isCancelling ? "Cancelling..." : "Cancel Appointment")
                             .font(.headline.weight(.semibold))
                     }
                     .frame(maxWidth: .infinity)
@@ -905,6 +927,7 @@ struct AppointmentDetailSheet: View {
                 .controlSize(.large)
                 .buttonStyle(.glassProminent)
                 .tint(Color.red.gradient)
+                .disabled(isCancelling)
             }
             .padding(.horizontal, 20)
         } else if isTerminal {
@@ -947,14 +970,31 @@ struct AppointmentDetailSheet: View {
 
     // MARK: - Cancel Logic
 
-    private func cancelAppointment() {
+    @MainActor
+    private func cancelAppointment() async {
         if let idx = dataStore.appointments.firstIndex(where: { $0.id == appointment.id }) {
-            withAnimation(.spring(response: 0.3)) {
-                dataStore.appointments[idx].status = .cancelled
-                dataStore.appointments[idx].declineReason = "Cancelled by patient"
-                dataStore.appointments[idx].updatedAt = Date()
-                showCancelledBanner = true
+            let cancellationReason = "Cancelled by patient"
+            if SupabaseConfig.isConfigured, let token = auth.currentAccessToken {
+                isCancelling = true
+                defer { isCancelling = false }
+                do {
+                    _ = try await dataStore.cancelAppointment(
+                        accessToken: token,
+                        appointmentId: appointment.id,
+                        reason: cancellationReason
+                    )
+                } catch {
+                    cancelErrorMessage = error.localizedDescription
+                    return
+                }
+            } else {
+                withAnimation(.spring(response: 0.3)) {
+                    dataStore.appointments[idx].status = .cancelled
+                    dataStore.appointments[idx].declineReason = cancellationReason
+                    dataStore.appointments[idx].updatedAt = Date()
+                }
             }
+            withAnimation(.spring(response: 0.3)) { showCancelledBanner = true }
             HapticService.success()
             // Auto-dismiss after delay
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
