@@ -8,16 +8,19 @@
 import SwiftUI
 
 struct DoctorScheduleView: View {
+    @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
 
     @State private var selectedDate = Date()
     @State private var showSlotManagement = false
     @State private var selectedAppointment: HMSAppointment?
+    @State private var loadErrorMessage: String?
 
     private let accentColor: Color = .teal
 
     private var appointmentsForDate: [HMSAppointment] {
-        dataStore.appointments.filter {
+        guard let doctorId = auth.currentUserId else { return [] }
+        return dataStore.appointmentsForDoctor(doctorId).filter {
             Calendar.current.isDate($0.scheduledAt, inSameDayAs: selectedDate)
         }.sorted { $0.scheduledAt < $1.scheduledAt }
     }
@@ -39,7 +42,17 @@ struct DoctorScheduleView: View {
                         SectionHeader(title: "\(appointmentsForDate.count) Appointments", icon: "calendar.badge.clock")
                             .padding(.horizontal, 20)
 
-                        if appointmentsForDate.isEmpty {
+                        if let loadErrorMessage {
+                            Text(loadErrorMessage)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                                .padding(.horizontal, 20)
+                        }
+
+                        if dataStore.isSyncingAppointments && appointmentsForDate.isEmpty {
+                            ProgressView("Loading schedule...")
+                                .padding(.horizontal, 20)
+                        } else if appointmentsForDate.isEmpty {
                             EmptyStateView(
                                 icon: "calendar.badge.checkmark",
                                 title: "No Appointments",
@@ -92,6 +105,11 @@ struct DoctorScheduleView: View {
             }
             .sheet(item: $selectedAppointment) { appt in
                 DoctorAppointmentDetailSheet(appointment: appt)
+                    .environmentObject(auth)
+                    .environmentObject(dataStore)
+            }
+            .task(id: auth.currentUserId) {
+                await refreshLoop()
             }
     }
 
@@ -117,7 +135,11 @@ struct DoctorScheduleView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(patient?.fullName ?? "Patient")
                     .font(.headline)
-                if let reason = appointment.reasonText {
+                Text("Consultation: \(consultationType(for: appointment) ?? "General")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let reason = appointment.reasonText,
+                   consultationType(for: appointment) != reason {
                     Text(reason)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -135,7 +157,37 @@ struct DoctorScheduleView: View {
         .padding(14)
         .glassCard()
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(appointment.scheduledAt.timeString), \(patient?.fullName ?? "Patient")\(appointment.reasonText.map { ", \($0)" } ?? ""), status: \(appointment.status.displayName)")
+        .accessibilityLabel("\(appointment.scheduledAt.timeString), \(patient?.fullName ?? "Patient"), consultation type: \(consultationType(for: appointment) ?? "General"), status: \(appointment.status.displayName)")
+    }
+
+    private func consultationType(for appointment: HMSAppointment) -> String? {
+        let trimmed = appointment.reasonText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed?.isEmpty == false ? trimmed : nil
+    }
+
+    private func refreshLoop() async {
+        while !Task.isCancelled {
+            await refreshAppointments()
+            try? await Task.sleep(for: .seconds(20))
+        }
+    }
+
+    private func refreshAppointments() async {
+        guard let accessToken = auth.currentAccessToken,
+              let doctorId = auth.currentUserId else {
+            loadErrorMessage = "Sign in again to load appointments."
+            return
+        }
+
+        do {
+            try await dataStore.refreshDoctorAppointmentsData(
+                accessToken: accessToken,
+                doctorId: doctorId
+            )
+            loadErrorMessage = nil
+        } catch {
+            loadErrorMessage = error.localizedDescription
+        }
     }
 }
 

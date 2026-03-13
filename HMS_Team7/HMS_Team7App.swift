@@ -83,6 +83,17 @@ struct HMS_Team7App: App {
                         Task { await auth.refreshSession() }
                     }
                 }
+                .onChange(of: auth.currentUserId) { _, _ in
+                    dataStore.resetRuntimeData()
+                    Task { await refreshRoleScopedData() }
+                }
+                .onChange(of: auth.isAuthenticated) { _, isAuthenticated in
+                    if !isAuthenticated {
+                        dataStore.resetRuntimeData()
+                    } else {
+                        Task { await refreshRoleScopedData() }
+                    }
+                }
         }
         .modelContainer(for: [
             PrescriptionItem.self,
@@ -90,5 +101,33 @@ struct HMS_Team7App: App {
             AISummary.self,
             ProgressionInsight.self
         ])
+    }
+
+    @MainActor
+    private func refreshRoleScopedData() async {
+        guard auth.isAuthenticated,
+              let accessToken = auth.currentAccessToken,
+              let userId = auth.currentUserId else {
+            return
+        }
+
+        do {
+            switch auth.userRole {
+            case .doctor, .nurse:
+                try await dataStore.refreshDoctorAppointmentsData(
+                    accessToken: accessToken,
+                    doctorId: userId
+                )
+            case .patient:
+                try await dataStore.refreshPatientBookingData(
+                    accessToken: accessToken,
+                    patientId: userId
+                )
+            case .admin, .labStaff, .pharmacyStaff:
+                break
+            }
+        } catch {
+            dataStore.resetRuntimeData()
+        }
     }
 }

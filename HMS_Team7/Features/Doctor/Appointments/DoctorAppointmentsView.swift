@@ -14,6 +14,7 @@ struct DoctorAppointmentsView: View {
     @State private var selectedFilter: AppointmentFilter = .all
     @State private var selectedAppointment: HMSAppointment?
     @State private var showDetail = false
+    @State private var loadErrorMessage: String?
 
     private let accentColor: Color = .teal
 
@@ -21,17 +22,22 @@ struct DoctorAppointmentsView: View {
         case all = "All"
         case pending = "Pending"
         case confirmed = "Confirmed"
-        case completed = "Completed"
         case followUp = "Follow-Up"
     }
 
+    private var doctorAppointments: [HMSAppointment] {
+        guard let doctorId = auth.currentUserId else { return [] }
+        return dataStore.appointmentsForDoctor(doctorId)
+            .filter { $0.scheduledDate >= Calendar.current.startOfDay(for: Date()) }
+            .sorted { $0.scheduledDate < $1.scheduledDate }
+    }
+
     private var filteredAppointments: [HMSAppointment] {
-        let all = dataStore.appointments.sorted { $0.scheduledDate > $1.scheduledDate }
+        let all = doctorAppointments
         switch selectedFilter {
         case .all: return all
         case .pending: return all.filter { $0.status == .pending }
         case .confirmed: return all.filter { $0.status == .confirmed }
-        case .completed: return all.filter { $0.status == .completed }
         case .followUp: return all.filter { $0.status == .followUpPending }
         }
     }
@@ -58,7 +64,7 @@ struct DoctorAppointmentsView: View {
                     .animateOnAppear(delay: 0)
 
                     // MARK: - Pending Approvals Banner
-                    let pendingCount = dataStore.appointments.filter({ $0.status == .pending }).count
+                    let pendingCount = doctorAppointments.filter({ $0.status == .pending }).count
                     if pendingCount > 0 && selectedFilter != .pending {
                         HStack(spacing: 12) {
                             Image(systemName: "bell.badge.fill")
@@ -91,11 +97,22 @@ struct DoctorAppointmentsView: View {
                     }
 
                     // MARK: - Appointment List
-                    if filteredAppointments.isEmpty {
+                    if let loadErrorMessage {
+                        Text(loadErrorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 20)
+                    }
+
+                    if dataStore.isSyncingAppointments && doctorAppointments.isEmpty {
+                        ProgressView("Loading appointments...")
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.top, 30)
+                    } else if filteredAppointments.isEmpty {
                         EmptyStateView(
                             icon: "calendar.badge.checkmark",
                             title: "No \(selectedFilter.rawValue) Appointments",
-                            message: "There are no appointments matching this filter."
+                            message: "There are no upcoming appointments matching this filter."
                         )
                         .padding(.top, 30)
                     } else {
@@ -129,7 +146,12 @@ struct DoctorAppointmentsView: View {
             .sheet(isPresented: $showDetail) {
                 if let appointment = selectedAppointment {
                     DoctorAppointmentDetailSheet(appointment: appointment)
+                        .environmentObject(auth)
+                        .environmentObject(dataStore)
                 }
+            }
+            .task(id: auth.currentUserId) {
+                await refreshLoop()
             }
     }
 
@@ -181,6 +203,12 @@ struct DoctorAppointmentsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    if let consultationType = consultationType(for: appointment) {
+                        Text("Consultation: \(consultationType)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     HStack(spacing: 4) {
                         Image(systemName: "clock")
                             .font(.caption2)
@@ -204,7 +232,7 @@ struct DoctorAppointmentsView: View {
             }
             .padding(16)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(patient?.fullName ?? "Patient"), \(appointment.scheduledDate.mediumDateString), \(appointment.timeSlot), status: \(appointment.status.displayName)")
+            .accessibilityLabel("\(patient?.fullName ?? "Patient"), \(appointment.scheduledDate.mediumDateString), \(appointment.timeSlot)\(consultationType(for: appointment).map { ", consultation type: \($0)" } ?? ""), status: \(appointment.status.displayName)")
 
             // Action buttons for pending appointments
             if appointment.status == .pending {
@@ -258,20 +286,69 @@ struct DoctorAppointmentsView: View {
     }
 
     private func approveAppointment(_ appointment: HMSAppointment) {
-        if let index = dataStore.appointments.firstIndex(where: { $0.id == appointment.id }) {
-            withAnimation(.spring(response: 0.4)) {
-                dataStore.appointments[index].status = .confirmed
-            }
+        Task {
+            await updateAppointment(appointment.id, status: .confirmed)
         }
     }
 
     private func declineAppointment(_ appointment: HMSAppointment) {
-        if let index = dataStore.appointments.firstIndex(where: { $0.id == appointment.id }) {
-            withAnimation(.spring(response: 0.4)) {
-                dataStore.appointments[index].status = .declined
-                dataStore.appointments[index].declineReason = "Declined by doctor"
-            }
+        Task {
+            await updateAppointment(appointment.id, status: .declined, reason: "Declined by doctor")
         }
+    }
+
+    private func refreshLoop() async {
+        while !Task.isCancelled {
+            await refreshAppointments()
+            try? await Task.sleep(for: .seconds(20))
+        }
+    }
+
+    private func refreshAppointments() async {
+        guard let accessToken = auth.currentAccessToken,
+              let doctorId = auth.currentUserId else {
+            loadErrorMessage = "Sign in again to load appointments."
+            return
+        }
+
+        do {
+            try await dataStore.refreshDoctorAppointmentsData(
+                accessToken: accessToken,
+                doctorId: doctorId
+            )
+            loadErrorMessage = nil
+        } catch {
+            loadErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func updateAppointment(_ appointmentId: UUID, status: AppointmentStatus, reason: String? = nil) async {
+        guard let accessToken = auth.currentAccessToken,
+              let doctorId = auth.currentUserId else {
+            loadErrorMessage = "Sign in again to update appointments."
+            return
+        }
+
+        do {
+            try await dataStore.updateDoctorAppointmentStatus(
+                accessToken: accessToken,
+                appointmentId: appointmentId,
+                status: status,
+                reason: reason
+            )
+            try await dataStore.refreshDoctorAppointmentsData(
+                accessToken: accessToken,
+                doctorId: doctorId
+            )
+            loadErrorMessage = nil
+        } catch {
+            loadErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func consultationType(for appointment: HMSAppointment) -> String? {
+        let trimmed = appointment.reasonText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed?.isEmpty == false ? trimmed : nil
     }
 }
 
@@ -279,6 +356,7 @@ struct DoctorAppointmentsView: View {
 
 struct DoctorAppointmentDetailSheet: View {
     @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
     @Environment(\.dismiss) private var dismiss
 
     let appointment: HMSAppointment
@@ -286,6 +364,7 @@ struct DoctorAppointmentDetailSheet: View {
     @State private var showConsultationCompletion = false
     @State private var showDeclineReason = false
     @State private var declineReason = ""
+    @State private var isSaving = false
 
     private let accentColor: Color = .teal
 
@@ -380,10 +459,9 @@ struct DoctorAppointmentDetailSheet: View {
                     if appointment.status == .pending {
                         VStack(spacing: 12) {
                             Button {
-                                if let i = dataStore.appointments.firstIndex(where: { $0.id == appointment.id }) {
-                                    dataStore.appointments[i].status = .confirmed
+                                Task {
+                                    await updateAppointment(status: .confirmed)
                                 }
-                                dismiss()
                             } label: {
                                 HStack {
                                     Image(systemName: "checkmark.circle.fill")
@@ -395,6 +473,7 @@ struct DoctorAppointmentDetailSheet: View {
                             .controlSize(.large)
                             .buttonStyle(.glassProminent)
                             .tint(Color.green.gradient)
+                            .disabled(isSaving)
 
                             Button {
                                 showDeclineReason = true
@@ -409,6 +488,7 @@ struct DoctorAppointmentDetailSheet: View {
                             .controlSize(.large)
                             .buttonStyle(.glass)
                             .tint(Color.red.gradient)
+                            .disabled(isSaving)
                         }
                         .padding(.horizontal, 20)
                     }
@@ -439,11 +519,12 @@ struct DoctorAppointmentDetailSheet: View {
             .alert("Decline Reason", isPresented: $showDeclineReason) {
                 TextField("Reason (optional)", text: $declineReason)
                 Button("Decline", role: .destructive) {
-                    if let i = dataStore.appointments.firstIndex(where: { $0.id == appointment.id }) {
-                        dataStore.appointments[i].status = .declined
-                        dataStore.appointments[i].declineReason = declineReason.isEmpty ? "Declined by doctor" : declineReason
+                    Task {
+                        await updateAppointment(
+                            status: .declined,
+                            reason: declineReason.isEmpty ? "Declined by doctor" : declineReason
+                        )
                     }
-                    dismiss()
                 }
                 Button("Cancel", role: .cancel) { }
             } message: {
@@ -468,6 +549,32 @@ struct DoctorAppointmentDetailSheet: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+    }
+
+    private func updateAppointment(status: AppointmentStatus, reason: String? = nil) async {
+        guard let accessToken = auth.currentAccessToken,
+              let doctorId = auth.currentUserId else {
+            return
+        }
+
+        isSaving = true
+        defer { isSaving = false }
+
+        do {
+            try await dataStore.updateDoctorAppointmentStatus(
+                accessToken: accessToken,
+                appointmentId: appointment.id,
+                status: status,
+                reason: reason
+            )
+            try await dataStore.refreshDoctorAppointmentsData(
+                accessToken: accessToken,
+                doctorId: doctorId
+            )
+            dismiss()
+        } catch {
+            return
+        }
     }
 }
 
