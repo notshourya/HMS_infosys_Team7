@@ -11,12 +11,12 @@ import Foundation
 
 extension Department {
     static let sampleDepartments: [Department] = [
-        Department(id: UUID(), name: "General Medicine", description: "Primary care and internal medicine", symptomKeywords: ["fever", "cold", "cough", "fatigue", "headache", "weakness"]),
-        Department(id: UUID(), name: "Cardiology", description: "Heart and cardiovascular system", symptomKeywords: ["chest pain", "palpitations", "shortness of breath", "high blood pressure"]),
-        Department(id: UUID(), name: "Orthopedics", description: "Bones, joints, and musculoskeletal system", symptomKeywords: ["joint pain", "back pain", "fracture", "sprain", "swelling"]),
-        Department(id: UUID(), name: "Neurology", description: "Brain, spine, and nervous system", symptomKeywords: ["migraine", "dizziness", "numbness", "seizure", "tremor"]),
-        Department(id: UUID(), name: "Dermatology", description: "Skin, hair, and nails", symptomKeywords: ["rash", "acne", "itching", "skin irritation", "hair loss"]),
-        Department(id: UUID(), name: "Pediatrics", description: "Children's health", symptomKeywords: ["child fever", "growth", "vaccination", "childhood illness"]),
+        Department(id: UUID(), name: "General Medicine", description: "Primary care and internal medicine", departmentType: .medical, isActive: true, symptomKeywords: ["fever", "cold", "cough", "fatigue", "headache", "weakness"], createdAt: Date(), updatedAt: Date()),
+        Department(id: UUID(), name: "Cardiology", description: "Heart and cardiovascular system", departmentType: .medical, isActive: true, symptomKeywords: ["chest pain", "palpitations", "shortness of breath", "high blood pressure"], createdAt: Date(), updatedAt: Date()),
+        Department(id: UUID(), name: "Orthopedics", description: "Bones, joints, and musculoskeletal system", departmentType: .medical, isActive: true, symptomKeywords: ["joint pain", "back pain", "fracture", "sprain", "swelling"], createdAt: Date(), updatedAt: Date()),
+        Department(id: UUID(), name: "Neurology", description: "Brain, spine, and nervous system", departmentType: .medical, isActive: true, symptomKeywords: ["migraine", "dizziness", "numbness", "seizure", "tremor"], createdAt: Date(), updatedAt: Date()),
+        Department(id: UUID(), name: "Dermatology", description: "Skin, hair, and nails", departmentType: .medical, isActive: true, symptomKeywords: ["rash", "acne", "itching", "skin irritation", "hair loss"], createdAt: Date(), updatedAt: Date()),
+        Department(id: UUID(), name: "Pediatrics", description: "Children's health", departmentType: .medical, isActive: true, symptomKeywords: ["child fever", "growth", "vaccination", "childhood illness"], createdAt: Date(), updatedAt: Date()),
     ]
 }
 

@@ -91,11 +91,71 @@ struct HMSNurse: Codable, Identifiable, Sendable {
 
 // MARK: - Department
 
+enum DepartmentType: String, Codable, CaseIterable, Sendable {
+    case medical
+    case staff
+
+    var displayName: String {
+        switch self {
+        case .medical: "Medical"
+        case .staff: "Staff"
+        }
+    }
+}
+
 struct Department: Codable, Identifiable, Sendable {
     let id: UUID
     var name: String
     var description: String?
+    var departmentType: DepartmentType
+    var isActive: Bool
     var symptomKeywords: [String]
+    var createdAt: Date
+    var updatedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case description
+        case departmentType = "department_type"
+        case isActive = "is_active"
+        case symptomKeywords = "symptom_keywords"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+
+    init(
+        id: UUID,
+        name: String,
+        description: String?,
+        departmentType: DepartmentType,
+        isActive: Bool,
+        symptomKeywords: [String],
+        createdAt: Date,
+        updatedAt: Date
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.departmentType = departmentType
+        self.isActive = isActive
+        self.symptomKeywords = symptomKeywords
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        description = try container.decodeIfPresent(String.self, forKey: .description)
+        departmentType = try container.decodeIfPresent(DepartmentType.self, forKey: .departmentType) ?? .medical
+        isActive = try container.decodeIfPresent(Bool.self, forKey: .isActive) ?? true
+        symptomKeywords = try container.decodeIfPresent([String].self, forKey: .symptomKeywords) ?? []
+        let now = Date()
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? now
+        updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? now
+    }
 }
 
 // MARK: - Appointment
