@@ -346,6 +346,8 @@ enum AuthState: Equatable, Identifiable {
     case welcome
     case login
     case signUp
+    case staffLogin
+    case onboardingCarousel
     case onboardingPersonal
     case onboardingMedical
     case onboardingRecords
@@ -357,6 +359,8 @@ enum AuthState: Equatable, Identifiable {
         case .welcome: "welcome"
         case .login: "login"
         case .signUp: "signUp"
+        case .staffLogin: "staffLogin"
+        case .onboardingCarousel: "onboardingCarousel"
         case .onboardingPersonal: "onboardingPersonal"
         case .onboardingMedical: "onboardingMedical"
         case .onboardingRecords: "onboardingRecords"
@@ -369,9 +373,9 @@ enum AuthState: Equatable, Identifiable {
     var onboardingStep: Int? {
         switch self {
         case .onboardingPersonal: 0
-        case .onboardingMedical: 1
-        case .onboardingRecords: 2
-        case .onboardingHealth: 3
+        case .onboardingHealth: 1
+        case .onboardingMedical: 2
+        case .onboardingRecords: 3
         case .onboardingWatch: 4
         default: nil
         }

@@ -105,8 +105,9 @@ struct DoctorProfileView: View {
             .navigationTitle("Doctor Profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
+                        .font(.headline)
                 }
             }
             .sheet(isPresented: $showBooking) {

@@ -299,7 +299,6 @@ struct EmptyStateView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(40)
-        .glassEffect(in: .rect(cornerRadius: 30))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title). \(displayText)")
     }

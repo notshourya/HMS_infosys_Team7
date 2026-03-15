@@ -1,6 +1,6 @@
 //
 //  AuthSheetContainerView.swift
-//  HMS
+//  HMS_Team7
 //
 //  Hospital Management System — Auth State Machine Container
 //
@@ -29,15 +29,22 @@ struct AuthSheetContainerView: View {
 
                 Group {
                     switch authState {
-                    case .login:
+                    case .login, .welcome, .signUp:
                         LoginView(authSheetState: $authState)
                             .transition(.asymmetric(
                                 insertion: .move(edge: .leading).combined(with: .opacity),
                                 removal: .move(edge: .trailing).combined(with: .opacity)
                             ))
 
-                    case .signUp:
-                        SignUpView(authSheetState: $authState)
+                    case .staffLogin:
+                        StaffLoginView(authSheetState: $authState)
+                            .transition(.asymmetric(
+                                insertion: .move(edge: .trailing).combined(with: .opacity),
+                                removal: .move(edge: .leading).combined(with: .opacity)
+                            ))
+
+                    case .onboardingCarousel:
+                        OnboardingCarouselView(authSheetState: $authState)
                             .transition(.asymmetric(
                                 insertion: .move(edge: .trailing).combined(with: .opacity),
                                 removal: .move(edge: .leading).combined(with: .opacity)
@@ -45,6 +52,13 @@ struct AuthSheetContainerView: View {
 
                     case .onboardingPersonal:
                         OnboardingPersonalView(authSheetState: $authState)
+                            .transition(.asymmetric(
+                                insertion: .move(edge: .trailing).combined(with: .opacity),
+                                removal: .move(edge: .leading).combined(with: .opacity)
+                            ))
+
+                    case .onboardingHealth:
+                        OnboardingHealthView(authSheetState: $authState)
                             .transition(.asymmetric(
                                 insertion: .move(edge: .trailing).combined(with: .opacity),
                                 removal: .move(edge: .leading).combined(with: .opacity)
@@ -64,28 +78,17 @@ struct AuthSheetContainerView: View {
                                 removal: .move(edge: .leading).combined(with: .opacity)
                             ))
 
-                    case .onboardingHealth:
-                        OnboardingHealthView(authSheetState: $authState)
-                            .transition(.asymmetric(
-                                insertion: .move(edge: .trailing).combined(with: .opacity),
-                                removal: .move(edge: .leading).combined(with: .opacity)
-                            ))
-
                     case .onboardingWatch:
                         OnboardingWatchView(authSheetState: $authState)
                             .transition(.asymmetric(
                                 insertion: .move(edge: .trailing).combined(with: .opacity),
                                 removal: .move(edge: .leading).combined(with: .opacity)
                             ))
-
-                    default:
-                        LoginView(authSheetState: $authState)
                     }
                 }
                 .animation(.spring(response: 0.5, dampingFraction: 0.85), value: authState)
             }
             .toolbar {
-                // Back button for onboarding steps
                 ToolbarItem(placement: .topBarLeading) {
                     if let backState = backState(for: authState) {
                         Button {
@@ -100,13 +103,16 @@ struct AuthSheetContainerView: View {
                     }
                 }
 
+                // X button only on login/staff screens — never during onboarding
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        auth.requestedAuthState = nil
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                            .font(.title3)
+                    if canDismiss(authState) {
+                        Button {
+                            auth.requestedAuthState = nil
+                        } label: {
+                            Image(systemName: "xmark.circle")
+                                .foregroundStyle(.secondary)
+                                .font(.title3)
+                        }
                     }
                 }
             }
@@ -118,15 +124,23 @@ struct AuthSheetContainerView: View {
         }
     }
 
+    /// Only show dismiss button when user is on auth screens, not mid-onboarding
+    private func canDismiss(_ state: AuthState) -> Bool {
+        switch state {
+        case .login, .welcome, .signUp, .staffLogin: return true
+        default: return false
+        }
+    }
+
     /// Returns the previous state for back navigation, nil if no back button should show
     private func backState(for state: AuthState) -> AuthState? {
         switch state {
-        case .signUp: return .login
-        case .onboardingPersonal: return .signUp
-        case .onboardingMedical: return .onboardingPersonal
+        case .staffLogin: return .login
+        case .onboardingPersonal: return nil           // No back from first onboarding step
+        case .onboardingHealth: return .onboardingPersonal
+        case .onboardingMedical: return .onboardingHealth
         case .onboardingRecords: return .onboardingMedical
-        case .onboardingHealth: return .onboardingRecords
-        case .onboardingWatch: return .onboardingHealth
+        case .onboardingWatch: return .onboardingRecords
         default: return nil
         }
     }

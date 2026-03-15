@@ -1,14 +1,14 @@
 //
 //  LoginView.swift
-//  HMS
+//  HMS_Team7
 //
-//  Hospital Management System — Login Screen
-//  Role-resolved authentication
-//  - Patient: Google/Apple social sign-in
-//  - Staff/Lab/Admin/Doctor/Pharmacy: employee ID + password login
+//  Hospital Management System — Patient Auth (Sign In / Sign Up)
+//  Google and Apple handle both new and returning patients.
+//  Staff access is a separate flow via "Staff Portal".
 //
 
 import SwiftUI
+import SpriteKit
 
 struct LoginView: View {
     @EnvironmentObject var auth: AuthService
@@ -19,195 +19,156 @@ struct LoginView: View {
     @State private var isLoading = false
     @State private var loadingProvider: AuthProvider?
     @State private var hasAppeared = false
-
-    // Staff login
-    @State private var isStaffMode = false
-    @State private var staffEmployeeCode = ""
-    @State private var staffPassword = ""
-    @State private var showStaffPassword = false
-    @State private var infoMessage: String?
+    @State private var showParticles = false
 
     enum AuthProvider { case google, apple }
 
-    private let staffTint: Color = .teal
+    private let particleColors: [Color] = [.blue, .teal, .cyan]
+    private let gradient = Gradient(colors: [.blue, .teal, .cyan])
 
     var body: some View {
-        VStack(spacing: 0) {
-            modeSwitch
-                .padding(.horizontal, 30)
-                .padding(.top, 16)
-                .padding(.bottom, 24)
-                .opacity(hasAppeared ? 1 : 0)
-                .animation(.easeOut(duration: 0.35), value: hasAppeared)
-                .animation(.spring(response: 0.35, dampingFraction: 0.86), value: isStaffMode)
+        ZStack {
+            // ── Layer 1: Gradient background ────────────────────────────────
+            RadialGradient(
+                gradient: Gradient(colors: [Color.blue.opacity(0.18), Color(.systemGroupedBackground)]),
+                center: .top,
+                startRadius: 0,
+                endRadius: UIScreen.main.bounds.height * 0.85
+            )
+            .ignoresSafeArea()
 
-            VStack(spacing: 28) {
-                // MARK: - Hospital Branding
-                VStack(spacing: 16) {
+            // ── Layer 2: SpriteKit particles ────────────────────────────────
+            if showParticles {
+                SpriteView(scene: ParticleScene(colors: particleColors), options: [.allowsTransparency])
+                    .ignoresSafeArea()
+                    .opacity(0.65)
+                    .transition(.opacity)
+            }
+
+            // ── Layer 3: Content ────────────────────────────────────────────
+            VStack(spacing: 0) {
+                Spacer()
+
+                // MARK: - Branding
+                VStack(spacing: 20) {
+                    // Upgraded logo — glow ring + glass backdrop
                     ZStack {
                         Circle()
-                            .fill(isStaffMode ? staffTint.opacity(0.12) : Color.blue.opacity(0.1))
-                            .frame(width: 100, height: 100)
+                            .fill(
+                                RadialGradient(
+                                    colors: [Color.blue.opacity(0.28), Color.cyan.opacity(0.12), .clear],
+                                    center: .center,
+                                    startRadius: 30,
+                                    endRadius: 90
+                                )
+                            )
+                            .frame(width: 180, height: 180)
+                            .blur(radius: 18)
 
-                        Image(systemName: isStaffMode ? "person.text.rectangle.fill" : "cross.case.fill")
-                            .font(.system(size: 40))
-                            .foregroundStyle(isStaffMode ? AnyShapeStyle(staffTint.gradient) : AnyShapeStyle(Color.blue.gradient))
-                            .contentTransition(.symbolEffect(.replace))
+                        RoundedRectangle(cornerRadius: 30)
+                            .fill(.ultraThinMaterial)
+                            .frame(width: 90, height: 90)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 30)
+                                    .stroke(
+                                        LinearGradient(
+                                            colors: [.blue.opacity(0.55), .cyan.opacity(0.3)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        ),
+                                        lineWidth: 1
+                                    )
+                            )
+                            .shadow(color: .blue.opacity(0.22), radius: 18, y: 7)
+
+                        Image(systemName: "cross.case.fill")
+                            .font(.system(size: 36, weight: .medium))
+                            .foregroundStyle(
+                                LinearGradient(
+                                    gradient: gradient,
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
                     }
                     .opacity(hasAppeared ? 1 : 0)
                     .scaleEffect(hasAppeared ? 1 : 0.6)
                     .animation(.spring(response: 0.6, dampingFraction: 0.7), value: hasAppeared)
 
                     VStack(spacing: 6) {
-                        Text(isStaffMode ? "Clinical Staff Portal" : "Welcome Back")
+                        Text("Welcome to HMS")
                             .font(.system(size: 30, weight: .bold, design: .rounded))
-                            .contentTransition(.numericText())
 
-                        Text(isStaffMode
-                             ? "Secure sign in with your hospital credentials"
-                             : "Sign in to your HMS account")
+                        Text("Sign in or create your patient account")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .contentTransition(.numericText())
+                            .multilineTextAlignment(.center)
                     }
                     .opacity(hasAppeared ? 1 : 0)
                     .offset(y: hasAppeared ? 0 : 15)
                     .animation(.easeOut(duration: 0.5).delay(0.1), value: hasAppeared)
                 }
 
-                // MARK: - Sign-In Buttons
+                Spacer().frame(height: 48)
+
+                // MARK: - Social Buttons
                 VStack(spacing: 14) {
-                    if isStaffMode {
-                        VStack(spacing: 12) {
-                            FloatingTextField(
-                                icon: "person.text.rectangle.fill",
-                                placeholder: "Employee ID",
-                                text: $staffEmployeeCode,
-                                accentColor: staffTint
-                            )
-
-                            FloatingTextField(
-                                icon: "lock.fill",
-                                placeholder: "Password",
-                                text: $staffPassword,
-                                accentColor: staffTint,
-                                isSecure: true,
-                                showPasswordToggle: $showStaffPassword
-                            )
-
-                            HStack(alignment: .center, spacing: 8) {
-                                Text("Use credentials issued by hospital administration.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                                Button("Forgot password?") {
-                                    Task { await performStaffPasswordReset() }
-                                }
-                                .font(.caption.weight(.semibold))
-                                .buttonStyle(.plain)
-                                .foregroundStyle(staffTint)
-                                .disabled(isLoading || staffEmployeeCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button {
+                        Task { await performSocialLogin(.google) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            if loadingProvider == .google {
+                                ProgressView().tint(.primary)
+                            } else {
+                                Image(systemName: "g.circle.fill")
+                                    .font(.title2)
+                                    .foregroundStyle(.blue, .blue.opacity(0.15))
                             }
+                            Text("Continue with Google")
+                                .font(.headline.weight(.semibold))
                         }
-
-                        Button {
-                            Task { await performStaffLogin() }
-                        } label: {
-                            HStack(spacing: 12) {
-                                if isLoading {
-                                    ProgressView()
-                                        .tint(.primary)
-                                } else {
-                                    Image(systemName: "person.badge.key.fill")
-                                        .font(.title3)
-                                        .foregroundStyle(staffTint.gradient)
-                                }
-                                Text("Sign in to Staff Portal")
-                                    .font(.headline.weight(.semibold))
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 22)
-                        }
-                        .controlSize(.large)
-                        .buttonStyle(.glassProminent)
-                        .tint(staffTint)
-                        .disabled(isLoading || staffEmployeeCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || staffPassword.isEmpty)
-                    } else {
-                        // Google Sign-In
-                        Button {
-                            Task { await performSocialLogin(.google) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                if loadingProvider == .google {
-                                    ProgressView()
-                                        .tint(.primary)
-                                } else {
-                                    Image(systemName: "g.circle.fill")
-                                        .font(.title2)
-                                        .foregroundStyle(.blue, .blue.opacity(0.15))
-                                }
-                                Text("Continue with Google")
-                                    .font(.headline.weight(.semibold))
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 22)
-                        }
-                        .controlSize(.large)
-                        .buttonStyle(.glass)
-                        .disabled(isLoading)
-
-                        // Apple Sign-In — Adaptive: black in light mode, white in dark mode
-                        Button {
-                            Task { await performSocialLogin(.apple) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                if loadingProvider == .apple {
-                                    ProgressView()
-                                        .tint(colorScheme == .dark ? .black : .white)
-                                } else {
-                                    Image(systemName: "apple.logo")
-                                        .font(.title2)
-                                }
-                                Text("Continue with Apple")
-                                    .font(.headline.weight(.semibold))
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 22)
-                        }
-                        .controlSize(.large)
-                        .buttonStyle(.borderedProminent)
-                        .tint(colorScheme == .dark ? .white : .black)
-                        .foregroundStyle(colorScheme == .dark ? .black : .white)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .disabled(isLoading)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 22)
                     }
+                    .controlSize(.large)
+                    .buttonStyle(.glass)
+                    .disabled(isLoading)
 
-                    // Error
+                    Button {
+                        Task { await performSocialLogin(.apple) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            if loadingProvider == .apple {
+                                ProgressView()
+                                    .tint(colorScheme == .dark ? .black : .white)
+                            } else {
+                                Image(systemName: "apple.logo")
+                                    .font(.title2)
+                            }
+                            Text("Continue with Apple")
+                                .font(.headline.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 22)
+                    }
+                    .controlSize(.large)
+                    .buttonStyle(.borderedProminent)
+                    .tint(colorScheme == .dark ? .white : .black)
+                    .foregroundStyle(colorScheme == .dark ? .black : .white)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .disabled(isLoading)
+
                     if let error = errorMessage {
                         ErrorTextView(message: error)
                             .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-
-                    if let infoMessage {
-                        HStack(spacing: 10) {
-                            Image(systemName: "checkmark.seal.fill")
-                                .font(.footnote)
-                                .foregroundStyle(.green)
-                            Text(infoMessage)
-                                .font(.footnote)
-                                .foregroundStyle(.primary)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(14)
-                        .glassEffect(in: .capsule)
-                        .overlay(Capsule().stroke(Color.green.opacity(0.35), lineWidth: 1))
                     }
                 }
                 .padding(.horizontal, 30)
                 .opacity(hasAppeared ? 1 : 0)
                 .offset(y: hasAppeared ? 0 : 20)
                 .animation(.easeOut(duration: 0.5).delay(0.2), value: hasAppeared)
+
+                Spacer().frame(height: 20)
 
                 // MARK: - Security Badge
                 HStack(spacing: 6) {
@@ -221,22 +182,35 @@ struct LoginView: View {
                 .opacity(hasAppeared ? 1 : 0)
                 .animation(.easeOut(duration: 0.5).delay(0.3), value: hasAppeared)
 
-                Spacer(minLength: 20)
+                Spacer()
 
-                // MARK: - Footer
-                VStack(spacing: 10) {
-                    // Only show sign-up option in patient mode
-                    if !isStaffMode {
-                        Button {
-                            withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
-                                authSheetState = .signUp
-                            }
-                        } label: {
-                            Text("New patient? **Create Account**")
-                                .font(.footnote)
-                                .foregroundColor(.primary)
+                // MARK: - Terms & Staff Portal
+                VStack(spacing: 16) {
+                    Text("By continuing, you agree to our\n**Terms of Service** and **Privacy Policy**")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 50)
+
+                    Rectangle()
+                        .fill(.secondary.opacity(0.2))
+                        .frame(height: 0.5)
+                        .padding(.horizontal, 50)
+
+                    Button {
+                        withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
+                            authSheetState = .staffLogin
                         }
-                        .transition(.opacity)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "person.badge.key.fill")
+                                .font(.caption)
+                            Text("Staff Portal")
+                                .font(.footnote.weight(.medium))
+                            Image(systemName: "arrow.right")
+                                .font(.caption2)
+                        }
+                        .foregroundStyle(.teal)
                     }
                 }
                 .padding(.bottom, 30)
@@ -246,67 +220,13 @@ struct LoginView: View {
         }
         .onAppear {
             withAnimation { hasAppeared = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                withAnimation(.easeIn(duration: 0.6)) { showParticles = true }
+            }
         }
     }
 
-    private var modeSwitch: some View {
-        Picker("Login Mode", selection: $isStaffMode) {
-            Label("Patient", systemImage: "person.fill").tag(false)
-            Label("Staff", systemImage: "person.badge.key.fill").tag(true)
-        }
-        .pickerStyle(.segmented)
-        .onChange(of: isStaffMode) {
-            errorMessage = nil
-            infoMessage = nil
-        }
-    }
-
-    // MARK: - Staff Login Handler
-
-    @MainActor
-    private func performStaffLogin() async {
-        errorMessage = nil
-        infoMessage = nil
-        isLoading = true
-        loadingProvider = nil
-
-        do {
-            try await auth.signIn(employeeCode: staffEmployeeCode, password: staffPassword)
-            HapticService.success()
-        } catch let error as AuthError {
-            HapticService.error()
-            errorMessage = error.errorDescription
-        } catch {
-            HapticService.error()
-            errorMessage = "An unexpected error occurred."
-        }
-
-        isLoading = false
-    }
-
-    @MainActor
-    private func performStaffPasswordReset() async {
-        errorMessage = nil
-        infoMessage = nil
-        isLoading = true
-        loadingProvider = nil
-
-        do {
-            try await auth.requestStaffPasswordReset(employeeCode: staffEmployeeCode)
-            HapticService.success()
-            infoMessage = "If the employee ID exists, a reset link has been sent to the registered email."
-        } catch let error as AuthError {
-            HapticService.error()
-            errorMessage = error.errorDescription
-        } catch {
-            HapticService.error()
-            errorMessage = "Failed to request password reset."
-        }
-
-        isLoading = false
-    }
-
-// MARK: - Social Login Handler
+    // MARK: - Social Login Handler
 
     @MainActor
     private func performSocialLogin(_ provider: AuthProvider) async {
@@ -323,7 +243,11 @@ struct LoginView: View {
             }
 
             if auth.isNewRegistration {
-                authSheetState = .onboardingPersonal
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
+                    authSheetState = .onboardingCarousel
+                }
+            } else {
+                auth.requestedAuthState = nil
             }
             HapticService.success()
         } catch let error as AuthError {

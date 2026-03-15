@@ -100,9 +100,8 @@ struct DoctorAppointmentDetailView: View {
             statusBadge
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 20)
-        .glassCard()
-        .padding(.horizontal, 20)
+        .padding(.top, 20)
+        .padding(.bottom, 8)
         .animateOnAppear(delay: 0)
     }
 

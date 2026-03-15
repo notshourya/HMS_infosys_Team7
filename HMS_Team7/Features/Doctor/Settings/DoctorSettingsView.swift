@@ -33,9 +33,8 @@ struct DoctorSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
-                    .glassCard()
-                    .padding(.horizontal, 20)
+                    .padding(.top, 20)
+                    .padding(.bottom, 8)
                     .animateOnAppear(delay: 0)
 
                     // Account

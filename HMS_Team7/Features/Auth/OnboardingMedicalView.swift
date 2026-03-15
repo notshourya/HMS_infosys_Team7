@@ -10,6 +10,7 @@ import SwiftUI
 
 struct OnboardingMedicalView: View {
     @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var healthKitService: HealthKitService
     @Binding var authSheetState: AuthState
 
     @State private var hasAppeared = false
@@ -23,6 +24,12 @@ struct OnboardingMedicalView: View {
     @State private var medicationInput: String = ""
     @State private var medications: [String] = []
 
+    // HealthKit pre-fill tracking
+    @State private var bloodTypeFromHK = false
+    @State private var heightFromHK = false
+    @State private var weightFromHK = false
+    private var hkPrefilled: Bool { bloodTypeFromHK || heightFromHK || weightFromHK }
+
     private let bloodTypes = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-", "Not sure"]
 
     // Slider ranges
@@ -33,7 +40,7 @@ struct OnboardingMedicalView: View {
         ScrollView {
             VStack(spacing: 24) {
                 // MARK: - Progress
-                OnboardingProgressBar(currentStep: 1)
+                OnboardingProgressBar(currentStep: 2)
                     .padding(.top, 16)
                     .padding(.horizontal, 30)
                     .opacity(hasAppeared ? 1 : 0)
@@ -60,13 +67,42 @@ struct OnboardingMedicalView: View {
                 .offset(y: hasAppeared ? 0 : 15)
                 .animation(.easeOut(duration: 0.5).delay(0.05), value: hasAppeared)
 
+                // MARK: - HK Pre-fill Banner
+                if hkPrefilled {
+                    HStack(spacing: 10) {
+                        Image(systemName: "heart.fill")
+                            .foregroundStyle(.pink.gradient)
+                            .font(.subheadline)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Pre-filled from Apple Health")
+                                .font(.caption.bold())
+                            Text("Review and adjust if needed")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green.gradient)
+                            .font(.subheadline)
+                    }
+                    .padding(14)
+                    .glassCard()
+                    .padding(.horizontal, 30)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
                 // MARK: - Form
                 VStack(spacing: 18) {
                     // Blood Type
                     VStack(alignment: .leading, spacing: 6) {
-                        Label("Blood Type", systemImage: "drop.fill")
-                            .font(.caption.bold())
-                            .foregroundStyle(.red)
+                        HStack(spacing: 6) {
+                            Label("Blood Type", systemImage: "drop.fill")
+                                .font(.caption.bold())
+                                .foregroundStyle(.red)
+                            if bloodTypeFromHK {
+                                hkBadge
+                            }
+                        }
 
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
@@ -104,9 +140,12 @@ struct OnboardingMedicalView: View {
                     // Height Slider
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Label("Height", systemImage: "ruler")
-                                .font(.caption.bold())
-                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                Label("Height", systemImage: "ruler")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.secondary)
+                                if heightFromHK { hkBadge }
+                            }
                             Spacer()
                             Text(heightDisplayString)
                                 .font(.system(size: 16, weight: .bold, design: .rounded))
@@ -136,9 +175,12 @@ struct OnboardingMedicalView: View {
                     // Weight Slider
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Label("Weight", systemImage: "scalemass")
-                                .font(.caption.bold())
-                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                Label("Weight", systemImage: "scalemass")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.secondary)
+                                if weightFromHK { hkBadge }
+                            }
                             Spacer()
                             Text(weightDisplayString)
                                 .font(.system(size: 16, weight: .bold, design: .rounded))
@@ -272,6 +314,44 @@ struct OnboardingMedicalView: View {
         .scrollDismissesKeyboard(.interactively)
         .onAppear {
             withAnimation { hasAppeared = true }
+            prefillFromHealthKit()
+        }
+    }
+
+    // MARK: - HK Badge
+
+    private var hkBadge: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "heart.fill")
+                .font(.system(size: 8))
+            Text("HK")
+                .font(.system(size: 8, weight: .bold))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 2)
+        .background(.pink.gradient, in: Capsule())
+    }
+
+    // MARK: - HealthKit Pre-fill
+
+    private func prefillFromHealthKit() {
+        let chars = healthKitService.hkCharacteristics
+        guard chars.hasAnyData else { return }
+
+        withAnimation(.spring(response: 0.5)) {
+            if let bt = chars.bloodType, bloodTypes.contains(bt) {
+                selectedBloodType = bt
+                bloodTypeFromHK = true
+            }
+            if let ht = chars.heightCm, ht > 0 {
+                heightCm = max(Double(heightRange.lowerBound), min(Double(heightRange.upperBound), ht))
+                heightFromHK = true
+            }
+            if let wt = chars.weightKg, wt > 0 {
+                weightKg = max(Double(weightRange.lowerBound), min(Double(weightRange.upperBound), wt))
+                weightFromHK = true
+            }
         }
     }
 
@@ -402,4 +482,5 @@ struct OnboardingMedicalView: View {
 #Preview {
     OnboardingMedicalView(authSheetState: .constant(.onboardingMedical))
         .environmentObject(AuthService())
+        .environmentObject(HealthKitService())
 }

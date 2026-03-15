@@ -13,11 +13,11 @@ struct PatientDashboardView: View {
     @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var reminderService: ReminderService
     @EnvironmentObject var notifService: NotificationService
+    @EnvironmentObject var healthKitService: HealthKitService
 
     @State private var showProfileSheet = false
     @State private var selectedAppointment: HMSAppointment?
     @State private var followUpToBook: HMSAppointment?
-    @State private var expandedHealthOverview = false
     @State private var expandedAdherence = false
 
     private let accentColor: Color = .blue
@@ -161,6 +161,9 @@ struct PatientDashboardView: View {
                 guard let userId = auth.currentUserId,
                       let token = auth.currentAccessToken else { return }
                 await notifService.load(userId: userId, accessToken: token)
+            }
+            .task {
+                await healthKitService.fetchAllVitals()
             }
             .sheet(isPresented: $showProfileSheet) {
                 PatientProfileSheet()
@@ -367,58 +370,123 @@ struct PatientDashboardView: View {
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Expandable Health Overview Card
+    // MARK: - Health Overview Card
+
+    private struct MetricEntry: Identifiable {
+        let id: HealthMetricType
+        let type: HealthMetricType
+        let displayValue: String
+        let unit: String
+        let checkValue: Double
+    }
+
+    private var availableMetrics: [MetricEntry] {
+        let s = healthKitService.healthSummary
+        var entries: [MetricEntry] = []
+        if let hr = s.latestHeartRate {
+            entries.append(.init(id: .heartRate, type: .heartRate, displayValue: "\(Int(hr))", unit: "BPM", checkValue: hr))
+        }
+        if let rhr = s.restingHeartRate {
+            entries.append(.init(id: .restingHeartRate, type: .restingHeartRate, displayValue: "\(Int(rhr))", unit: "BPM", checkValue: rhr))
+        }
+        if let spo2 = s.latestBloodOxygen {
+            entries.append(.init(id: .bloodOxygen, type: .bloodOxygen, displayValue: String(format: "%.0f", spo2), unit: "%", checkValue: spo2))
+        }
+        if let sys = s.latestSystolic, let dia = s.latestDiastolic {
+            entries.append(.init(id: .bloodPressureSystolic, type: .bloodPressureSystolic, displayValue: "\(Int(sys))/\(Int(dia))", unit: "mmHg", checkValue: sys))
+        }
+        if let steps = s.todaySteps {
+            entries.append(.init(id: .steps, type: .steps, displayValue: Int(steps).formatted(), unit: "steps", checkValue: steps))
+        }
+        if let sleep = s.lastNightSleep {
+            entries.append(.init(id: .sleepHours, type: .sleepHours, displayValue: String(format: "%.1f", sleep), unit: "hrs", checkValue: sleep))
+        }
+        if let rr = s.respiratoryRate {
+            entries.append(.init(id: .respiratoryRate, type: .respiratoryRate, displayValue: "\(Int(rr))", unit: "br/min", checkValue: rr))
+        }
+        return entries
+    }
+
+    private func rangeStatus(for metric: HealthMetricType, value: Double) -> Color {
+        let r = metric.normalRange
+        if value >= r.low && value <= r.high { return .green }
+        let buffer = (r.high - r.low) * 0.15
+        if value >= r.low - buffer && value <= r.high + buffer { return .orange }
+        return .red
+    }
 
     private var healthOverviewCard: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Button {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                    expandedHealthOverview.toggle()
-                }
-            } label: {
-                HStack {
-                    Image(systemName: "heart.fill")
-                        .foregroundStyle(.pink.gradient)
-                    Text("Health Overview")
-                        .font(.headline.bold())
-                        .foregroundStyle(.primary)
-                    Spacer()
+            // Header
+            HStack {
+                Image(systemName: "heart.fill")
+                    .foregroundStyle(.pink.gradient)
+                Text("Health Overview")
+                    .font(.headline.bold())
+                Spacer()
+                if healthKitService.isLoading {
+                    ProgressView().scaleEffect(0.7)
+                } else if healthKitService.isAuthorized {
                     Text("Today")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Image(systemName: expandedHealthOverview ? "chevron.up" : "chevron.down")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
                 }
             }
-            .buttonStyle(.plain)
 
-            HStack(spacing: 20) {
-                healthMetric(icon: "heart.fill", label: "Heart Rate", value: "72", unit: "bpm", color: .pink)
-                healthMetric(icon: "lungs.fill", label: "SpO2", value: "98", unit: "%", color: .cyan)
-                healthMetric(icon: "figure.walk", label: "Steps", value: "4,521", unit: "steps", color: .green)
-            }
-
-            if expandedHealthOverview {
-                Divider()
-
-                VStack(spacing: 12) {
-                    HStack(spacing: 20) {
-                        healthMetric(icon: "drop.fill", label: "Blood Pressure", value: "120/80", unit: "mmHg", color: .blue)
-                        healthMetric(icon: "bed.double.fill", label: "Sleep", value: "7.2", unit: "hrs", color: .indigo)
-                        healthMetric(icon: "wind", label: "Resp Rate", value: "16", unit: "br/min", color: .teal)
-                    }
-
-                    HStack(spacing: 8) {
-                        Image(systemName: "info.circle")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text("Data from HealthKit & Apple Watch. Tap any metric for history.")
-                            .font(.caption2)
+            if !healthKitService.isAuthorized {
+                // Not connected yet
+                Button {
+                    Task { await requestHealthKitAccess() }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "heart.text.clipboard")
+                            .font(.body)
+                            .foregroundStyle(.pink.gradient)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Connect HealthKit")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.primary)
+                            Text("See your live vitals, steps, sleep & more")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
                             .foregroundStyle(.tertiary)
                     }
+                    .padding(14)
+                    .background(.pink.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .buttonStyle(.plain)
+            } else {
+                let metrics = availableMetrics
+                if metrics.isEmpty && !healthKitService.isLoading {
+                    HStack(spacing: 10) {
+                        Image(systemName: "waveform.path.ecg")
+                            .foregroundStyle(.secondary)
+                        Text("No health data yet. Start tracking with your iPhone or Apple Watch.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(metrics) { entry in
+                            metricCard(entry)
+                        }
+                    }
+
+                    // Legend
+                    HStack(spacing: 12) {
+                        ForEach([("In Range", Color.green), ("Borderline", Color.orange), ("Out of Range", Color.red)], id: \.0) { label, color in
+                            HStack(spacing: 4) {
+                                Circle().fill(color).frame(width: 6, height: 6)
+                                Text(label).font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                    }
+                }
             }
         }
         .padding(20)
@@ -426,21 +494,37 @@ struct PatientDashboardView: View {
     }
 
     @ViewBuilder
-    private func healthMetric(icon: String, label: String, value: String, unit: String, color: Color) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.title2)
-                .foregroundStyle(color.gradient)
-                .accessibilityHidden(true)
-            Text(value)
-                .font(.title3.bold().monospacedDigit())
-                .contentTransition(.numericText())
-            Text(unit)
+    private func metricCard(_ entry: MetricEntry) -> some View {
+        let status = rangeStatus(for: entry.type, value: entry.checkValue)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: entry.type.icon)
+                    .font(.subheadline)
+                    .foregroundStyle(entry.type.color.gradient)
+                    .accessibilityHidden(true)
+                Spacer()
+                Circle()
+                    .fill(status)
+                    .frame(width: 8, height: 8)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(entry.displayValue)
+                    .font(.title3.bold().monospacedDigit())
+                    .foregroundStyle(.primary)
+                    .contentTransition(.numericText())
+                Text(entry.unit)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Text(entry.type.rawValue)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
-        .frame(maxWidth: .infinity)
-        .accessibleStat(label: label, value: "\(value) \(unit)")
+        .padding(12)
+        .glassCard()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(entry.type.rawValue): \(entry.displayValue) \(entry.unit)")
     }
 
     @ViewBuilder
@@ -477,6 +561,18 @@ struct PatientDashboardView: View {
         }
     }
 
+    private func requestHealthKitAccess() async {
+        let granted = await healthKitService.requestAuthorization()
+        if granted {
+            await healthKitService.fetchAllVitals()
+        } else {
+            // Already denied — send user to Settings to manually enable
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                await UIApplication.shared.open(url)
+            }
+        }
+    }
+
     private func adherenceMessage(_ percentage: Double) -> String {
         switch percentage {
         case 90...: "Excellent adherence! Consistency supports better outcomes."
@@ -492,6 +588,7 @@ struct PatientDashboardView: View {
 struct PatientProfileSheet: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var healthKitService: HealthKitService
     @Environment(\.dismiss) private var dismiss
 
     @State private var showSignOutConfirmation = false
@@ -544,7 +641,19 @@ struct PatientProfileSheet: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        settingsRow(icon: "heart.text.clipboard", title: "HealthKit Sync", color: .pink)
+                        Button {
+                            Task {
+                                let granted = await healthKitService.requestAuthorization()
+                                if granted {
+                                    await healthKitService.fetchAllVitals()
+                                } else if let url = URL(string: UIApplication.openSettingsURLString) {
+                                    await UIApplication.shared.open(url)
+                                }
+                            }
+                        } label: {
+                            settingsRow(icon: "heart.text.clipboard", title: "HealthKit Sync", color: .pink)
+                        }
+                        .buttonStyle(.plain)
                         settingsRow(icon: "applewatch", title: "Apple Watch", color: .green)
                     }
 
@@ -584,8 +693,9 @@ struct PatientProfileSheet: View {
             .navigationTitle("Profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
+                        .font(.headline)
                 }
             }
             .confirmationDialog("Sign out of HMS?", isPresented: $showSignOutConfirmation, titleVisibility: .visible) {
@@ -675,8 +785,9 @@ struct AppointmentDetailSheet: View {
             .navigationTitle("Appointment Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
+                        .font(.headline)
                 }
             }
             .confirmationDialog("Cancel this appointment?", isPresented: $showCancelConfirmation, titleVisibility: .visible) {
@@ -1240,4 +1351,5 @@ struct AppointmentDetailSheet: View {
         .environmentObject(HMSDataStore())
         .environmentObject(ReminderService(database: MockDatabaseService()))
         .environmentObject(NotificationService())
+        .environmentObject(HealthKitService())
 }

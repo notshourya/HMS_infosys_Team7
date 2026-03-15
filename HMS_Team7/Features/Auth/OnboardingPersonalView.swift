@@ -11,6 +11,7 @@ import SwiftUI
 
 struct OnboardingPersonalView: View {
     @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var healthKitService: HealthKitService
     @Binding var authSheetState: AuthState
 
     @State private var hasAppeared = false
@@ -21,6 +22,10 @@ struct OnboardingPersonalView: View {
     @State private var emergencyName: String = ""
     @State private var emergencyPhone: String = ""
     @State private var showDatePicker = false
+
+    // HealthKit pre-fill tracking
+    @State private var dobFromHK = false
+    @State private var genderFromHK = false
 
     // Validation
     @State private var showValidation = false
@@ -69,6 +74,30 @@ struct OnboardingPersonalView: View {
                 .offset(y: hasAppeared ? 0 : 15)
                 .animation(.easeOut(duration: 0.5).delay(0.05), value: hasAppeared)
 
+                // MARK: - HK Pre-fill Banner
+                if dobFromHK || genderFromHK {
+                    HStack(spacing: 10) {
+                        Image(systemName: "heart.fill")
+                            .foregroundStyle(.pink.gradient)
+                            .font(.subheadline)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Pre-filled from Apple Health")
+                                .font(.caption.bold())
+                            Text("Review and adjust if needed")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green.gradient)
+                            .font(.subheadline)
+                    }
+                    .padding(14)
+                    .glassCard()
+                    .padding(.horizontal, 30)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
                 // MARK: - Form Fields
                 VStack(spacing: 16) {
                     // Full Name — Required
@@ -104,41 +133,27 @@ struct OnboardingPersonalView: View {
 
                     // Date of Birth
                     VStack(alignment: .leading, spacing: 6) {
-                        Label("Date of Birth", systemImage: "calendar")
-                            .font(.caption.bold())
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            Label("Date of Birth", systemImage: "calendar")
+                                .font(.caption.bold())
+                                .foregroundStyle(.secondary)
+                            if dobFromHK { hkBadge }
+                        }
 
                         Button {
-                            withAnimation(.spring(response: 0.3)) {
-                                showDatePicker.toggle()
-                            }
+                            showDatePicker = true
                         } label: {
                             HStack {
                                 Text(formattedDOB)
                                     .font(.body)
                                     .foregroundStyle(.primary)
                                 Spacer()
-                                Image(systemName: "chevron.down")
+                                Image(systemName: "calendar")
                                     .font(.caption.bold())
                                     .foregroundStyle(.secondary)
-                                    .rotationEffect(.degrees(showDatePicker ? 180 : 0))
                             }
                             .padding(14)
                             .glassCard()
-                        }
-
-                        if showDatePicker {
-                            DatePicker(
-                                "Date of Birth",
-                                selection: $dateOfBirth,
-                                in: ...Date(),
-                                displayedComponents: .date
-                            )
-                            .datePickerStyle(.wheel)
-                            .labelsHidden()
-                            .frame(maxHeight: 160)
-                            .clipped()
-                            .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
                         }
                     }
                     .opacity(hasAppeared ? 1 : 0)
@@ -147,9 +162,12 @@ struct OnboardingPersonalView: View {
 
                     // Gender
                     VStack(alignment: .leading, spacing: 6) {
-                        Label("Gender", systemImage: "figure.stand")
-                            .font(.caption.bold())
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            Label("Gender", systemImage: "figure.stand")
+                                .font(.caption.bold())
+                                .foregroundStyle(.secondary)
+                            if genderFromHK { hkBadge }
+                        }
 
                         Picker("Gender", selection: $selectedGender) {
                             ForEach(Gender.allCases) { gender in
@@ -253,11 +271,80 @@ struct OnboardingPersonalView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .sheet(isPresented: $showDatePicker) {
+            NavigationStack {
+                VStack(spacing: 0) {
+                    DatePicker(
+                        "Date of Birth",
+                        selection: $dateOfBirth,
+                        in: ...Date(),
+                        displayedComponents: .date
+                    )
+                    .datePickerStyle(.graphical)
+                    .padding(.horizontal)
+                    Spacer()
+                }
+                .navigationTitle("Date of Birth")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Cancel") { showDatePicker = false }
+                            .foregroundStyle(.secondary)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Done") { showDatePicker = false }
+                            .font(.headline)
+                    }
+                }
+            }
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+        }
         .onAppear {
             if fullName.isEmpty {
                 fullName = auth.onboardingData.fullName
             }
             withAnimation { hasAppeared = true }
+            Task {
+                await healthKitService.requestCharacteristicsAuthorization()
+                await healthKitService.fetchCharacteristics()
+                prefillFromHealthKit()
+            }
+        }
+    }
+
+    // MARK: - HK Badge
+
+    private var hkBadge: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "heart.fill")
+                .font(.system(size: 8))
+            Text("HK")
+                .font(.system(size: 8, weight: .bold))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 2)
+        .background(.pink.gradient, in: Capsule())
+    }
+
+    // MARK: - HealthKit Pre-fill
+
+    private func prefillFromHealthKit() {
+        let chars = healthKitService.hkCharacteristics
+        guard chars.hasAnyData else { return }
+
+        withAnimation(.spring(response: 0.5)) {
+            if let dob = chars.dateOfBirth {
+                dateOfBirth = dob
+                dobFromHK = true
+            }
+            if let sex = chars.biologicalSex {
+                if let matched = Gender.allCases.first(where: { $0.rawValue == sex }) {
+                    selectedGender = matched
+                    genderFromHK = true
+                }
+            }
         }
     }
 
@@ -280,7 +367,7 @@ struct OnboardingPersonalView: View {
 
         HapticService.success()
         withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
-            authSheetState = .onboardingMedical
+            authSheetState = .onboardingHealth
         }
     }
 }
@@ -320,4 +407,5 @@ struct OnboardingProgressBar: View {
 #Preview {
     OnboardingPersonalView(authSheetState: .constant(.onboardingPersonal))
         .environmentObject(AuthService())
+        .environmentObject(HealthKitService())
 }

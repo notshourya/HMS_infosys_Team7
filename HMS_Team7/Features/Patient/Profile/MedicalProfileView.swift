@@ -12,8 +12,11 @@ import SwiftUI
 
 struct MedicalProfileView: View {
     @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var healthKitService: HealthKitService
     @Environment(\.dismiss) private var dismiss
 
+    @State private var liveVitals: VitalsSnapshot?
+    @State private var lastSynced: Date?
     @State private var showAddAllergy = false
     @State private var showAddMedication = false
     @State private var showAddCondition = false
@@ -31,7 +34,7 @@ struct MedicalProfileView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     vitalsSection
-                    if profile.latestVitals != nil { liveHealthSection }
+                    if healthKitService.isAuthorized { liveHealthSection }
                     allergiesSection
                     conditionsSection
                     medicationsSection
@@ -49,10 +52,12 @@ struct MedicalProfileView: View {
             .navigationTitle("Medical Profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
+                        .font(.headline)
                 }
             }
+            .task { await refreshLiveHealth() }
         }
     }
 
@@ -60,18 +65,42 @@ struct MedicalProfileView: View {
 
     @ViewBuilder
     private var vitalsSection: some View {
+        // Resolve values: prefer profile (manually entered), fall back to HealthKit
+        let heightValue: String = {
+            if let h = profile.heightCm { return "\(Int(h)) cm" }
+            if let h = liveVitals?.height { return "\(Int(h)) cm" }
+            return "—"
+        }()
+        let heightFromHK = profile.heightCm == nil && liveVitals?.height != nil
+
+        let weightValue: String = {
+            if let w = profile.weightKg { return String(format: "%.1f kg", w) }
+            if let w = liveVitals?.weight { return String(format: "%.1f kg", w) }
+            return "—"
+        }()
+        let weightFromHK = profile.weightKg == nil && liveVitals?.weight != nil
+
+        let bmiValue: String = {
+            if let b = profile.bmi { return String(format: "%.1f", b) }
+            if let h = liveVitals?.height, let w = liveVitals?.weight, h > 0 {
+                let bmi = w / ((h / 100) * (h / 100))
+                return String(format: "%.1f", bmi)
+            }
+            return "—"
+        }()
+
         VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: "Personal Vitals", icon: "heart.text.clipboard")
                 .padding(.horizontal, 20)
 
             VStack(spacing: 0) {
-                vitalRow(label: "Blood Type", value: profile.bloodType ?? "—", icon: "drop.fill", color: .red)
+                vitalRow(label: "Blood Type", value: profile.bloodType ?? "—", icon: "drop.fill", color: .red, fromHK: false)
                 Divider().padding(.leading, 52)
-                vitalRow(label: "Height", value: profile.heightCm != nil ? "\(Int(profile.heightCm!)) cm" : "—", icon: "ruler", color: .blue)
+                vitalRow(label: "Height", value: heightValue, icon: "ruler", color: .blue, fromHK: heightFromHK)
                 Divider().padding(.leading, 52)
-                vitalRow(label: "Weight", value: profile.weightKg != nil ? String(format: "%.1f kg", profile.weightKg!) : "—", icon: "scalemass", color: .green)
+                vitalRow(label: "Weight", value: weightValue, icon: "scalemass", color: .green, fromHK: weightFromHK)
                 Divider().padding(.leading, 52)
-                vitalRow(label: "BMI", value: profile.bmi != nil ? String(format: "%.1f", profile.bmi!) : "—", icon: "figure.stand", color: .orange)
+                vitalRow(label: "BMI", value: bmiValue, icon: "figure.stand", color: .orange, fromHK: false)
             }
             .padding(16)
             .glassCard()
@@ -79,7 +108,7 @@ struct MedicalProfileView: View {
         }
     }
 
-    private func vitalRow(label: String, value: String, icon: String, color: Color) -> some View {
+    private func vitalRow(label: String, value: String, icon: String, color: Color, fromHK: Bool) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.caption)
@@ -89,8 +118,22 @@ struct MedicalProfileView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
-            Text(value)
-                .font(.caption.bold())
+            HStack(spacing: 6) {
+                Text(value)
+                    .font(.caption.bold())
+                if fromHK {
+                    HStack(spacing: 3) {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 7))
+                        Text("HK")
+                            .font(.system(size: 8, weight: .bold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(.pink))
+                }
+            }
         }
         .padding(.vertical, 4)
     }
@@ -99,57 +142,146 @@ struct MedicalProfileView: View {
 
     @ViewBuilder
     private var liveHealthSection: some View {
-        if let vitals = profile.latestVitals {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    SectionHeader(title: "Live Health", icon: "heart.fill")
-                    Spacer()
-                    sourceBadge(.healthkit)
+        let s = healthKitService.healthSummary
+        VStack(alignment: .leading, spacing: 12) {
+            // Header with refresh button
+            HStack {
+                SectionHeader(title: "Live Health", icon: "heart.fill")
+                Spacer()
+                if healthKitService.isLoading {
+                    ProgressView().scaleEffect(0.75)
+                } else {
+                    Button {
+                        Task { await refreshLiveHealth() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                .padding(.horizontal, 20)
-
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    if let hr = vitals.heartRate { vitalCard(label: "Heart Rate", value: "\(Int(hr))", unit: "bpm", icon: "heart.fill", color: .red) }
-                    if let bp = vitals.bpSystolic, let dia = vitals.bpDiastolic { vitalCard(label: "Blood Pressure", value: "\(Int(bp))/\(Int(dia))", unit: "mmHg", icon: "waveform.path.ecg", color: .orange) }
-                    if let spo2 = vitals.bloodOxygen { vitalCard(label: "SpO2", value: String(format: "%.1f", spo2), unit: "%", icon: "lungs.fill", color: .cyan) }
-                    if let gl = vitals.bloodGlucose { vitalCard(label: "Blood Glucose", value: "\(Int(gl))", unit: "mg/dL", icon: "drop.fill", color: .purple) }
-                    if let hrv = vitals.hrv { vitalCard(label: "HRV", value: "\(Int(hrv))", unit: "ms", icon: "waveform.ecg", color: .pink) }
-                    if let vo2 = vitals.vo2Max { vitalCard(label: "VO2 Max", value: String(format: "%.1f", vo2), unit: "mL/kg/min", icon: "flame.fill", color: .orange) }
-                    if let steps = vitals.steps { vitalCard(label: "Steps", value: "\(Int(steps))", unit: "today", icon: "figure.walk", color: .green) }
-                    if let sleep = vitals.sleepHours { vitalCard(label: "Sleep", value: String(format: "%.1f", sleep), unit: "hrs", icon: "bed.double.fill", color: .indigo) }
-                }
-                .padding(.horizontal, 20)
-
-                Text("Last updated \(vitals.timestamp.mediumDateString)")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 20)
             }
+            .padding(.horizontal, 20)
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                if let hr = s.latestHeartRate {
+                    liveVitalCard(label: "Heart Rate", value: "\(Int(hr))", unit: "bpm",
+                                  icon: "heart.fill", color: .red,
+                                  status: rangeStatus(.heartRate, value: hr))
+                }
+                if let rhr = s.restingHeartRate {
+                    liveVitalCard(label: "Resting HR", value: "\(Int(rhr))", unit: "bpm",
+                                  icon: "heart.circle.fill", color: .pink,
+                                  status: rangeStatus(.restingHeartRate, value: rhr))
+                }
+                if let sys = s.latestSystolic, let dia = s.latestDiastolic {
+                    liveVitalCard(label: "Blood Pressure", value: "\(Int(sys))/\(Int(dia))", unit: "mmHg",
+                                  icon: "waveform.path.ecg", color: .orange,
+                                  status: rangeStatus(.bloodPressureSystolic, value: sys))
+                }
+                if let spo2 = s.latestBloodOxygen {
+                    liveVitalCard(label: "SpO2", value: String(format: "%.0f", spo2), unit: "%",
+                                  icon: "lungs.fill", color: .cyan,
+                                  status: rangeStatus(.bloodOxygen, value: spo2))
+                }
+                if let rr = s.respiratoryRate {
+                    liveVitalCard(label: "Resp Rate", value: "\(Int(rr))", unit: "br/min",
+                                  icon: "wind", color: .teal,
+                                  status: rangeStatus(.respiratoryRate, value: rr))
+                }
+                if let gl = liveVitals?.bloodGlucose {
+                    liveVitalCard(label: "Blood Glucose", value: "\(Int(gl))", unit: "mg/dL",
+                                  icon: "drop.fill", color: .purple,
+                                  status: rangeStatus(.bloodSugar, value: gl))
+                }
+                if let hrv = liveVitals?.hrv {
+                    liveVitalCard(label: "HRV", value: "\(Int(hrv))", unit: "ms",
+                                  icon: "waveform.ecg", color: .pink,
+                                  status: rangeStatus(.hrv, value: hrv))
+                }
+                if let vo2 = liveVitals?.vo2Max {
+                    liveVitalCard(label: "VO2 Max", value: String(format: "%.1f", vo2), unit: "mL/kg/min",
+                                  icon: "flame.fill", color: .orange,
+                                  status: rangeStatus(.vo2Max, value: vo2))
+                }
+                if let steps = s.todaySteps {
+                    liveVitalCard(label: "Steps Today", value: Int(steps).formatted(), unit: "steps",
+                                  icon: "figure.walk", color: .green,
+                                  status: rangeStatus(.steps, value: steps))
+                }
+                if let sleep = s.lastNightSleep {
+                    liveVitalCard(label: "Sleep", value: String(format: "%.1f", sleep), unit: "hrs",
+                                  icon: "bed.double.fill", color: .indigo,
+                                  status: rangeStatus(.sleepHours, value: sleep))
+                }
+            }
+            .padding(.horizontal, 20)
+
+            // Legend + timestamp
+            HStack {
+                HStack(spacing: 10) {
+                    ForEach([("In Range", Color.green), ("Borderline", Color.orange), ("Out of Range", Color.red)], id: \.0) { label, color in
+                        HStack(spacing: 4) {
+                            Circle().fill(color).frame(width: 6, height: 6)
+                            Text(label).font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Spacer()
+                if let synced = lastSynced {
+                    Text("Synced \(synced.timeAgoString)")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.horizontal, 20)
         }
     }
 
-    private func vitalCard(label: String, value: String, unit: String, icon: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+    private func rangeStatus(_ metric: HealthMetricType, value: Double) -> Color {
+        let r = metric.normalRange
+        if value >= r.low && value <= r.high { return .green }
+        let buffer = (r.high - r.low) * 0.15
+        if value >= r.low - buffer && value <= r.high + buffer { return .orange }
+        return .red
+    }
+
+    private func refreshLiveHealth() async {
+        liveVitals = await healthKitService.fetchExtendedVitals()
+        if liveVitals != nil { lastSynced = Date() }
+    }
+
+    private func liveVitalCard(label: String, value: String, unit: String, icon: String, color: Color, status: Color) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
                 Image(systemName: icon)
-                    .font(.caption2)
-                    .foregroundStyle(color)
-                Text(label)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline)
+                    .foregroundStyle(color.gradient)
+                    .accessibilityHidden(true)
+                Spacer()
+                Circle()
+                    .fill(status)
+                    .frame(width: 8, height: 8)
             }
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value)
-                    .font(.title3.bold())
+                    .font(.title3.bold().monospacedDigit())
+                    .foregroundStyle(.primary)
+                    .contentTransition(.numericText())
                 Text(unit)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .glassCard()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(label): \(value) \(unit)")
     }
+
 
     // MARK: - Allergies
 
@@ -841,4 +973,5 @@ struct FlowLayout: Layout {
 #Preview {
     MedicalProfileView()
         .environmentObject(HMSDataStore())
+        .environmentObject(HealthKitService())
 }

@@ -145,6 +145,21 @@ enum HealthMetricType: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+// MARK: - HealthKit Characteristics (pre-fill onboarding)
+
+struct HKCharacteristicsData {
+    var bloodType: String?
+    var biologicalSex: String?   // "Male" | "Female" | "Other"
+    var dateOfBirth: Date?
+    var heightCm: Double?
+    var weightKg: Double?
+
+    var hasAnyData: Bool {
+        bloodType != nil || biologicalSex != nil || dateOfBirth != nil
+        || heightCm != nil || weightKg != nil
+    }
+}
+
 // MARK: - Health Data Point
 
 struct HealthDataPoint: Identifiable, Sendable {
@@ -184,6 +199,7 @@ class HealthKitService: ObservableObject {
     @Published var authorizationError: String?
     @Published var healthSummary: HealthSummary = HealthSummary()
     @Published var recentDataPoints: [HealthDataPoint] = []
+    @Published var hkCharacteristics: HKCharacteristicsData = HKCharacteristicsData()
 
     // MARK: - Private
 
@@ -240,6 +256,20 @@ class HealthKitService: ObservableObject {
 
     // MARK: - Authorization
 
+    /// Lightweight authorization for just characteristics (DOB, sex, blood type).
+    /// Called early in onboarding (Personal step) so fields can be pre-filled
+    /// before the full Health step requests vitals permissions.
+    func requestCharacteristicsAuthorization() async {
+        guard let healthStore, isAvailable else { return }
+        var types: Set<HKObjectType> = []
+        for id: HKCharacteristicTypeIdentifier in [.bloodType, .biologicalSex, .dateOfBirth] {
+            if let t = HKCharacteristicType.characteristicType(forIdentifier: id) {
+                types.insert(t)
+            }
+        }
+        try? await healthStore.requestAuthorization(toShare: [], read: types)
+    }
+
     /// Request HealthKit read authorization. Returns true if granted.
     func requestAuthorization() async -> Bool {
         guard let healthStore, isAvailable else {
@@ -248,13 +278,71 @@ class HealthKitService: ObservableObject {
         }
 
         do {
-            try await healthStore.requestAuthorization(toShare: [], read: readTypes)
+            // Combine sample types + characteristic types into Set<HKObjectType>
+            var allReadTypes: Set<HKObjectType> = []
+            for type in readTypes { allReadTypes.insert(type) }
+            for id: HKCharacteristicTypeIdentifier in [.bloodType, .biologicalSex, .dateOfBirth] {
+                if let t = HKCharacteristicType.characteristicType(forIdentifier: id) {
+                    allReadTypes.insert(t)
+                }
+            }
+            try await healthStore.requestAuthorization(toShare: [], read: allReadTypes)
             isAuthorized = true
             authorizationError = nil
             return true
         } catch {
             authorizationError = error.localizedDescription
             return false
+        }
+    }
+
+    /// Fetch user characteristics (blood type, DOB, height, weight) for onboarding pre-fill.
+    func fetchCharacteristics() async {
+        guard let healthStore, isAvailable else { return }
+
+        var chars = HKCharacteristicsData()
+
+        // Synchronous characteristic reads
+        if let btObj = try? healthStore.bloodType() {
+            chars.bloodType = bloodTypeString(btObj.bloodType)
+        }
+        if let sexObj = try? healthStore.biologicalSex() {
+            chars.biologicalSex = biologicalSexString(sexObj.biologicalSex)
+        }
+        if let dobComponents = try? healthStore.dateOfBirthComponents(),
+           let dob = Calendar.current.date(from: dobComponents) {
+            chars.dateOfBirth = dob
+        }
+
+        // Quantity samples for height & weight
+        let cmUnit = HKUnit.meterUnit(with: .centi)
+        let kgUnit = HKUnit.gramUnit(with: .kilo)
+        chars.heightCm = await fetchLatestQuantity(store: healthStore, identifier: .height, unit: cmUnit)
+        chars.weightKg = await fetchLatestQuantity(store: healthStore, identifier: .bodyMass, unit: kgUnit)
+
+        self.hkCharacteristics = chars
+    }
+
+    private func biologicalSexString(_ sex: HKBiologicalSex) -> String? {
+        switch sex {
+        case .male:   return "Male"
+        case .female: return "Female"
+        case .other:  return "Other"
+        default: return nil
+        }
+    }
+
+    private func bloodTypeString(_ type: HKBloodType) -> String? {
+        switch type {
+        case .aPositive:  return "A+"
+        case .aNegative:  return "A-"
+        case .bPositive:  return "B+"
+        case .bNegative:  return "B-"
+        case .abPositive: return "AB+"
+        case .abNegative: return "AB-"
+        case .oPositive:  return "O+"
+        case .oNegative:  return "O-"
+        default: return nil
         }
     }
 

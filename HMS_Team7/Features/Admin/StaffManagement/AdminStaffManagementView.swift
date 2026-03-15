@@ -1059,9 +1059,8 @@ struct StaffDetailView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 20)
-                .glassCard()
-                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 8)
 
                 // Segmented tab picker for doctors
                 if member.role == .doctor {

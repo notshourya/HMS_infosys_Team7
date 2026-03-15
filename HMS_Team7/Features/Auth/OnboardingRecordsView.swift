@@ -57,7 +57,7 @@ struct OnboardingRecordsView: View {
         ScrollView {
             VStack(spacing: 24) {
                 // MARK: - Progress
-                OnboardingProgressBar(currentStep: 2)
+                OnboardingProgressBar(currentStep: 3)
                     .padding(.top, 16)
                     .padding(.horizontal, 30)
                     .opacity(hasAppeared ? 1 : 0)
@@ -417,13 +417,13 @@ struct OnboardingRecordsView: View {
         auth.onboardingData.hasUploadedRecords = !uploadedFiles.isEmpty
         HapticService.success()
         withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
-            authSheetState = .onboardingHealth
+            authSheetState = .onboardingWatch
         }
     }
 
     private func skipAndContinue() {
         withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
-            authSheetState = .onboardingHealth
+            authSheetState = .onboardingWatch
         }
     }
 }

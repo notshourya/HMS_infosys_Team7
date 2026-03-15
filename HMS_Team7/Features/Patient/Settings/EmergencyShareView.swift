@@ -72,8 +72,9 @@ struct EmergencyShareView: View {
             .navigationTitle("Emergency Share")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
+                        .font(.headline)
                 }
             }
             .alert("Confirm Emergency Share", isPresented: $showConfirmation) {

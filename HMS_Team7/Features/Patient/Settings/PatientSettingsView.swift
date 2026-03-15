@@ -9,6 +9,8 @@ import SwiftUI
 
 struct PatientSettingsView: View {
     @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var healthKitService: HealthKitService
+    @Environment(\.openURL) private var openURL
 
     @State private var hasAppeared = false
     @State private var showSignOutConfirmation = false
@@ -43,9 +45,8 @@ struct PatientSettingsView: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
-                    .glassCard()
-                    .padding(.horizontal, 20)
+                    .padding(.top, 20)
+                    .padding(.bottom, 8)
                     .animateOnAppear(delay: 0)
 
                     // MARK: - Account Section
@@ -79,7 +80,19 @@ struct PatientSettingsView: View {
                         VStack(spacing: 0) {
                             SettingsRow(icon: "heart.text.clipboard", title: "Medical Records", color: .pink)
                             Divider().padding(.leading, 52)
-                            SettingsRow(icon: "waveform.path.ecg", title: "HealthKit Data", color: .red)
+                            Button {
+                                Task {
+                                    let granted = await healthKitService.requestAuthorization()
+                                    if granted {
+                                        await healthKitService.fetchAllVitals()
+                                    } else if let url = URL(string: UIApplication.openSettingsURLString) {
+                                        openURL(url)
+                                    }
+                                }
+                            } label: {
+                                SettingsRow(icon: "waveform.path.ecg", title: "HealthKit Data", color: .red)
+                            }
+                            .buttonStyle(.plain)
                             Divider().padding(.leading, 52)
                             SettingsRow(icon: "applewatch.watchface", title: "Apple Watch", color: .cyan)
                         }
@@ -191,4 +204,5 @@ struct PatientSettingsView: View {
 #Preview {
     PatientSettingsView()
         .environmentObject(AuthService())
+        .environmentObject(HealthKitService())
 }
