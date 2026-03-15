@@ -101,7 +101,10 @@ struct AppointmentBookingView: View {
     @State private var selectedDate: Date = {
         Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
     }()
-    @State private var selectedTimeSlot: String?
+    /// The selected DoctorSlot (replaces old string-based selectedTimeSlot)
+    @State private var selectedSlot: DoctorSlot?
+    /// Available slots fetched from doctor_slots table for the selected doctor/date
+    @State private var availableDoctorSlots: [DoctorSlot] = []
 
     // Consent
     @State private var shareHistory: ConsentOption = .none
@@ -110,8 +113,8 @@ struct AppointmentBookingView: View {
     @State private var bookingComplete: Bool = false
     @State private var isSubmitting: Bool = false
     @State private var submitErrorMessage: String?
-    @State private var availableSlotsLive: [String] = []
     @State private var isLoadingSlots: Bool = false
+    @State private var slotLoadError: String?
 
     private let accentColor: Color = .blue
 
@@ -137,28 +140,13 @@ struct AppointmentBookingView: View {
         case none = "Don't Share"
     }
 
-    // MARK: - Available Slots
+    // MARK: - Available Slots (from doctor_slots table)
 
-    private var availableTimeSlots: [String] {
-        // For authenticated users, always rely on live availability from Supabase.
-        // This prevents showing stale/fallback slots that the doctor hasn't opened.
-        if auth.currentAccessToken != nil, selectedDoctor != nil {
-            return availableSlotsLive
-        }
-
-        let allSlots = [
-            "9:00 AM", "9:30 AM", "10:00 AM", "10:30 AM",
-            "11:00 AM", "11:30 AM", "12:00 PM",
-            "2:00 PM", "2:30 PM", "3:00 PM", "3:30 PM",
-            "4:00 PM", "4:30 PM", "5:00 PM"
-        ]
-        // Filter out slots already booked for selected doctor on selected date
-        guard let doctor = selectedDoctor else { return allSlots }
-        let bookedSlots = dataStore.appointmentsForDoctor(doctor.id)
-            .filter { Calendar.current.isDate($0.scheduledDate, inSameDayAs: selectedDate) }
-            .filter { $0.status != .cancelled && $0.status != .declined }
-            .map { $0.timeSlot }
-        return allSlots.filter { !bookedSlots.contains($0) }
+    /// Slots for the currently selected date, sorted by start time
+    private var slotsForSelectedDate: [DoctorSlot] {
+        availableDoctorSlots
+            .filter { Calendar.current.isDate($0.slotDate, inSameDayAs: selectedDate) }
+            .sorted { $0.startTime < $1.startTime }
     }
 
     private var filteredDoctors: [HMSDoctor] {
@@ -254,14 +242,16 @@ struct AppointmentBookingView: View {
             }
             Task {
                 await refreshBookingData()
-                await reloadAvailableSlots()
+                await reloadDoctorSlots()
             }
         }
         .onChange(of: selectedDoctor?.id) {
-            Task { await reloadAvailableSlots() }
+            selectedSlot = nil
+            Task { await reloadDoctorSlots() }
         }
         .onChange(of: selectedDate) {
-            Task { await reloadAvailableSlots() }
+            selectedSlot = nil
+            Task { await reloadDoctorSlots() }
         }
     }
 
@@ -793,55 +783,75 @@ struct AppointmentBookingView: View {
             CalendarHeaderView(selectedDate: $selectedDate, accentColor: accentColor)
                 .animateOnAppear(delay: 0.05)
 
-            // Time slots
+            // Time slots (from doctor_slots table)
             VStack(alignment: .leading, spacing: 12) {
-                SectionHeader(title: "Available Time Slots", icon: "clock")
+                SectionHeader(title: "Available Slots", icon: "clock")
                     .padding(.horizontal, 20)
 
-                if availableTimeSlots.isEmpty {
-                    if isLoadingSlots {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Loading available slots...")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 20)
-                    } else {
-                        EmptyStateView(
-                            icon: "clock.badge.xmark",
-                            title: "No Slots Available",
-                            message: "All slots are booked for this day. Please choose another date."
-                        )
-                        .padding(.horizontal, 20)
+                if isLoadingSlots {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Loading available slots…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
+                    .padding(.horizontal, 20)
+                } else if let err = slotLoadError {
+                    VStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.title2)
+                            .foregroundStyle(.orange)
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button("Retry") {
+                            Task { await reloadDoctorSlots() }
+                        }
+                        .font(.caption.bold())
+                        .tint(.blue)
+                    }
+                    .padding(.horizontal, 20)
+                } else if slotsForSelectedDate.isEmpty {
+                    EmptyStateView(
+                        icon: "clock.badge.xmark",
+                        title: "No Slots Available",
+                        message: availableDoctorSlots.isEmpty
+                            ? "This doctor hasn't published a schedule yet."
+                            : "No open slots on this date. Try another day."
+                    )
+                    .padding(.horizontal, 20)
                 } else {
-                    LazyVGrid(columns: [
-                        GridItem(.adaptive(minimum: 100), spacing: 10)
-                    ], spacing: 10) {
-                        ForEach(Array(availableTimeSlots.enumerated()), id: \.element) { index, slot in
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                        ForEach(Array(slotsForSelectedDate.enumerated()), id: \.element.id) { index, slot in
+                            let isSelected = selectedSlot?.id == slot.id
                             Button {
                                 withAnimation(.spring(response: 0.3)) {
-                                    selectedTimeSlot = slot
+                                    selectedSlot = slot
                                 }
                             } label: {
-                                Text(slot)
-                                    .font(.subheadline.bold().monospacedDigit())
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                                    .foregroundStyle(selectedTimeSlot == slot ? .white : .primary)
-                                    .background {
-                                        if selectedTimeSlot == slot {
-                                            RoundedRectangle(cornerRadius: 12)
-                                                .glassEffect(.clear.tint(accentColor), in: .rect(cornerRadius: 12))
-                                        } else {
-                                            RoundedRectangle(cornerRadius: 12)
-                                                .glassEffect(in: .rect(cornerRadius: 12))
-                                        }
+                                VStack(spacing: 4) {
+                                    Text(patientFormatTime(slot.startTime))
+                                        .font(.subheadline.bold().monospacedDigit())
+                                    Text("– \(patientFormatTime(slot.endTime))")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(isSelected ? .white.opacity(0.85) : .secondary)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .foregroundStyle(isSelected ? .white : .primary)
+                                .background {
+                                    if isSelected {
+                                        RoundedRectangle(cornerRadius: 12)
+                                            .glassEffect(.clear.tint(accentColor), in: .rect(cornerRadius: 12))
+                                    } else {
+                                        RoundedRectangle(cornerRadius: 12)
+                                            .glassEffect(in: .rect(cornerRadius: 12))
                                     }
+                                }
                             }
                             .buttonStyle(.plain)
-                            .animateOnAppear(delay: 0.1 + Double(index) * 0.03)
+                            .animateOnAppear(delay: 0.1 + Double(index) * 0.04)
                         }
                     }
                     .padding(.horizontal, 20)
@@ -849,7 +859,7 @@ struct AppointmentBookingView: View {
             }
 
             // Next button
-            if selectedTimeSlot != nil {
+            if selectedSlot != nil {
                 Button {
                     withAnimation(.spring(response: 0.4)) {
                         currentStep = .consentPrompt
@@ -1010,8 +1020,9 @@ struct AppointmentBookingView: View {
                         confirmRow(icon: "stethoscope", label: "Doctor", value: doctor.fullName)
                     }
                     confirmRow(icon: "calendar", label: "Date", value: selectedDate.mediumDateString)
-                    if let slot = selectedTimeSlot {
-                        confirmRow(icon: "clock", label: "Time", value: slot)
+                    if let slot = selectedSlot {
+                        confirmRow(icon: "clock", label: "Time",
+                                   value: "\(patientFormatTime(slot.startTime)) – \(patientFormatTime(slot.endTime))")
                     }
                     confirmRow(icon: "lock.shield", label: "History Sharing", value: shareHistory.rawValue)
                 }
@@ -1077,14 +1088,14 @@ struct AppointmentBookingView: View {
         .accessibilityLabel("\(label): \(value)")
     }
 
-    // MARK: - Submit Booking
+    // MARK: - Submit Booking (book_slot / reschedule_appointment RPCs)
 
     private func submitBooking() async {
-        guard let doctor = selectedDoctor,
+        guard let slot = selectedSlot,
               let dept = selectedDepartment,
-              let timeSlot = selectedTimeSlot,
               let patientId = auth.currentUserId,
-              let accessToken = auth.currentAccessToken else {
+              let accessToken = auth.currentAccessToken,
+              let baseURL = SupabaseConfig.url else {
             submitErrorMessage = "Session expired. Please sign in again."
             return
         }
@@ -1093,55 +1104,122 @@ struct AppointmentBookingView: View {
         submitErrorMessage = nil
 
         do {
-            // Re-check slot availability just before booking to avoid stale selections.
-            let latestSlots = try await dataStore.fetchAvailableSlots(
-                accessToken: accessToken,
-                doctorId: doctor.id,
-                date: selectedDate
-            )
-            guard latestSlots.contains(timeSlot) else {
-                isSubmitting = false
-                submitErrorMessage = "Selected slot is no longer available. Please choose another time."
-                await reloadAvailableSlots()
-                return
+            if isReschedule, let originalId = followUpParentAppointmentId {
+                // ─── Reschedule path ────────────────────────────────────────────
+                let rpcURL = baseURL
+                    .appendingPathComponent("rest").appendingPathComponent("v1")
+                    .appendingPathComponent("rpc").appendingPathComponent("reschedule_appointment")
+                var payload: [String: Any] = [
+                    "p_appointment_id": originalId.uuidString.lowercased(),
+                    "p_new_slot_id":    slot.id.uuidString.lowercased()
+                ]
+                if let reason = followUpReasonText, !reason.isEmpty {
+                    payload["p_reason"] = reason
+                }
+                var req = URLRequest(url: rpcURL)
+                req.httpMethod = "POST"
+                req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+                req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.setValue("application/json", forHTTPHeaderField: "Accept")
+                req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+                let (data, response) = try await URLSession.shared.data(for: req)
+                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    let msg = String(data: data, encoding: .utf8) ?? "Unknown error"
+                    throw BookingError.serverError(msg)
+                }
+            } else if isFollowUpMode, let originalId = followUpParentAppointmentId {
+                // ─── Follow-up booking path ─────────────────────────────────────
+                let rpcURL = baseURL
+                    .appendingPathComponent("rest").appendingPathComponent("v1")
+                    .appendingPathComponent("rpc").appendingPathComponent("book_follow_up_slot")
+                // DB signature: book_follow_up_slot(p_follow_up_id uuid, p_slot_id uuid)
+                let payload: [String: Any] = [
+                    "p_follow_up_id": originalId.uuidString.lowercased(),
+                    "p_slot_id":      slot.id.uuidString.lowercased()
+                ]
+                var req = URLRequest(url: rpcURL)
+                req.httpMethod = "POST"
+                req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+                req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.setValue("application/json", forHTTPHeaderField: "Accept")
+                req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+                let (data, response) = try await URLSession.shared.data(for: req)
+                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    let msg = String(data: data, encoding: .utf8) ?? "Unknown error"
+                    throw BookingError.serverError(msg)
+                }
+            } else {
+                // ─── New booking path ────────────────────────────────────────────
+                let rpcURL = baseURL
+                    .appendingPathComponent("rest").appendingPathComponent("v1")
+                    .appendingPathComponent("rpc").appendingPathComponent("book_slot")
+                // DB signature: book_slot(p_slot_id uuid, p_reason text, p_notes text)
+                // patient_id is derived server-side from auth.uid()
+                var payload: [String: Any] = [
+                    "p_slot_id": slot.id.uuidString.lowercased()
+                ]
+                if let reason = followUpReasonText, !reason.isEmpty { payload["p_reason"] = reason }
+                var req = URLRequest(url: rpcURL)
+                req.httpMethod = "POST"
+                req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+                req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.setValue("application/json", forHTTPHeaderField: "Accept")
+                req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+                let (data, response) = try await URLSession.shared.data(for: req)
+                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    let msg = String(data: data, encoding: .utf8) ?? "Unknown error"
+                    throw BookingError.serverError(msg)
+                }
             }
 
-            let appointment = try await dataStore.bookAppointment(
-                accessToken: accessToken,
-                patientId: patientId,
-                doctorId: doctor.id,
-                departmentId: dept.id,
-                date: selectedDate,
-                timeSlot: timeSlot,
-                reason: isReschedule ? "Reschedule request" : followUpReasonText,
-                notes: "Consent: \(shareHistory.rawValue)",
-                rescheduleOriginalAppointmentId: isReschedule ? followUpParentAppointmentId : nil
-            )
-
-            // Create calendar event
-            await calendarService.createEventsFromAppointment(
-                appointment,
-                doctorName: doctor.fullName,
-                departmentName: dept.name
-            )
-
-            // Refresh in-memory state from Supabase
+            // Refresh appointments list
             try? await dataStore.refreshPatientBookingData(accessToken: accessToken, patientId: patientId)
-            await reloadAvailableSlots()
 
             isSubmitting = false
             HapticService.success()
             withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) {
                 bookingComplete = true
             }
-        } catch let error as SupabaseAppointmentClientError {
+        } catch let err as BookingError {
             isSubmitting = false
             HapticService.error()
-            submitErrorMessage = error.errorDescription
+            submitErrorMessage = err.displayMessage
         } catch {
             isSubmitting = false
             HapticService.error()
             submitErrorMessage = "Failed to book appointment. Please try again."
+        }
+    }
+
+    private enum BookingError: Error {
+        case serverError(String)
+        var displayMessage: String {
+            switch self {
+            case .serverError(let msg):
+                let lower = msg.lowercased()
+                if lower.contains("already booked") || lower.contains("slot_booked") {
+                    return "This slot was just taken. Please choose another time."
+                }
+                if lower.contains("appointment_not_reschedulable") || lower.contains("not_reschedulable") {
+                    return "This appointment can no longer be rescheduled (status may be completed, declined, or cancelled)."
+                }
+                if lower.contains("12") || lower.contains("minimum") || lower.contains("too close") {
+                    return "Cannot reschedule within 12 hours of the appointment."
+                }
+                if lower.contains("not found") || lower.contains("no rows") {
+                    return "Appointment not found. Please refresh and try again."
+                }
+                // Extract "message" field from JSON error if present
+                if let data = msg.data(using: .utf8),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let message = json["message"] as? String {
+                    return message.replacingOccurrences(of: "_", with: " ").capitalized
+                }
+                return msg.isEmpty ? "Booking failed. Please try again." : msg
+            }
         }
     }
 
@@ -1158,26 +1236,77 @@ struct AppointmentBookingView: View {
         }
     }
 
+    /// Fetches available DoctorSlot records for the selected doctor (8-week window)
     @MainActor
-    private func reloadAvailableSlots() async {
+    private func reloadDoctorSlots() async {
         guard let accessToken = auth.currentAccessToken,
-              let doctorId = selectedDoctor?.id else {
-            availableSlotsLive = []
+              let doctorId = selectedDoctor?.id,
+              let baseURL = SupabaseConfig.url else {
+            availableDoctorSlots = []
             return
         }
         isLoadingSlots = true
+        slotLoadError = nil
         defer { isLoadingSlots = false }
+
+        let dfDate = DateFormatter()
+        dfDate.dateFormat = "yyyy-MM-dd"
+        dfDate.timeZone = TimeZone.current
+        let today   = dfDate.string(from: Date())
+        let horizon = dfDate.string(from: Calendar.current.date(byAdding: .day, value: 56, to: Date())!)
+
+        var comps = URLComponents(
+            url: baseURL.appendingPathComponent("rest").appendingPathComponent("v1")
+                        .appendingPathComponent("doctor_slots"),
+            resolvingAgainstBaseURL: false
+        )
+        comps?.queryItems = [
+            URLQueryItem(name: "doctor_id",  value: "eq.\(doctorId.uuidString.lowercased())"),
+            URLQueryItem(name: "status",     value: "eq.available"),
+            URLQueryItem(name: "slot_date",  value: "gte.\(today)"),
+            URLQueryItem(name: "slot_date",  value: "lte.\(horizon)"),
+            URLQueryItem(name: "order",      value: "slot_date.asc,start_time.asc"),
+            URLQueryItem(name: "limit",      value: "500")
+        ]
+        guard let url = comps?.url else { availableDoctorSlots = []; return }
+
+        var req = URLRequest(url: url)
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+
         do {
-            availableSlotsLive = try await dataStore.fetchAvailableSlots(
-                accessToken: accessToken,
-                doctorId: doctorId,
-                date: selectedDate
-            )
-            if let selectedTimeSlot, !availableSlotsLive.contains(selectedTimeSlot) {
-                self.selectedTimeSlot = nil
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if (200...299).contains(statusCode) {
+                if let slots = try? bookingHMSDecoder().decode([DoctorSlot].self, from: data) {
+                    availableDoctorSlots = slots
+                } else {
+                    // Decode failed — log raw response for debugging
+                    let raw = String(data: data, encoding: .utf8) ?? "<binary>"
+                    print("[SlotFetch] Decode failed. Raw: \(raw)")
+                    slotLoadError = "Could not parse slot data. Please try again."
+                    availableDoctorSlots = []
+                }
+            } else {
+                let raw = String(data: data, encoding: .utf8) ?? ""
+                print("[SlotFetch] HTTP \(statusCode): \(raw)")
+                if statusCode == 401 || statusCode == 403 {
+                    slotLoadError = "Access denied. Please sign out and sign in again."
+                } else {
+                    slotLoadError = "Failed to load slots (HTTP \(statusCode))."
+                }
+                availableDoctorSlots = []
             }
         } catch {
-            availableSlotsLive = []
+            print("[SlotFetch] Network error: \(error)")
+            slotLoadError = "Network error. Please check your connection."
+            availableDoctorSlots = []
+        }
+
+        // Clear selection if the previously selected slot is no longer available
+        if let sel = selectedSlot, !availableDoctorSlots.contains(where: { $0.id == sel.id }) {
+            selectedSlot = nil
         }
     }
 
@@ -1190,7 +1319,9 @@ struct AppointmentBookingView: View {
         case .doctorSelection: currentStep = .departmentSelection
         case .dateTimeSelection:
             if isPrefilledMode { dismiss() } else { currentStep = .doctorSelection }
-        case .consentPrompt: currentStep = .dateTimeSelection
+        case .consentPrompt:
+            selectedSlot = nil
+            currentStep = .dateTimeSelection
         case .confirmation: currentStep = .consentPrompt
         }
     }
@@ -1331,6 +1462,38 @@ struct AppointmentBookingView: View {
         case .none: "The doctor won't have access to your history"
         }
     }
+}
+
+// MARK: - Booking Helpers (module-level)
+
+/// Formats a "HH:mm" or "HH:mm:ss" TIME string to "h:mm a"
+private func patientFormatTime(_ timeStr: String) -> String {
+    let fmt1 = DateFormatter(); fmt1.dateFormat = "HH:mm:ss"
+    let fmt2 = DateFormatter(); fmt2.dateFormat = "HH:mm"
+    let out  = DateFormatter(); out.dateFormat  = "h:mm a"
+    if let d = fmt1.date(from: timeStr) { return out.string(from: d) }
+    if let d = fmt2.date(from: timeStr) { return out.string(from: d) }
+    return timeStr
+}
+
+/// JSONDecoder that handles Supabase DATE-only strings ("yyyy-MM-dd") in local timezone
+private func bookingHMSDecoder() -> JSONDecoder {
+    let d = JSONDecoder()
+    d.dateDecodingStrategy = .custom { dec in
+        let c = try dec.singleValueContainer()
+        let s = try c.decode(String.self)
+        if s.count == 10 {
+            let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"; df.timeZone = .current
+            if let date = df.date(from: s) { return date }
+        }
+        let isoFull = ISO8601DateFormatter()
+        isoFull.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = isoFull.date(from: s) { return date }
+        let iso = ISO8601DateFormatter()
+        if let date = iso.date(from: s) { return date }
+        throw DecodingError.dataCorruptedError(in: c, debugDescription: "Cannot parse date: \(s)")
+    }
+    return d
 }
 
 // MARK: - Preview

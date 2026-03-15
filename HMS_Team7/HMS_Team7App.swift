@@ -70,13 +70,14 @@ struct HMS_Team7App: App {
                 .environmentObject(summaryService)
                 .environmentObject(pdfExportService)
                 .onAppear {
-                    // Wire services into AuthService
                     auth.cryptoService = cryptoService
                     auth.vaultService = vaultService
                     auth.database = HMS_Team7App.sharedDatabase
-                    // Wire intent data provider for Siri / Shortcuts
                     HMSIntentDataProvider.shared.configure(with: dataStore)
                     Task { await auth.checkExistingSession() }
+                }
+                .onOpenURL { url in
+                    handleIncomingURL(url)
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .active {
@@ -101,6 +102,47 @@ struct HMS_Team7App: App {
             AISummary.self,
             ProgressionInsight.self
         ])
+    }
+
+    // MARK: - Deep Link Handling
+
+    /// Parses `hms-team7://auth/reset` deep links from Supabase invite/reset emails.
+    /// Handles both implicit flow (#access_token=…) and PKCE flow (?code=…).
+    private func handleIncomingURL(_ url: URL) {
+        guard url.scheme == "hms-team7" else { return }
+
+        var params: [String: String] = [:]
+        if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let items = comps.queryItems {
+            for item in items { params[item.name] = item.value ?? "" }
+        }
+        if let fragment = URLComponents(url: url, resolvingAgainstBaseURL: false)?.fragment {
+            for pair in fragment.split(separator: "&") {
+                let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+                if let key = parts.first {
+                    params[key] = parts.count > 1 ? (parts[1].removingPercentEncoding ?? parts[1]) : ""
+                }
+            }
+        }
+
+        let host = url.host ?? ""
+        let path = url.path
+        guard host == "auth" && (path == "/reset" || path.hasPrefix("/reset")) else { return }
+
+        // Implicit flow: access_token arrives directly in the fragment
+        if let token = params["access_token"], !token.isEmpty {
+            auth.pendingInviteToken = token
+            return
+        }
+
+        // PKCE flow: exchange the one-time code for an access token
+        if let code = params["code"], !code.isEmpty {
+            Task {
+                if let token = try? await SupabaseAuthService.shared.exchangePKCECode(code) {
+                    auth.pendingInviteToken = token
+                }
+            }
+        }
     }
 
     @MainActor

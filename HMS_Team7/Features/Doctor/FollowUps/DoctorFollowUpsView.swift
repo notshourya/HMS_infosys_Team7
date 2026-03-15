@@ -566,6 +566,7 @@ struct ScheduleFollowUpSheet: View {
             declineReason: nil,
             followUpReason: additionalNotes.isEmpty ? "Follow-up: \(originalAppointment.followUpReason ?? "Scheduled follow-up")" : additionalNotes,
             parentAppointmentId: originalAppointment.id,
+            isFollowUp: true,
             createdAt: Date(),
             updatedAt: Date()
         )

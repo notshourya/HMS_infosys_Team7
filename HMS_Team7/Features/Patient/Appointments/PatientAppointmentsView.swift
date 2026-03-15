@@ -3,7 +3,6 @@
 //  HMS
 //
 //  Hospital Management System — Patient Appointments Tab
-//  Integrated calendar with month display + clickable appointment cards
 //
 
 import SwiftUI
@@ -14,23 +13,29 @@ struct PatientAppointmentsView: View {
 
     @State private var selectedFilter: AppointmentStatus? = nil
     @State private var showBooking = false
-    @State private var showCalendar = true
     @State private var selectedDate: Date = Date()
+    @State private var calendarWeekIndex: Int? = 104
     @State private var selectedAppointment: HMSAppointment?
     @State private var loadErrorMessage: String?
 
     private let accentColor: Color = .blue
     private let calendar = Calendar.current
 
+    private var appointmentDates: Set<String> {
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+        return Set(dataStore.appointments.map { df.string(from: $0.scheduledDate) })
+    }
+
     private var filteredAppointments: [HMSAppointment] {
         var result = dataStore.appointments
+            .filter { calendar.isDate($0.scheduledDate, inSameDayAs: selectedDate) }
 
         if let filter = selectedFilter {
-            result = result.filter { $0.status == filter }
-        }
-
-        if showCalendar {
-            result = result.filter { calendar.isDate($0.scheduledDate, inSameDayAs: selectedDate) }
+            if filter == .cancelled {
+                result = result.filter { $0.status == .cancelled || $0.status == .declined }
+            } else {
+                result = result.filter { $0.status == filter }
+            }
         }
 
         return result.sorted { $0.scheduledAt < $1.scheduledAt }
@@ -45,31 +50,21 @@ struct PatientAppointmentsView: View {
                             .padding(.horizontal, 20)
                     }
 
-                    // MARK: - Calendar Section
-                    if showCalendar {
-                        calendarSection
-                            .animateOnAppear(delay: 0)
-                    }
+                    // Infinite week calendar
+                    InfiniteWeekCalendar(
+                        selectedDate: $selectedDate,
+                        scrolledIndex: $calendarWeekIndex,
+                        appointmentDates: appointmentDates,
+                        accentColor: accentColor
+                    )
+                    .animateOnAppear(delay: 0)
 
-                    // MARK: - Filter Pills
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            filterPill(label: "All", filter: nil)
-                            filterPill(label: "Upcoming", filter: .confirmed)
-                            filterPill(label: "Pending", filter: .pending)
-                            filterPill(label: "Completed", filter: .completed)
-                            filterPill(label: "Cancelled", filter: .cancelled)
-                        }
-                        .padding(.horizontal, 20)
-                    }
-                    .animateOnAppear(delay: 0.05)
-
-                    // MARK: - Appointment List
+                    // Appointment list
                     if filteredAppointments.isEmpty {
                         EmptyStateView(
                             icon: "calendar.badge.exclamationmark",
-                            title: showCalendar ? "No Appointments on \(selectedDate.formatted(.dateTime.month().day()))" : "No Appointments",
-                            message: "You don't have any \(selectedFilter?.displayName.lowercased() ?? "") appointments\(showCalendar ? " for this date" : " yet").",
+                            title: "No Appointments on \(selectedDate.formatted(.dateTime.month().day()))",
+                            message: "You don't have any \(selectedFilter?.displayName.lowercased() ?? "") appointments for this date.",
                             actionTitle: "Book Appointment"
                         ) {
                             showBooking = true
@@ -100,24 +95,56 @@ struct PatientAppointmentsView: View {
             }
             .navigationTitle("Appointments")
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        withAnimation(.spring(response: 0.3)) {
-                            showCalendar.toggle()
-                        }
-                    } label: {
-                        Image(systemName: showCalendar ? "calendar.circle.fill" : "calendar.circle")
-                            .font(.title3)
-                            .foregroundStyle(accentColor.gradient)
-                    }
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showBooking = true
                     } label: {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(accentColor.gradient)
+                        Image(systemName: "plus")
+                    }
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            selectedFilter = nil
+                        } label: {
+                            Label("All", systemImage: "calendar")
+                        }
+                        Divider()
+                        Button {
+                            selectedFilter = .confirmed
+                        } label: {
+                            Label("Upcoming", systemImage: "calendar.badge.checkmark")
+                        }
+                        .tint(.green)
+                        Button {
+                            selectedFilter = .pending
+                        } label: {
+                            Label("Pending", systemImage: "clock.fill")
+                        }
+                        .tint(.blue)
+                        Button {
+                            selectedFilter = .completed
+                        } label: {
+                            Label("Completed", systemImage: "checkmark.seal.fill")
+                        }
+                        .tint(.teal)
+                        Button {
+                            selectedFilter = .followUpPending
+                        } label: {
+                            Label("Follow-Up", systemImage: "arrow.uturn.right.circle.fill")
+                        }
+                        .tint(.purple)
+                        Button {
+                            selectedFilter = .cancelled
+                        } label: {
+                            Label("Cancelled", systemImage: "xmark.circle.fill")
+                        }
+                        .tint(.red)
+                    } label: {
+                        Image(systemName: selectedFilter == nil
+                              ? "line.3.horizontal.decrease.circle"
+                              : "line.3.horizontal.decrease.circle.fill")
                     }
                 }
             }
@@ -138,86 +165,7 @@ struct PatientAppointmentsView: View {
         }
     }
 
-    // MARK: - Calendar Section (Multi-week with month display)
-
-    private var calendarSection: some View {
-        VStack(spacing: 12) {
-            // Month + Year header
-            HStack {
-                Text(selectedDate.formatted(.dateTime.month(.wide).year()))
-                    .font(.title3.bold())
-
-                Spacer()
-
-                HStack(spacing: 16) {
-                    Button {
-                        withAnimation(.spring(response: 0.3)) {
-                            selectedDate = calendar.date(byAdding: .weekOfYear, value: -1, to: selectedDate) ?? selectedDate
-                        }
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.caption.bold())
-                            .foregroundStyle(accentColor)
-                    }
-
-                    Button {
-                        withAnimation(.spring(response: 0.3)) {
-                            selectedDate = Date()
-                        }
-                    } label: {
-                        Text("Today")
-                            .font(.caption.bold())
-                            .foregroundStyle(accentColor)
-                    }
-
-                    Button {
-                        withAnimation(.spring(response: 0.3)) {
-                            selectedDate = calendar.date(byAdding: .weekOfYear, value: 1, to: selectedDate) ?? selectedDate
-                        }
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.caption.bold())
-                            .foregroundStyle(accentColor)
-                    }
-                }
-            }
-            .padding(.horizontal, 20)
-
-            // Multi-week calendar (4 weeks)
-            ExtendedCalendarView(
-                selectedDate: $selectedDate,
-                appointments: dataStore.appointments,
-                accentColor: accentColor
-            )
-        }
-    }
-
-    // MARK: - Filter Pill
-
-    @ViewBuilder
-    private func filterPill(label: String, filter: AppointmentStatus?) -> some View {
-        Button {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                selectedFilter = filter
-            }
-        } label: {
-            Text(label)
-                .font(.caption.bold())
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .foregroundStyle(selectedFilter == filter ? .white : .primary)
-                .background {
-                    if selectedFilter == filter {
-                        Capsule().glassEffect(.clear.tint(accentColor), in: .capsule)
-                    } else {
-                        Capsule().glassEffect(in: .capsule)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - Appointment Row (Clickable)
+    // MARK: - Appointment Row
 
     @ViewBuilder
     private func appointmentRow(_ appointment: HMSAppointment) -> some View {
@@ -288,9 +236,7 @@ struct PatientAppointmentsView: View {
     @MainActor
     private func loadAppointmentsFromSupabase() async {
         guard let accessToken = auth.currentAccessToken,
-              let patientId = auth.currentUserId else {
-            return
-        }
+              let patientId = auth.currentUserId else { return }
 
         do {
             try await dataStore.refreshPatientBookingData(accessToken: accessToken, patientId: patientId)
@@ -298,107 +244,6 @@ struct PatientAppointmentsView: View {
         } catch {
             loadErrorMessage = "Could not refresh appointments right now."
         }
-    }
-}
-
-// MARK: - Extended Calendar View (4 weeks)
-
-struct ExtendedCalendarView: View {
-    @Binding var selectedDate: Date
-    let appointments: [HMSAppointment]
-    var accentColor: Color = .blue
-
-    private let calendar = Calendar.current
-    private let dayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-
-    private var weeks: [[Date]] {
-        var allWeeks: [[Date]] = []
-        for weekOffset in -1...2 {
-            if let weekStart = getMonday(for: selectedDate, weekOffset: weekOffset) {
-                let week = (0..<7).compactMap {
-                    calendar.date(byAdding: .day, value: $0, to: weekStart)
-                }
-                allWeeks.append(week)
-            }
-        }
-        return allWeeks
-    }
-
-    var body: some View {
-        VStack(spacing: 8) {
-            // Day labels
-            HStack(spacing: 0) {
-                ForEach(dayLabels, id: \.self) { day in
-                    Text(day)
-                        .font(.caption2.bold())
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .padding(.horizontal, 16)
-
-            // Week rows
-            ForEach(weeks, id: \.self) { week in
-                HStack(spacing: 0) {
-                    ForEach(week, id: \.self) { date in
-                        dayCell(date)
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-        }
-        .padding(.vertical, 8)
-        .glassCard()
-        .padding(.horizontal, 20)
-    }
-
-    @ViewBuilder
-    private func dayCell(_ date: Date) -> some View {
-        let isSelected = calendar.isDate(date, inSameDayAs: selectedDate)
-        let isToday = calendar.isDateInToday(date)
-        let hasAppts = appointments.contains { calendar.isDate($0.scheduledDate, inSameDayAs: date) }
-        let isCurrentMonth = calendar.component(.month, from: date) == calendar.component(.month, from: selectedDate)
-
-        Button {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                selectedDate = date
-            }
-        } label: {
-            VStack(spacing: 4) {
-                Text("\(calendar.component(.day, from: date))")
-                    .font(.subheadline)
-                    .fontWeight(isToday ? .bold : .regular)
-                    .foregroundStyle(
-                        isSelected ? Color.white :
-                        isToday ? accentColor :
-                        isCurrentMonth ? Color.primary : Color.secondary.opacity(0.5)
-                    )
-                    .frame(width: 36, height: 36)
-                    .background {
-                        if isSelected {
-                            Circle()
-                                .glassEffect(.clear.tint(accentColor), in: .circle)
-                        } else if isToday {
-                            Circle()
-                                .stroke(accentColor, lineWidth: 1.5)
-                        }
-                    }
-
-                // Appointment indicator dot
-                Circle()
-                    .fill(hasAppts ? accentColor : Color.clear)
-                    .frame(width: 5, height: 5)
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func getMonday(for date: Date, weekOffset: Int) -> Date? {
-        guard let targetWeek = calendar.date(byAdding: .weekOfYear, value: weekOffset, to: date) else { return nil }
-        let weekday = calendar.component(.weekday, from: targetWeek)
-        let daysFromMonday = (weekday == 1) ? -6 : -(weekday - 2)
-        return calendar.date(byAdding: .day, value: daysFromMonday, to: targetWeek)
     }
 }
 

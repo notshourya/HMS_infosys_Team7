@@ -12,9 +12,11 @@ struct PatientDashboardView: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var reminderService: ReminderService
+    @EnvironmentObject var notifService: NotificationService
 
     @State private var showProfileSheet = false
     @State private var selectedAppointment: HMSAppointment?
+    @State private var followUpToBook: HMSAppointment?
     @State private var expandedHealthOverview = false
     @State private var expandedAdherence = false
 
@@ -71,6 +73,21 @@ struct PatientDashboardView: View {
                         .padding(.horizontal, 20)
                     }
                     .animateOnAppear(delay: 0.1)
+
+                    // MARK: - Follow-Up Required Banner
+                    let followUpPending = dataStore.appointments.filter { $0.status == .followUpPending }
+                    if !followUpPending.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            SectionHeader(title: "Follow-Up Required", icon: "arrow.uturn.backward.circle.fill")
+                                .padding(.horizontal, 20)
+
+                            ForEach(followUpPending) { appt in
+                                followUpBannerCard(appt)
+                                    .padding(.horizontal, 20)
+                            }
+                        }
+                        .animateOnAppear(delay: 0.15)
+                    }
 
                     // MARK: - Today's Appointments (Clickable)
                     if !dataStore.todayAppointments.isEmpty {
@@ -130,12 +147,20 @@ struct PatientDashboardView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showProfileSheet = true
-                    } label: {
-                        ProfileAvatarView(initials: String(auth.currentUserName.prefix(2)).uppercased(), size: 32)
+                    HStack(spacing: 14) {
+                        NotificationBellButton(accentColor: .blue)
+                        Button {
+                            showProfileSheet = true
+                        } label: {
+                            ProfileAvatarView(initials: String(auth.currentUserName.prefix(2)).uppercased(), size: 32)
+                        }
                     }
                 }
+            }
+            .task(id: auth.currentUserId) {
+                guard let userId = auth.currentUserId,
+                      let token = auth.currentAccessToken else { return }
+                await notifService.load(userId: userId, accessToken: token)
             }
             .sheet(isPresented: $showProfileSheet) {
                 PatientProfileSheet()
@@ -143,7 +168,70 @@ struct PatientDashboardView: View {
             .sheet(item: $selectedAppointment) { appointment in
                 AppointmentDetailSheet(appointment: appointment)
             }
+            .sheet(item: $followUpToBook) { appt in
+                let doctor = dataStore.doctor(for: appt.doctorId)
+                let dept = dataStore.department(for: appt.departmentId)
+                AppointmentBookingView(
+                    followUpDoctor: doctor,
+                    followUpDepartment: dept,
+                    followUpParentAppointmentId: appt.id,
+                    followUpReasonText: appt.followUpReason,
+                    isReschedule: false
+                )
+            }
         }
+    }
+
+    // MARK: - Follow-Up Banner Card
+
+    @ViewBuilder
+    private func followUpBannerCard(_ appointment: HMSAppointment) -> some View {
+        HStack(spacing: 14) {
+            Circle()
+                .fill(Color.purple.gradient)
+                .frame(width: 44, height: 44)
+                .overlay {
+                    Image(systemName: "arrow.uturn.backward.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.white)
+                        .accessibilityHidden(true)
+                }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Follow-Up Required")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                if let doctor = dataStore.doctor(for: appointment.doctorId) {
+                    Text("Dr. \(doctor.name)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let reason = appointment.followUpReason {
+                    Text(reason)
+                        .font(.caption)
+                        .foregroundStyle(.purple)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer()
+
+            Button {
+                followUpToBook = appointment
+            } label: {
+                Text("Book Now")
+                    .font(.caption.bold())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .foregroundStyle(.white)
+                    .background(Capsule().fill(Color.purple))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .glassCard()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Follow-up required with \(dataStore.doctor(for: appointment.doctorId)?.fullName ?? "Doctor"). Tap Book Now to schedule.")
     }
 
     // MARK: - Subviews
@@ -543,12 +631,16 @@ struct PatientProfileSheet: View {
 struct AppointmentDetailSheet: View {
     let appointment: HMSAppointment
     @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
     @Environment(\.dismiss) private var dismiss
 
     @State private var showCancelConfirmation = false
     @State private var showRescheduleSheet = false
+    @State private var showFollowUpBooking = false
     @State private var showCancelledBanner = false
     @State private var selectedPrescription: HMSPrescription?
+    @State private var isCancelling = false
+    @State private var cancelError: String?
 
     /// Whether this appointment can be cancelled or rescheduled
     private var canModify: Bool {
@@ -589,13 +681,16 @@ struct AppointmentDetailSheet: View {
             }
             .confirmationDialog("Cancel this appointment?", isPresented: $showCancelConfirmation, titleVisibility: .visible) {
                 Button("Cancel Appointment", role: .destructive) {
-                    cancelAppointment()
+                    Task { await cancelAppointment() }
                 }
             } message: {
-                Text("This will cancel your appointment with \(dataStore.doctor(for: appointment.doctorId)?.fullName ?? "the doctor") on \(appointment.scheduledDate.mediumDateString). You can book a new appointment at any time.")
+                Text("This will cancel your appointment with \(dataStore.doctor(for: appointment.doctorId)?.fullName ?? "the doctor") on \(appointment.scheduledDate.mediumDateString). Cancellations must be at least 12 hours before the appointment.")
             }
             .sheet(isPresented: $showRescheduleSheet) {
                 rescheduleBookingSheet
+            }
+            .sheet(isPresented: $showFollowUpBooking) {
+                followUpBookingSheet
             }
             .sheet(item: $selectedPrescription) { rx in
                 PatientPrescriptionDetailSheet(prescription: rx)
@@ -876,7 +971,24 @@ struct AppointmentDetailSheet: View {
 
     @ViewBuilder
     private var actionsSection: some View {
-        if canModify {
+        if appointment.status == .followUpPending {
+            VStack(spacing: 12) {
+                Button {
+                    showFollowUpBooking = true
+                } label: {
+                    HStack {
+                        Image(systemName: "calendar.badge.plus")
+                        Text("Book Follow-Up Appointment")
+                            .font(.headline.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .controlSize(.large)
+                .buttonStyle(.glassProminent)
+                .tint(Color.purple.gradient)
+            }
+            .padding(.horizontal, 20)
+        } else if canModify {
             VStack(spacing: 12) {
                 Button {
                     showRescheduleSheet = true
@@ -891,13 +1003,19 @@ struct AppointmentDetailSheet: View {
                 .controlSize(.large)
                 .buttonStyle(.glassProminent)
                 .tint(Color.blue.gradient)
+                .disabled(isCancelling)
 
                 Button(role: .destructive) {
+                    cancelError = nil
                     showCancelConfirmation = true
                 } label: {
                     HStack {
-                        Image(systemName: "xmark.circle.fill")
-                        Text("Cancel Appointment")
+                        if isCancelling {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        Text(isCancelling ? "Cancelling…" : "Cancel Appointment")
                             .font(.headline.weight(.semibold))
                     }
                     .frame(maxWidth: .infinity)
@@ -905,6 +1023,14 @@ struct AppointmentDetailSheet: View {
                 .controlSize(.large)
                 .buttonStyle(.glassProminent)
                 .tint(Color.red.gradient)
+                .disabled(isCancelling)
+
+                if let err = cancelError {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                }
             }
             .padding(.horizontal, 20)
         } else if isTerminal {
@@ -945,21 +1071,83 @@ struct AppointmentDetailSheet: View {
         )
     }
 
+    @ViewBuilder
+    private var followUpBookingSheet: some View {
+        let doctor = dataStore.doctor(for: appointment.doctorId)
+        let dept = dataStore.department(for: appointment.departmentId)
+
+        AppointmentBookingView(
+            followUpDoctor: doctor,
+            followUpDepartment: dept,
+            followUpParentAppointmentId: appointment.id,
+            followUpReasonText: appointment.followUpReason,
+            isReschedule: false
+        )
+    }
+
     // MARK: - Cancel Logic
 
-    private func cancelAppointment() {
-        if let idx = dataStore.appointments.firstIndex(where: { $0.id == appointment.id }) {
-            withAnimation(.spring(response: 0.3)) {
-                dataStore.appointments[idx].status = .cancelled
-                dataStore.appointments[idx].declineReason = "Cancelled by patient"
-                dataStore.appointments[idx].updatedAt = Date()
-                showCancelledBanner = true
+    @MainActor
+    private func cancelAppointment() async {
+        guard let accessToken = auth.currentAccessToken,
+              let baseURL = SupabaseConfig.url else {
+            cancelError = "Session expired. Please sign in again."
+            return
+        }
+        isCancelling = true
+        cancelError = nil
+
+        let rpcURL = baseURL
+            .appendingPathComponent("rest").appendingPathComponent("v1")
+            .appendingPathComponent("rpc").appendingPathComponent("cancel_appointment")
+        var req = URLRequest(url: rpcURL)
+        req.httpMethod = "POST"
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "p_appointment_id": appointment.id.uuidString.lowercased(),
+            "p_reason": "Cancelled by patient"
+        ])
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                // Optimistic local update
+                if let idx = dataStore.appointments.firstIndex(where: { $0.id == appointment.id }) {
+                    withAnimation(.spring(response: 0.3)) {
+                        dataStore.appointments[idx].status = .cancelled
+                        dataStore.appointments[idx].declineReason = "Cancelled by patient"
+                        dataStore.appointments[idx].updatedAt = Date()
+                    }
+                }
+                isCancelling = false
+                HapticService.success()
+                withAnimation { showCancelledBanner = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { dismiss() }
+            } else {
+                isCancelling = false
+                let raw = String(data: data, encoding: .utf8) ?? ""
+                // Parse Supabase JSON error: {"code":"...","message":"..."}
+                let parsed = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])
+                let serverMsg = parsed?["message"] as? String ?? raw
+                switch serverMsg {
+                case "cancellation_too_late":
+                    cancelError = "Cannot cancel within 12 hours of the appointment."
+                case "appointment_not_cancellable":
+                    cancelError = "This appointment can no longer be cancelled."
+                case "forbidden":
+                    cancelError = "You are not authorised to cancel this appointment."
+                default:
+                    cancelError = serverMsg.isEmpty ? "Cancellation failed. Please try again." : serverMsg
+                }
+                HapticService.error()
             }
-            HapticService.success()
-            // Auto-dismiss after delay
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                dismiss()
-            }
+        } catch {
+            isCancelling = false
+            cancelError = "Network error. Please try again."
+            HapticService.error()
         }
     }
 
@@ -1051,4 +1239,5 @@ struct AppointmentDetailSheet: View {
         .environmentObject(AuthService())
         .environmentObject(HMSDataStore())
         .environmentObject(ReminderService(database: MockDatabaseService()))
+        .environmentObject(NotificationService())
 }

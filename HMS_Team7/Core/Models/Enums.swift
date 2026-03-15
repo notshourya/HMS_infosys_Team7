@@ -82,7 +82,7 @@ enum AppointmentStatus: String, Codable {
     var icon: String {
         switch self {
         case .pending: "clock.fill"
-        case .confirmed: "checkmark.circle.fill"
+        case .confirmed: "calendar.badge.checkmark"
         case .declined: "xmark.circle.fill"
         case .inProgress: "play.circle.fill"
         case .completed: "checkmark.seal.fill"
@@ -246,6 +246,98 @@ enum CalendarEventType: String, Codable {
 enum HealthMetricSource: String, Codable {
     case healthkit
     case manual
+}
+
+// MARK: - Schedule / Slots
+
+enum TemplateStatus: String, Codable, CaseIterable {
+    case pending
+    case approved
+    case modified
+    case rejected
+
+    var displayName: String {
+        switch self {
+        case .pending:  "Pending Review"
+        case .approved: "Approved"
+        case .modified: "Returned – Needs Edit"
+        case .rejected: "Rejected"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .pending:  .orange
+        case .approved: .green
+        case .modified: .blue
+        case .rejected: .red
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .pending:  "clock.fill"
+        case .approved: "checkmark.seal.fill"
+        case .modified: "arrow.uturn.backward.circle.fill"
+        case .rejected: "xmark.circle.fill"
+        }
+    }
+}
+
+enum SlotStatus: String, Codable, CaseIterable {
+    case available
+    case booked
+    case blocked
+    case completed
+
+    var displayName: String {
+        switch self {
+        case .available: "Available"
+        case .booked:    "Booked"
+        case .blocked:   "Blocked"
+        case .completed: "Completed"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .available: .green
+        case .booked:    .blue
+        case .blocked:   .red
+        case .completed: .secondary
+        }
+    }
+}
+
+enum NotificationType: String, Codable {
+    case appointmentBooked      = "appointment_booked"
+    case appointmentRescheduled = "appointment_rescheduled"
+    case appointmentCancelled   = "appointment_cancelled"
+    case followUpMarked         = "follow_up_marked"
+    case slotRequestReviewed    = "slot_request_reviewed"
+    case slotAutoCancelled      = "slot_auto_cancelled"
+
+    var icon: String {
+        switch self {
+        case .appointmentBooked:      "calendar.badge.plus"
+        case .appointmentRescheduled: "arrow.triangle.2.circlepath"
+        case .appointmentCancelled:   "calendar.badge.minus"
+        case .followUpMarked:         "arrow.uturn.backward.circle.fill"
+        case .slotRequestReviewed:    "checkmark.seal.fill"
+        case .slotAutoCancelled:      "exclamationmark.triangle.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .appointmentBooked:      .green
+        case .appointmentRescheduled: .blue
+        case .appointmentCancelled:   .red
+        case .followUpMarked:         .orange
+        case .slotRequestReviewed:    .teal
+        case .slotAutoCancelled:      .red
+        }
+    }
 }
 
 // MARK: - Auth State

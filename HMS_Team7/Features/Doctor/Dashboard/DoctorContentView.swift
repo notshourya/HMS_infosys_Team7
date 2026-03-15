@@ -12,26 +12,27 @@ struct DoctorContentView: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
 
-    @State private var selectedTab: DoctorTab = .dashboard
+    @StateObject private var notifService = NotificationService()
+    @State private var selectedTab: DoctorTab = .schedule
 
     enum DoctorTab: String {
-        case dashboard, appointments, patients, search
+        case dashboard, schedule, patients, search
 
         var title: String {
             switch self {
-            case .dashboard:    "Dashboard"
-            case .appointments: "Appointments"
-            case .patients:     "Patients"
-            case .search:       "Search"
+            case .dashboard: "Dashboard"
+            case .schedule:  "Schedule"
+            case .patients:  "Patients"
+            case .search:    "Search"
             }
         }
 
         var icon: String {
             switch self {
-            case .dashboard:    "stethoscope"
-            case .appointments: "calendar.badge.clock"
-            case .patients:     "person.2.fill"
-            case .search:       "magnifyingglass"
+            case .dashboard: "stethoscope"
+            case .schedule:  "calendar.badge.clock"
+            case .patients:  "person.2.fill"
+            case .search:    "magnifyingglass"
             }
         }
     }
@@ -42,8 +43,8 @@ struct DoctorContentView: View {
                 DoctorDashboardView(selectedTab: $selectedTab)
             }
 
-            Tab(DoctorTab.appointments.title, systemImage: DoctorTab.appointments.icon, value: .appointments) {
-                DoctorAppointmentsHubView()
+            Tab(DoctorTab.schedule.title, systemImage: DoctorTab.schedule.icon, value: .schedule) {
+                DoctorScheduleHubView()
             }
 
             Tab(DoctorTab.patients.title, systemImage: DoctorTab.patients.icon, value: .patients) {
@@ -56,6 +57,7 @@ struct DoctorContentView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tint(.teal)
+        .environmentObject(notifService)
     }
 }
 

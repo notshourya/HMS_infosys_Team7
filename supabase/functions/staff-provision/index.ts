@@ -33,6 +33,7 @@ type CreatedRow = {
   employee_code: string;
   role: string;
   email_sent: boolean;
+  invite_link: string; // non-empty only when email_sent is false
 };
 
 const ALLOWED_STAFF_ROLES = new Set<StaffRole>([
@@ -59,14 +60,6 @@ const ROLE_SERIES_END: Record<StaffRole, number> = {
   admin: 5999,
 };
 
-const ROLE_DISPLAY: Record<StaffRole, string> = {
-  doctor: "Doctor",
-  nurse: "Nurse",
-  lab_staff: "Lab Staff",
-  pharmacy_staff: "Pharmacy Staff",
-  admin: "Administrator",
-};
-
 function normalizeRole(value: string): string {
   return value.trim().toLowerCase();
 }
@@ -84,30 +77,6 @@ function normalizeWeeklyHours(value: number | null | undefined): number {
 function normalizeSlaHours(value: number | null | undefined): number {
   if (!value || Number.isNaN(value)) return 24;
   return Math.min(Math.max(Math.floor(value), 1), 168);
-}
-
-function generatePassword(): string {
-  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-  const lower = "abcdefghjkmnpqrstuvwxyz";
-  const digits = "23456789";
-  const special = "@#$!";
-
-  const rand = (chars: string) => chars[Math.floor(Math.random() * chars.length)];
-
-  const parts = [
-    rand(upper), rand(upper),
-    rand(lower), rand(lower),
-    rand(digits), rand(digits),
-    rand(special),
-    rand(upper + lower + digits),
-  ];
-
-  for (let i = parts.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [parts[i], parts[j]] = [parts[j], parts[i]];
-  }
-
-  return parts.join("");
 }
 
 async function generateEmployeeCode(
@@ -135,69 +104,6 @@ async function generateEmployeeCode(
   if (next > end) return null;
 
   return String(next);
-}
-
-async function sendWelcomeEmail(
-  resendKey: string,
-  email: string,
-  fullName: string,
-  employeeCode: string,
-  password: string,
-  role: StaffRole,
-): Promise<boolean> {
-  const roleDisplay = ROLE_DISPLAY[role];
-
-  const html = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0 auto; padding: 40px 20px; background: #f8f9fa;">
-      <div style="background: white; border-radius: 16px; padding: 40px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);">
-        <div style="text-align: center; margin-bottom: 32px;">
-          <h1 style="margin: 0; font-size: 24px; font-weight: 700; color: #0f172a;">Welcome to HMS</h1>
-          <p style="margin: 8px 0 0; color: #64748b; font-size: 15px;">Your staff account has been created</p>
-        </div>
-        <p style="color: #334155; font-size: 15px; line-height: 1.6; margin: 0 0 24px;">
-          Hi <strong>${fullName}</strong>, your <strong>${roleDisplay}</strong> account is ready. Use the credentials below to sign in to the HMS app.
-        </p>
-        <div style="background: #f1f5f9; border-radius: 12px; padding: 24px; margin-bottom: 24px;">
-          <div style="margin-bottom: 16px;">
-            <p style="margin: 0 0 4px; font-size: 12px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em;">Employee ID</p>
-            <p style="margin: 0; font-size: 28px; font-weight: 700; color: #0f172a; letter-spacing: 0.12em;">${employeeCode}</p>
-          </div>
-          <div>
-            <p style="margin: 0 0 4px; font-size: 12px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em;">Temporary Password</p>
-            <p style="margin: 0; font-size: 20px; font-weight: 700; color: #0f172a; font-family: 'Courier New', monospace; letter-spacing: 0.05em;">${password}</p>
-          </div>
-        </div>
-        <p style="color: #64748b; font-size: 13px; line-height: 1.6; margin: 0 0 8px;">
-          ⚠️ You can change your password anytime from <strong>Settings</strong> in the app.
-        </p>
-        <p style="color: #64748b; font-size: 13px; line-height: 1.6; margin: 0;">
-          🔒 Keep these credentials secure. Do not share them with anyone.
-        </p>
-      </div>
-      <p style="text-align: center; color: #94a3b8; font-size: 12px; margin-top: 24px;">Hospital Management System · Confidential</p>
-    </div>
-  `;
-
-  const res = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${resendKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from: "HMS <onboarding@resend.dev>",
-      to: email,
-      subject: `Your HMS credentials — Employee ID ${employeeCode}`,
-      html,
-    }),
-  });
-
-  if (!res.ok) {
-    const body = await res.text().catch(() => "<unreadable>");
-    console.error(`[Resend] Failed to send email to ${email}. HTTP ${res.status}: ${body}`);
-  }
-
-  return res.ok;
 }
 
 async function upsertRoleEntity(
@@ -294,7 +200,6 @@ Deno.serve(async (req) => {
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
-  const resendKey = Deno.env.get("RESEND_API_KEY") ?? "";
 
   if (!supabaseUrl || !serviceRoleKey || !anonKey) {
     return jsonResponse({ error: "server_not_configured" }, { status: 500 });
@@ -379,21 +284,95 @@ Deno.serve(async (req) => {
       continue;
     }
 
-    const tempPassword = generatePassword();
+    // Try sending invite email first. If rate-limited or failed, fall back to
+    // generateLink (no email) and return the link for the admin to share manually.
+    const inviteOptions = {
+      redirectTo: "hms-team7://auth/reset",
+      data: { role, employee_code: employeeCode, full_name: fullName },
+    };
 
-    const { data: userData, error: createUserError } = await admin.auth.admin.createUser({
+    let userId: string;
+    let emailSent = false;
+    let inviteLink = "";
+
+    const { data: inviteData, error: inviteError } = await admin.auth.admin.inviteUserByEmail(
       email,
-      password: tempPassword,
-      email_confirm: true,
-      user_metadata: { role, employee_code: employeeCode, full_name: fullName },
-    });
+      inviteOptions,
+    );
 
-    if (createUserError || !userData.user) {
-      failed.push({ index, email, reason: "user_creation_failed" });
-      continue;
+    if (!inviteError && inviteData.user) {
+      userId = inviteData.user.id;
+      emailSent = true;
+    } else {
+      // Email failed (rate limit etc.) — fall back to generateLink
+      console.warn(`[staff-provision] inviteUserByEmail failed for ${email}: ${inviteError?.message}. Falling back to generateLink.`);
+      const { data: linkData, error: linkError } = await admin.auth.admin.generateLink({
+        type: "invite",
+        email,
+        options: inviteOptions,
+      });
+
+      if (linkError || !linkData.user) {
+        const detail = linkError?.message ?? "unknown";
+        console.error(`[staff-provision] generateLink also failed for ${email}: ${detail}`);
+        failed.push({ index, email, reason: `invite_failed: ${detail}` });
+        continue;
+      }
+
+      userId = linkData.user.id;
+
+      // Exchange the invite token server-side to get an access_token directly.
+      // This avoids PKCE code exchange on the mobile client (which has no code_verifier).
+      // POST /auth/v1/verify with the hashed_token returns a session as JSON.
+      // Exchange the invite token server-side to get an access_token directly.
+      // GoTrue v2 POST /auth/v1/verify accepts token_hash for hashed OTP tokens.
+      // This returns a session JSON (access_token) instead of redirecting,
+      // letting us build a direct hms-team7:// deep link the app handles via implicit flow.
+      const hashedToken = linkData.properties?.hashed_token ?? "";
+      const actionLink = linkData.properties?.action_link ?? "";
+
+      if (hashedToken) {
+        try {
+          // Try token_hash first (GoTrue v2 PKCE-aware endpoint)
+          let verifyResp = await fetch(`${supabaseUrl}/auth/v1/verify`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "apikey": anonKey },
+            body: JSON.stringify({ type: "invite", token_hash: hashedToken }),
+          });
+
+          // Fall back to legacy `token` field if token_hash not accepted
+          if (!verifyResp.ok) {
+            console.warn(`[staff-provision] token_hash verify failed (${verifyResp.status}), trying legacy token field`);
+            verifyResp = await fetch(`${supabaseUrl}/auth/v1/verify`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "apikey": anonKey },
+              body: JSON.stringify({ type: "invite", token: hashedToken, email }),
+            });
+          }
+
+          if (verifyResp.ok) {
+            const verifyData = await verifyResp.json() as { access_token?: string };
+            if (verifyData.access_token) {
+              inviteLink = `hms-team7://auth/reset#access_token=${verifyData.access_token}`;
+              console.log(`[staff-provision] server-side verify succeeded for ${email}`);
+            } else {
+              console.warn(`[staff-provision] verify ok but no access_token in response for ${email}`);
+            }
+          } else {
+            const errText = await verifyResp.text();
+            console.warn(`[staff-provision] both verify attempts failed for ${email}: ${verifyResp.status} ${errText}`);
+          }
+        } catch (e) {
+          console.warn(`[staff-provision] verify fetch threw: ${e}`);
+        }
+      }
+
+      // Final fallback: raw Supabase action_link (HTTPS verify URL)
+      if (!inviteLink) {
+        inviteLink = actionLink;
+        console.warn(`[staff-provision] falling back to action_link for ${email}`);
+      }
     }
-
-    const userId = userData.user.id;
 
     const { error: profileError } = await admin.from("profiles").upsert(
       { id: userId, email, role, full_name: fullName, is_active: true, is_onboarded: true },
@@ -440,22 +419,17 @@ Deno.serve(async (req) => {
       continue;
     }
 
-    let emailSent = false;
-    if (resendKey) {
-      emailSent = await sendWelcomeEmail(resendKey, email, fullName, employeeCode, tempPassword, role);
-    }
-
     await admin.from("staff_invites").insert({
       email,
       role,
       department_id: toNullableText(row.department_id),
       employee_code: employeeCode,
-      invite_status: "provisioned",
+      invite_status: "invited",
       expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
       created_by: callerId,
     });
 
-    succeeded.push({ index, email, employee_code: employeeCode, role, email_sent: emailSent });
+    succeeded.push({ index, email, employee_code: employeeCode, role, email_sent: emailSent, invite_link: inviteLink });
     created += 1;
   }
 

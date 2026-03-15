@@ -144,7 +144,8 @@ actor SupabaseAppointmentService {
                 registrationNumber: staff?.licenseNo,
                 tags: [],
                 availabilitySchedule: nil,
-                isActive: profile.isActive ?? true
+                isActive: profile.isActive ?? true,
+                weeklyMinHours: 40
             )
         }
     }

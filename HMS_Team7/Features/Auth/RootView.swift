@@ -15,7 +15,13 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if auth.isSigningOut {
+            if let token = auth.pendingInviteToken {
+                SetPasswordView(accessToken: token) {
+                    auth.pendingInviteToken = nil
+                }
+                .transition(.opacity)
+
+            } else if auth.isSigningOut {
                 SignOutLoadingView()
                     .transition(.opacity)
 

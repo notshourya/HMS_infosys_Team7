@@ -52,6 +52,7 @@ class AuthService: ObservableObject {
     @Published var currentAppUser: AppUser? = nil
     @Published private(set) var currentAccessToken: String? = nil
     @Published private(set) var currentRefreshToken: String? = nil
+    @Published var pendingInviteToken: String? = nil
 
     // Registration state
     @Published var registrationMnemonic: String? = nil

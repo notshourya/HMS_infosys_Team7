@@ -56,6 +56,8 @@ struct HMSDoctor: Codable, Identifiable, Sendable {
     var tags: [String]
     var availabilitySchedule: [String: [[String]]]?
     var isActive: Bool
+    /// Minimum hours per week set by admin in doctor_accounts.weekly_min_hours
+    var weeklyMinHours: Int
 
     var initials: String {
         let parts = name.split(separator: " ")
@@ -171,6 +173,10 @@ struct HMSAppointment: Codable, Identifiable, Sendable {
     var declineReason: String?
     var followUpReason: String?
     var parentAppointmentId: UUID?
+    /// Linked doctor_slot (set when patient books a concrete slot)
+    var slotId: UUID?
+    /// True when this appointment was created as a follow-up to a completed one
+    var isFollowUp: Bool
     var createdAt: Date
     var updatedAt: Date
 
@@ -392,4 +398,154 @@ struct HMSCalendarEvent: Codable, Identifiable, Sendable {
     var notes: String?
     var isCompleted: Bool
     var createdAt: Date
+}
+
+// MARK: - Doctor Weekly Template
+
+/// One slot rule inside a template's `slot_rules` JSONB array.
+/// dayOfWeek uses ISO numbering: 1=Monday … 7=Sunday
+struct SlotRule: Codable, Identifiable {
+    /// Client-side only — not persisted in JSONB
+    var id: UUID = UUID()
+    var dayOfWeek: Int    // 1…7
+    var startTime: String // "HH:mm"
+    var endTime: String   // "HH:mm"
+
+    /// Duration in hours for this rule
+    var durationHours: Double {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm"
+        guard let s = fmt.date(from: startTime),
+              let e = fmt.date(from: endTime) else { return 0 }
+        return max(0, e.timeIntervalSince(s) / 3600)
+    }
+
+    var dayName: String {
+        switch dayOfWeek {
+        case 1: "Monday"
+        case 2: "Tuesday"
+        case 3: "Wednesday"
+        case 4: "Thursday"
+        case 5: "Friday"
+        case 6: "Saturday"
+        case 7: "Sunday"
+        default: "Day \(dayOfWeek)"
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case dayOfWeek  = "day_of_week"
+        case startTime  = "start_time"
+        case endTime    = "end_time"
+    }
+}
+
+struct DoctorWeeklyTemplate: Codable, Identifiable, Sendable {
+    let id: UUID
+    var doctorId: UUID
+    var slotRules: [SlotRule]
+    var totalWeeklyHours: Double
+    var status: TemplateStatus
+    var adminNotes: String?
+    var reviewedBy: UUID?
+    var reviewedAt: Date?
+    var effectiveFrom: Date?
+    var createdAt: Date
+    var updatedAt: Date
+
+    /// Total hours computed from rules (used for local validation before submit)
+    var computedWeeklyHours: Double {
+        slotRules.reduce(0) { $0 + $1.durationHours }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, status
+        case doctorId          = "doctor_id"
+        case slotRules         = "slot_rules"
+        case totalWeeklyHours  = "total_weekly_hours"
+        case adminNotes        = "admin_notes"
+        case reviewedBy        = "reviewed_by"
+        case reviewedAt        = "reviewed_at"
+        case effectiveFrom     = "effective_from"
+        case createdAt         = "created_at"
+        case updatedAt         = "updated_at"
+    }
+}
+
+// MARK: - Doctor Slot
+
+struct DoctorSlot: Codable, Identifiable, Sendable {
+    let id: UUID
+    var doctorId: UUID
+    var templateId: UUID?
+    var slotDate: Date          // DATE only — decoded as midnight UTC
+    var startTime: String       // "HH:mm"
+    var endTime: String         // "HH:mm"
+    var status: SlotStatus
+    var blockedReason: String?
+    var createdAt: Date
+    var updatedAt: Date
+
+    /// Full start timestamp for the slot (combines slotDate + startTime in device timezone)
+    var startDatetime: Date {
+        var cal = Calendar.current
+        cal.timeZone = TimeZone.current
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm"
+        fmt.timeZone = TimeZone.current
+        guard let t = fmt.date(from: startTime) else { return slotDate }
+        let tc = cal.dateComponents([.hour, .minute], from: t)
+        return cal.date(bySettingHour: tc.hour ?? 0, minute: tc.minute ?? 0, second: 0, of: slotDate) ?? slotDate
+    }
+
+    var endDatetime: Date {
+        var cal = Calendar.current
+        cal.timeZone = TimeZone.current
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm"
+        fmt.timeZone = TimeZone.current
+        guard let t = fmt.date(from: endTime) else { return slotDate }
+        let tc = cal.dateComponents([.hour, .minute], from: t)
+        return cal.date(bySettingHour: tc.hour ?? 0, minute: tc.minute ?? 0, second: 0, of: slotDate) ?? slotDate
+    }
+
+    var durationHours: Double {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm"
+        guard let s = fmt.date(from: startTime),
+              let e = fmt.date(from: endTime) else { return 0 }
+        return max(0, e.timeIntervalSince(s) / 3600)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, status
+        case doctorId      = "doctor_id"
+        case templateId    = "template_id"
+        case slotDate      = "slot_date"
+        case startTime     = "start_time"
+        case endTime       = "end_time"
+        case blockedReason = "blocked_reason"
+        case createdAt     = "created_at"
+        case updatedAt     = "updated_at"
+    }
+}
+
+// MARK: - In-App Notification
+
+struct InAppNotification: Codable, Identifiable, Sendable {
+    let id: UUID
+    var userId: UUID
+    var type: NotificationType
+    var title: String
+    var body: String
+    var payload: [String: String]?
+    var isRead: Bool
+    var createdAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id, type, title, body, payload
+        case userId    = "user_id"
+        case isRead    = "is_read"
+        case createdAt = "created_at"
+    }
 }

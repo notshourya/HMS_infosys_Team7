@@ -191,13 +191,6 @@ struct AdminDepartmentsView: View {
     }
 }
 
-private struct DepartmentDraft {
-    var name: String
-    var description: String
-    var departmentType: DepartmentType
-    var symptomKeywords: [String]
-}
-
 private struct AddDepartmentSheet: View {
     @Environment(\.dismiss) private var dismiss
 

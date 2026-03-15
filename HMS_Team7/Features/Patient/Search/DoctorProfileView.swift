@@ -396,7 +396,8 @@ struct DoctorProfileView: View {
         registrationNumber: "MCI-42857",
         tags: ["General Medicine", "Internal Medicine", "Preventive Care"],
         availabilitySchedule: nil,
-        isActive: true
+        isActive: true,
+        weeklyMinHours: 40
     ))
     .environmentObject(HMSDataStore())
 }

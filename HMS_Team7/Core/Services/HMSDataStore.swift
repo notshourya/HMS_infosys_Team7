@@ -52,6 +52,12 @@ class HMSDataStore: ObservableObject {
     // MARK: - Admin Instructions
     @Published var adminInstructions: [AdminInstruction] = []
 
+    // MARK: - Scheduling & Slots
+    @Published var myTemplates: [DoctorWeeklyTemplate] = []      // doctor's own templates
+    @Published var pendingTemplates: [DoctorWeeklyTemplate] = [] // admin: awaiting review
+    @Published var doctorSlots: [DoctorSlot] = []                // doctor's own or patient-visible slots
+    @Published var notifications: [InAppNotification] = []       // in-app notifications for current user
+
     // MARK: - Medical Profile
     @Published var medicalProfile: PatientMedicalProfile = HMSDataStore.emptyMedicalProfile()
 
@@ -508,6 +514,7 @@ class HMSDataStore: ObservableObject {
                 declineReason: nil,
                 followUpReason: row.reason,
                 parentAppointmentId: nil,
+                isFollowUp: false,
                 createdAt: row.createdAt,
                 updatedAt: row.updatedAt
             )
@@ -553,6 +560,7 @@ class HMSDataStore: ObservableObject {
                 declineReason: row.status.lowercased() == "declined" ? row.notes : nil,
                 followUpReason: row.reason,
                 parentAppointmentId: nil,
+                isFollowUp: false,
                 createdAt: row.createdAt,
                 updatedAt: row.updatedAt
             )
@@ -628,6 +636,7 @@ class HMSDataStore: ObservableObject {
             declineReason: nil,
             followUpReason: inserted.reason,
             parentAppointmentId: rescheduleOriginalAppointmentId,
+            isFollowUp: false,
             createdAt: inserted.createdAt,
             updatedAt: inserted.updatedAt
         )

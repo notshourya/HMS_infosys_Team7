@@ -365,6 +365,10 @@ struct DoctorAppointmentDetailSheet: View {
     @State private var showDeclineReason = false
     @State private var declineReason = ""
     @State private var isSaving = false
+    @State private var showMarkFollowUpAlert = false
+    @State private var followUpReasonInput = ""
+    @State private var isMarkingFollowUp = false
+    @State private var markFollowUpError: String?
 
     private let accentColor: Color = .teal
 
@@ -437,13 +441,19 @@ struct DoctorAppointmentDetailSheet: View {
                             .controlSize(.large)
                             .buttonStyle(.glassProminent)
                             .tint(Color.green.gradient)
+                            .disabled(isMarkingFollowUp)
 
                             Button {
-                                showConsultationCompletion = true
+                                followUpReasonInput = ""
+                                showMarkFollowUpAlert = true
                             } label: {
                                 HStack {
-                                    Image(systemName: "arrow.uturn.backward.circle.fill")
-                                    Text("Mark Follow-Up Required")
+                                    if isMarkingFollowUp {
+                                        ProgressView().tint(.purple)
+                                    } else {
+                                        Image(systemName: "arrow.uturn.backward.circle.fill")
+                                    }
+                                    Text(isMarkingFollowUp ? "Marking…" : "Mark Follow-Up Required")
                                         .font(.headline.weight(.semibold))
                                 }
                                 .frame(maxWidth: .infinity)
@@ -451,6 +461,14 @@ struct DoctorAppointmentDetailSheet: View {
                             .controlSize(.large)
                             .buttonStyle(.glass)
                             .tint(Color.purple.gradient)
+                            .disabled(isMarkingFollowUp)
+
+                            if let err = markFollowUpError {
+                                Text(err)
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                                    .multilineTextAlignment(.center)
+                            }
                         }
                         .padding(.horizontal, 20)
                     }
@@ -516,6 +534,15 @@ struct DoctorAppointmentDetailSheet: View {
             .sheet(isPresented: $showConsultationCompletion) {
                 ConsultationCompletionView(appointment: appointment)
             }
+            .alert("Mark Follow-Up Required", isPresented: $showMarkFollowUpAlert) {
+                TextField("Reason (optional)", text: $followUpReasonInput)
+                Button("Mark Follow-Up") {
+                    Task { await markFollowUp() }
+                }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("The patient will be notified to book a follow-up appointment.")
+            }
             .alert("Decline Reason", isPresented: $showDeclineReason) {
                 TextField("Reason (optional)", text: $declineReason)
                 Button("Decline", role: .destructive) {
@@ -549,6 +576,52 @@ struct DoctorAppointmentDetailSheet: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+    }
+
+    @MainActor
+    private func markFollowUp() async {
+        guard let accessToken = auth.currentAccessToken,
+              let doctorId = auth.currentUserId,
+              let baseURL = SupabaseConfig.url else { return }
+
+        isMarkingFollowUp = true
+        markFollowUpError = nil
+
+        let rpcURL = baseURL
+            .appendingPathComponent("rest").appendingPathComponent("v1")
+            .appendingPathComponent("rpc").appendingPathComponent("mark_follow_up")
+        var payload: [String: Any] = [
+            "p_appointment_id": appointment.id.uuidString.lowercased()
+        ]
+        if !followUpReasonInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["p_reason"] = followUpReasonInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var req = URLRequest(url: rpcURL)
+        req.httpMethod = "POST"
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                try? await dataStore.refreshDoctorAppointmentsData(accessToken: accessToken, doctorId: doctorId)
+                isMarkingFollowUp = false
+                HapticService.success()
+                dismiss()
+            } else {
+                isMarkingFollowUp = false
+                let msg = String(data: data, encoding: .utf8) ?? ""
+                markFollowUpError = msg.isEmpty ? "Failed to mark follow-up. Please try again." : "Error: \(msg)"
+                HapticService.error()
+            }
+        } catch {
+            isMarkingFollowUp = false
+            markFollowUpError = "Network error. Please try again."
+            HapticService.error()
+        }
     }
 
     private func updateAppointment(status: AppointmentStatus, reason: String? = nil) async {

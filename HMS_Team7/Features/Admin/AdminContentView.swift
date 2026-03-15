@@ -6,75 +6,60 @@
 //
 
 import SwiftUI
+import Combine
+
+// MARK: - Admin Content View
 
 struct AdminContentView: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
 
-    @State private var selectedTab: AdminTab = .dashboard
+    @State private var selectedTab: AdminTab = .overview
 
     enum AdminTab: String {
-        case dashboard, staff, users, departments, billing, inventory, reports, settings
+        case overview, staff, patients, billing, search
 
         var title: String {
             switch self {
-            case .dashboard: "Overview"
+            case .overview: "Overview"
             case .staff: "Staff"
-            case .users: "Users"
-            case .departments: "Departments"
-            case .billing: "Billing"
-            case .inventory: "Inventory"
-            case .reports: "Reports"
-            case .settings: "Settings"
+            case .patients: "Patients"
+            case .billing: "Bills"
+            case .search: "Search"
             }
         }
 
         var icon: String {
             switch self {
-            case .dashboard: "chart.bar.fill"
+            case .overview: "chart.bar.fill"
             case .staff: "person.3.fill"
-            case .users: "person.2.fill"
-            case .departments: "building.2.fill"
+            case .patients: "cross.case.fill"
             case .billing: "creditcard.fill"
-            case .inventory: "shippingbox.fill"
-            case .reports: "chart.xyaxis.line"
-            case .settings: "gearshape.fill"
+            case .search: "magnifyingglass"
             }
         }
     }
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            Tab(AdminTab.dashboard.title, systemImage: AdminTab.dashboard.icon, value: .dashboard) {
-                AdminDashboardView()
+            Tab(AdminTab.overview.title, systemImage: AdminTab.overview.icon, value: AdminTab.overview) {
+                AdminOverviewView()
             }
 
-            Tab(AdminTab.staff.title, systemImage: AdminTab.staff.icon, value: .staff) {
+            Tab(AdminTab.staff.title, systemImage: AdminTab.staff.icon, value: AdminTab.staff) {
                 AdminStaffManagementView()
             }
 
-            Tab(AdminTab.users.title, systemImage: AdminTab.users.icon, value: .users) {
+            Tab(AdminTab.patients.title, systemImage: AdminTab.patients.icon, value: AdminTab.patients) {
                 AdminUserManagementView()
             }
 
-            Tab(AdminTab.departments.title, systemImage: AdminTab.departments.icon, value: .departments) {
-                AdminDepartmentsView()
-            }
-
-            Tab(AdminTab.billing.title, systemImage: AdminTab.billing.icon, value: .billing) {
+            Tab(AdminTab.billing.title, systemImage: AdminTab.billing.icon, value: AdminTab.billing) {
                 AdminBillingView()
             }
 
-            Tab(AdminTab.inventory.title, systemImage: AdminTab.inventory.icon, value: .inventory) {
-                AdminInventoryView()
-            }
-
-            Tab(AdminTab.reports.title, systemImage: AdminTab.reports.icon, value: .reports) {
-                AdminReportsView()
-            }
-
-            Tab(AdminTab.settings.title, systemImage: AdminTab.settings.icon, value: .settings) {
-                AdminSettingsView()
+            Tab(value: AdminTab.search, role: .search) {
+                AdminSearchView()
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -82,21 +67,32 @@ struct AdminContentView: View {
     }
 }
 
-// MARK: - Admin Dashboard
+// MARK: - Admin Overview View
 
-struct AdminDashboardView: View {
+struct AdminOverviewView: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
 
+    @State private var showProfileSheet = false
+    @StateObject private var scheduleCountVM = AdminScheduleViewModel()
+
     private let accentColor: Color = .red
+
+    private var greetingPeriod: String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        if hour < 12 { return "Morning" }
+        else if hour < 17 { return "Afternoon" }
+        else { return "Evening" }
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 24) {
-                    // Greeting
+
+                    // MARK: Greeting Header
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Admin Console")
+                        Text("Good \(greetingPeriod),")
                             .font(.title2)
                             .foregroundStyle(.secondary)
                         Text(auth.currentUserName)
@@ -104,65 +100,79 @@ struct AdminDashboardView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
+                    .padding(.top, 10)
                     .animateOnAppear(delay: 0)
 
-                    // Stats
+                    // MARK: KPI Stat Pills
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
-                            DashboardStatPill(icon: "person.2.fill", label: "Total Patients", value: "\(dataStore.patients.count)", color: .blue)
-                            DashboardStatPill(icon: "stethoscope", label: "Doctors", value: "\(dataStore.doctors.count)", color: .teal)
-                            DashboardStatPill(icon: "building.2.fill", label: "Departments", value: "\(dataStore.departments.count)", color: .purple)
-                            DashboardStatPill(icon: "calendar", label: "Appointments", value: "\(dataStore.appointments.count)", color: .orange)
+                            DashboardStatPill(
+                                icon: "person.2.fill",
+                                label: "Patients",
+                                value: "\(dataStore.patients.count)",
+                                color: .blue
+                            )
+                            DashboardStatPill(
+                                icon: "stethoscope",
+                                label: "Doctors",
+                                value: "\(dataStore.doctors.count)",
+                                color: .teal
+                            )
+                            DashboardStatPill(
+                                icon: "calendar",
+                                label: "Appointments",
+                                value: "\(dataStore.appointments.count)",
+                                color: .orange
+                            )
+                            DashboardStatPill(
+                                icon: "dollarsign.circle.fill",
+                                label: "Revenue",
+                                value: "$\(dataStore.totalRevenue)",
+                                color: .green
+                            )
                         }
                         .padding(.horizontal, 20)
                     }
                     .animateOnAppear(delay: 0.1)
 
-                    // Quick Actions
+                    // MARK: Schedule Requests Badge
+                    AdminPendingTemplatesBadge(count: scheduleCountVM.pendingTemplateCount)
+                        .padding(.horizontal, 20)
+                        .animateOnAppear(delay: 0.15)
+
+                    // MARK: Quick Actions
                     VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "Administration", icon: "shield.fill")
+                        SectionHeader(title: "Quick Actions", icon: "bolt.fill")
                             .padding(.horizontal, 20)
 
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                            adminAction(icon: "person.badge.plus", title: "Add Staff", color: .red)
-                            adminAction(icon: "building.2.fill", title: "Manage Depts", color: .purple)
-                            adminAction(icon: "doc.text.magnifyingglass", title: "Audit Logs", color: .orange)
-                            adminAction(icon: "chart.bar.xaxis", title: "Analytics", color: .blue)
+                        LazyVGrid(
+                            columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
+                            spacing: 12
+                        ) {
+                            AdminQuickActionCard(icon: "person.badge.plus", title: "Add Staff", color: .red)
+                            AdminQuickActionCard(icon: "person.badge.plus", title: "New Patient", color: .blue)
+                            AdminQuickActionCard(icon: "chart.xyaxis.line", title: "View Reports", color: .purple)
+                            AdminQuickActionCard(icon: "shippingbox.fill", title: "Inventory", color: .orange)
                         }
                         .padding(.horizontal, 20)
                     }
                     .animateOnAppear(delay: 0.2)
 
-                    // Inventory Alerts
-                    if !dataStore.lowStockItems.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            SectionHeader(title: "Inventory Alerts", icon: "exclamationmark.triangle.fill")
-                                .padding(.horizontal, 20)
-
-                            ForEach(dataStore.lowStockItems) { item in
-                                HStack(spacing: 12) {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .foregroundStyle(.orange.gradient)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(item.name)
-                                            .font(.headline)
-                                        Text("Stock: \(item.currentStock) / Min: \(item.minimumStock)")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(14)
-                                .glassCard()
-                                .padding(.horizontal, 20)
-                            }
-                        }
+                    // MARK: Analytics
+                    AdminAnalyticsWidget()
                         .animateOnAppear(delay: 0.3)
-                    }
+
+                    // MARK: Inventory Alerts
+                    AdminInventoryAlertsSection()
+                        .animateOnAppear(delay: 0.4)
+
+                    // MARK: Recent Activity
+                    AdminRecentActivitySection()
+                        .animateOnAppear(delay: 0.5)
 
                     Spacer(minLength: 40)
                 }
-                .padding(.top, 10)
+                .padding(.top, 4)
             }
             .background {
                 RadialGradient(
@@ -175,11 +185,38 @@ struct AdminDashboardView: View {
             }
             .navigationTitle("Overview")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showProfileSheet = true
+                    } label: {
+                        ProfileAvatarView(
+                            initials: String(auth.currentUserName.prefix(2)).uppercased(),
+                            size: 32,
+                            color: .red
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .sheet(isPresented: $showProfileSheet) {
+                AdminProfileSheet()
+            }
+            .task {
+                await scheduleCountVM.loadPendingCount(token: auth.currentAccessToken ?? "")
+            }
         }
     }
+}
 
-    @ViewBuilder
-    private func adminAction(icon: String, title: String, color: Color) -> some View {
+// MARK: - Admin Quick Action Card
+
+private struct AdminQuickActionCard: View {
+    let icon: String
+    let title: String
+    let color: Color
+
+    var body: some View {
         Button { } label: {
             VStack(spacing: 10) {
                 Image(systemName: icon)
@@ -188,6 +225,7 @@ struct AdminDashboardView: View {
                 Text(title)
                     .font(.caption.bold())
                     .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 18)
@@ -197,7 +235,787 @@ struct AdminDashboardView: View {
     }
 }
 
-// MARK: - Admin Staff View
+// MARK: - Admin Analytics Widget
+
+private struct AdminAnalyticsWidget: View {
+    @EnvironmentObject var dataStore: HMSDataStore
+
+    @State private var selectedRange: TimeRange = .sevenDays
+    @State private var animateBars = false
+
+    enum TimeRange: String, CaseIterable {
+        case sevenDays = "7D"
+        case thirtyDays = "30D"
+        case ninetyDays = "90D"
+    }
+
+    private var calendar: Calendar { Calendar.current }
+
+    private var rangeDays: Int {
+        switch selectedRange {
+        case .sevenDays: return 7
+        case .thirtyDays: return 30
+        case .ninetyDays: return 90
+        }
+    }
+
+    private var appointmentsInRange: [HMSAppointment] {
+        let cutoff = calendar.date(byAdding: .day, value: -rangeDays, to: Date()) ?? Date()
+        return dataStore.appointments.filter { $0.scheduledDate >= cutoff }
+    }
+
+    private var completionRate: Double {
+        let total = appointmentsInRange.count
+        guard total > 0 else { return 0 }
+        let completed = appointmentsInRange.filter { $0.status == .completed }.count
+        return Double(completed) / Double(total) * 100
+    }
+
+    private var avgPerDay: Double {
+        guard rangeDays > 0 else { return 0 }
+        return Double(appointmentsInRange.count) / Double(rangeDays)
+    }
+
+    // Last 7 days bar data (always 7 bars for chart)
+    private var barData: [Int] {
+        (0..<7).map { offset -> Int in
+            guard let day = calendar.date(byAdding: .day, value: -(6 - offset), to: Date()) else { return 0 }
+            return dataStore.appointments.filter {
+                calendar.isDate($0.scheduledDate, inSameDayAs: day)
+            }.count
+        }
+    }
+
+    private var maxBar: Int { max(barData.max() ?? 1, 1) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SectionHeader(title: "Analytics", icon: "chart.bar.fill")
+                .padding(.horizontal, 20)
+
+            VStack(spacing: 16) {
+                // Time range picker
+                Picker("Range", selection: $selectedRange) {
+                    ForEach(TimeRange.allCases, id: \.self) { range in
+                        Text(range.rawValue).tag(range)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: selectedRange) {
+                    animateBars = false
+                    withAnimation(.easeOut(duration: 0.6)) {
+                        animateBars = true
+                    }
+                }
+
+                // KPI row
+                HStack(spacing: 12) {
+                    analyticsKPI(label: "Total Appts", value: "\(appointmentsInRange.count)", color: .orange)
+                    analyticsKPI(label: "Completion", value: String(format: "%.0f%%", completionRate), color: .green)
+                    analyticsKPI(label: "Avg / Day", value: String(format: "%.1f", avgPerDay), color: .blue)
+                }
+
+                // Bar chart — last 7 days
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Last 7 Days")
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+
+                    HStack(alignment: .bottom, spacing: 8) {
+                        ForEach(0..<7, id: \.self) { index in
+                            let count = barData[index]
+                            let heightFraction = maxBar > 0 ? Double(count) / Double(maxBar) : 0
+                            let barHeight = max(CGFloat(heightFraction) * 80, 4)
+                            let dayLabel: String = {
+                                guard let day = Calendar.current.date(byAdding: .day, value: -(6 - index), to: Date()) else { return "" }
+                                let formatter = DateFormatter()
+                                formatter.dateFormat = "EEE"
+                                return formatter.string(from: day)
+                            }()
+
+                            VStack(spacing: 4) {
+                                if count > 0 {
+                                    Text("\(count)")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Rectangle()
+                                    .fill(Color.orange.gradient)
+                                    .frame(height: animateBars ? barHeight : 4)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                                    .animation(.spring(response: 0.5, dampingFraction: 0.7).delay(Double(index) * 0.05), value: animateBars)
+                                Text(dayLabel)
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .frame(height: 110)
+                }
+
+                // Revenue trend
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Total Revenue")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("$\(dataStore.totalRevenue)")
+                            .font(.headline.bold())
+                    }
+                    Spacer()
+                    Label("Trending Up", systemImage: "arrow.up.right.circle.fill")
+                        .font(.caption.bold())
+                        .foregroundStyle(.green)
+                }
+            }
+            .padding(16)
+            .glassCard()
+            .padding(.horizontal, 20)
+        }
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.6).delay(0.3)) {
+                animateBars = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func analyticsKPI(label: String, value: String, color: Color) -> some View {
+        VStack(spacing: 4) {
+            Text(value)
+                .font(.headline.bold())
+                .foregroundStyle(color)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .glassEffect(in: .capsule)
+    }
+}
+
+// MARK: - Admin Inventory Alerts Section
+
+private struct AdminInventoryAlertsSection: View {
+    @EnvironmentObject var dataStore: HMSDataStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Inventory Alerts", icon: "exclamationmark.triangle.fill")
+                .padding(.horizontal, 20)
+
+            if dataStore.lowStockItems.isEmpty {
+                HStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green.gradient)
+                        .font(.title3)
+                    Text("All stock levels healthy")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(14)
+                .glassCard()
+                .padding(.horizontal, 20)
+            } else {
+                ForEach(dataStore.lowStockItems) { item in
+                    HStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange.gradient)
+                            .font(.title3)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.medicationName)
+                                .font(.headline)
+                            Text("\(item.stockQuantity) \(item.unit) remaining · Threshold: \(item.reorderThreshold)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Reorder") { }
+                            .font(.caption.bold())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(Color.orange))
+                    }
+                    .padding(14)
+                    .glassCard()
+                    .padding(.horizontal, 20)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Admin Recent Activity Section
+
+private struct AdminRecentActivitySection: View {
+    @EnvironmentObject var dataStore: HMSDataStore
+
+    private var recentAppointments: [HMSAppointment] {
+        dataStore.appointments
+            .sorted { $0.scheduledDate > $1.scheduledDate }
+            .prefix(5)
+            .map { $0 }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Recent Activity", icon: "clock.fill")
+                .padding(.horizontal, 20)
+
+            if recentAppointments.isEmpty {
+                HStack {
+                    Image(systemName: "calendar.badge.exclamationmark")
+                        .foregroundStyle(.secondary)
+                    Text("No recent appointments")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(14)
+                .glassCard()
+                .padding(.horizontal, 20)
+            } else {
+                ForEach(recentAppointments) { appointment in
+                    AdminActivityRow(appointment: appointment)
+                        .padding(.horizontal, 20)
+                }
+            }
+        }
+    }
+}
+
+private struct AdminActivityRow: View {
+    @EnvironmentObject var dataStore: HMSDataStore
+    let appointment: HMSAppointment
+
+    private var patientName: String {
+        dataStore.patient(for: appointment.patientId)?.name ?? "Unknown Patient"
+    }
+
+    private var doctorName: String {
+        dataStore.doctor(for: appointment.doctorId)?.name ?? "Unknown Doctor"
+    }
+
+    private var statusColor: Color {
+        switch appointment.status {
+        case .completed: return .green
+        case .cancelled, .declined: return .red
+        case .inProgress: return .blue
+        case .pending: return .orange
+        case .confirmed: return .teal
+        default: return .secondary
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ProfileAvatarView(
+                initials: String(patientName.prefix(2)).uppercased(),
+                size: 40,
+                color: .blue
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(patientName)
+                    .font(.headline)
+                Text("Dr. \(doctorName)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(appointment.status.displayName)
+                .font(.caption.bold())
+                .foregroundStyle(statusColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(statusColor.opacity(0.15)))
+        }
+        .padding(14)
+        .glassCard()
+    }
+}
+
+// MARK: - Admin Profile Sheet
+
+struct AdminProfileSheet: View {
+    @EnvironmentObject var auth: AuthService
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showSignOutConfirmation = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 24) {
+                    // Profile Header
+                    VStack(spacing: 12) {
+                        ProfileAvatarView(
+                            initials: String(auth.currentUserName.prefix(2)).uppercased(),
+                            size: 80,
+                            color: .red
+                        )
+                        Text(auth.currentUserName)
+                            .font(.title2.bold())
+                        if !auth.currentUserEmail.isEmpty {
+                            Text(auth.currentUserEmail)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text("Administrator")
+                            .font(.caption.bold())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(Color.red.gradient))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 20)
+
+                    // Sign Out
+                    Button {
+                        showSignOutConfirmation = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "rectangle.portrait.and.arrow.right")
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.red)
+                            Text("Sign Out")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.red)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 16)
+                        .glassCard()
+                        .padding(.horizontal, 20)
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 40)
+                }
+            }
+            .navigationTitle("Profile")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+            .alert("Sign Out", isPresented: $showSignOutConfirmation) {
+                Button("Sign Out", role: .destructive) {
+                    dismiss()
+                    auth.triggerSignOut()
+                }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("Are you sure you want to sign out?")
+            }
+        }
+    }
+}
+
+// MARK: - Admin Search ViewModel
+
+@MainActor
+final class AdminSearchViewModel: ObservableObject {
+    @Published var profiles: [SupabaseProfileRecord] = []
+    @Published var departments: [Department] = []
+    @Published var isLoading = false
+
+    var patients:       [SupabaseProfileRecord] { profiles.filter { $0.role == "patient" } }
+    var doctors:        [SupabaseProfileRecord] { profiles.filter { $0.role == "doctor" } }
+    var nurses:         [SupabaseProfileRecord] { profiles.filter { $0.role == "nurse" } }
+    var labStaff:       [SupabaseProfileRecord] { profiles.filter { $0.role == "lab_staff" } }
+    var pharmacyStaff:  [SupabaseProfileRecord] { profiles.filter { $0.role == "pharmacy_staff" } }
+
+    func load(token: String) async {
+        guard !token.isEmpty, let baseURL = SupabaseConfig.url else { return }
+        isLoading = true
+        defer { isLoading = false }
+        async let profilesResult = fetchProfiles(baseURL: baseURL, token: token)
+        async let deptsResult    = fetchDepartments(baseURL: baseURL, token: token)
+        profiles    = (try? await profilesResult) ?? profiles
+        departments = (try? await deptsResult)    ?? departments
+    }
+
+    private func fetchProfiles(baseURL: URL, token: String) async throws -> [SupabaseProfileRecord] {
+        var comps = URLComponents(
+            url: baseURL.appendingPathComponent("rest").appendingPathComponent("v1").appendingPathComponent("profiles"),
+            resolvingAgainstBaseURL: false
+        )
+        comps?.queryItems = [
+            URLQueryItem(name: "role", value: "in.(patient,doctor,nurse,lab_staff,pharmacy_staff)"),
+            URLQueryItem(name: "select", value: "id,email,role,full_name,is_active"),
+            URLQueryItem(name: "is_active", value: "eq.true"),
+            URLQueryItem(name: "limit", value: "1000")
+        ]
+        guard let url = comps?.url else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, _) = try await URLSession.shared.data(for: req)
+        return (try? JSONDecoder().decode([SupabaseProfileRecord].self, from: data)) ?? []
+    }
+
+    private func fetchDepartments(baseURL: URL, token: String) async throws -> [Department] {
+        var comps = URLComponents(
+            url: baseURL.appendingPathComponent("rest").appendingPathComponent("v1").appendingPathComponent("departments"),
+            resolvingAgainstBaseURL: false
+        )
+        comps?.queryItems = [
+            URLQueryItem(name: "is_active", value: "eq.true"),
+            URLQueryItem(name: "select", value: "id,name,description,department_type,is_active,symptom_keywords,created_at,updated_at"),
+            URLQueryItem(name: "limit", value: "200")
+        ]
+        guard let url = comps?.url else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, _) = try await URLSession.shared.data(for: req)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([Department].self, from: data)) ?? []
+    }
+}
+
+// MARK: - Admin Search View
+
+struct AdminSearchView: View {
+    @EnvironmentObject var auth: AuthService
+    @StateObject private var searchVM = AdminSearchViewModel()
+
+    @State private var searchText = ""
+    @AppStorage("adminRecentSearches") private var recentSearchesData: Data = Data()
+
+    private let accentColor: Color = .red
+
+    private var query: String { searchText.trimmingCharacters(in: .whitespaces).lowercased() }
+
+    // MARK: Scoring
+
+    private func score(_ target: String) -> Int {
+        let t = target.lowercased()
+        let q = query
+        guard !q.isEmpty, !t.isEmpty else { return 0 }
+        if t == q { return 6 }
+        if t.hasPrefix(q) { return 4 }
+        if t.contains(q) { return 3 }
+        if q.count >= 3 && t.split(separator: " ").contains(where: { $0.hasPrefix(q) }) { return 2 }
+        return 0
+    }
+
+    private struct Hit<T>: Identifiable {
+        let id = UUID(); let item: T; let rank: Int
+    }
+
+    // MARK: Results — all sourced from searchVM (fetched directly from Supabase)
+
+    private var patients: [Hit<SupabaseProfileRecord>] {
+        guard !query.isEmpty else { return [] }
+        return searchVM.patients.compactMap {
+            let r = score($0.fullName ?? "") * 3 + score($0.email ?? "")
+            return r > 0 ? Hit(item: $0, rank: r) : nil
+        }.sorted { $0.rank > $1.rank }
+    }
+
+    private var doctors: [Hit<SupabaseProfileRecord>] {
+        guard !query.isEmpty else { return [] }
+        return searchVM.doctors.compactMap {
+            let r = score($0.fullName ?? "") * 3 + score($0.email ?? "")
+            return r > 0 ? Hit(item: $0, rank: r) : nil
+        }.sorted { $0.rank > $1.rank }
+    }
+
+    private var nurses: [Hit<SupabaseProfileRecord>] {
+        guard !query.isEmpty else { return [] }
+        return searchVM.nurses.compactMap {
+            let r = score($0.fullName ?? "") * 3 + score($0.email ?? "")
+            return r > 0 ? Hit(item: $0, rank: r) : nil
+        }.sorted { $0.rank > $1.rank }
+    }
+
+    private var labStaff: [Hit<SupabaseProfileRecord>] {
+        guard !query.isEmpty else { return [] }
+        return searchVM.labStaff.compactMap {
+            let r = score($0.fullName ?? "") * 3 + score($0.email ?? "")
+            return r > 0 ? Hit(item: $0, rank: r) : nil
+        }.sorted { $0.rank > $1.rank }
+    }
+
+    private var pharmacyStaff: [Hit<SupabaseProfileRecord>] {
+        guard !query.isEmpty else { return [] }
+        return searchVM.pharmacyStaff.compactMap {
+            let r = score($0.fullName ?? "") * 3 + score($0.email ?? "")
+            return r > 0 ? Hit(item: $0, rank: r) : nil
+        }.sorted { $0.rank > $1.rank }
+    }
+
+    private var departments: [Hit<Department>] {
+        guard !query.isEmpty else { return [] }
+        return searchVM.departments.compactMap {
+            let r = score($0.name) * 3 + score($0.description ?? "") * 2 +
+                    $0.symptomKeywords.map { score($0) }.reduce(0, +)
+            return r > 0 ? Hit(item: $0, rank: r) : nil
+        }.sorted { $0.rank > $1.rank }
+    }
+
+    private var hasAnyResults: Bool {
+        !patients.isEmpty || !doctors.isEmpty || !nurses.isEmpty ||
+        !labStaff.isEmpty || !pharmacyStaff.isEmpty || !departments.isEmpty
+    }
+
+    // MARK: Recent Searches
+
+    private var recentSearches: [String] {
+        (try? JSONDecoder().decode([String].self, from: recentSearchesData)) ?? []
+    }
+
+    private func saveSearch(_ term: String) {
+        let t = term.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty else { return }
+        var list = recentSearches.filter { $0.lowercased() != t.lowercased() }
+        list.insert(t, at: 0)
+        recentSearchesData = (try? JSONEncoder().encode(Array(list.prefix(6)))) ?? Data()
+    }
+
+    // MARK: Body
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    if searchVM.isLoading && searchVM.profiles.isEmpty {
+                        ProgressView("Loading…")
+                            .padding(.top, 60)
+                    } else if query.isEmpty {
+                        emptyState
+                    } else if !hasAnyResults {
+                        noResults
+                    } else {
+                        resultsContent
+                    }
+                    Spacer(minLength: 40)
+                }
+                .padding(.top, 10)
+            }
+            .background {
+                RadialGradient(
+                    colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
+                    center: .top, startRadius: 10, endRadius: 1000
+                )
+                .ignoresSafeArea()
+            }
+            .navigationTitle("Search")
+            .searchable(text: $searchText, prompt: "Patients, doctors, staff, departments…")
+            .onSubmit(of: .search) { saveSearch(searchText) }
+            .task {
+                await searchVM.load(token: auth.currentAccessToken ?? "")
+            }
+        }
+    }
+
+    // MARK: Empty / No Results
+
+    @ViewBuilder
+    private var emptyState: some View {
+        VStack(spacing: 20) {
+            // Suggestion chips
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Browse by category")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 20)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(["Patients", "Doctors", "Nurses", "Cardiology", "Pending bills", "Low stock"], id: \.self) { chip in
+                            Button { searchText = chip } label: {
+                                Text(chip)
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 14).padding(.vertical, 8)
+                                    .foregroundStyle(accentColor)
+                                    .background(Capsule().fill(accentColor.opacity(0.08)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+            }
+
+            // Recent searches
+            if !recentSearches.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeader(title: "Recent", icon: "clock.fill")
+                        .padding(.horizontal, 20)
+                    ForEach(recentSearches, id: \.self) { term in
+                        Button { searchText = term } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "clock").foregroundStyle(.secondary).font(.subheadline)
+                                Text(term).font(.subheadline).foregroundStyle(.primary)
+                                Spacer()
+                                Image(systemName: "arrow.up.left").foregroundStyle(.tertiary).font(.caption)
+                            }
+                            .padding(.horizontal, 20).padding(.vertical, 10)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var noResults: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "magnifyingglass").font(.system(size: 40)).foregroundStyle(.secondary)
+            Text("No results for \"\(searchText)\"").font(.headline)
+            Text("Try a different term — patient name, doctor, department, or bill ID.")
+                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .padding(.horizontal, 40)
+        }
+        .padding(.top, 60)
+    }
+
+    // MARK: Results
+
+    @ViewBuilder
+    private var resultsContent: some View {
+        if !patients.isEmpty {
+            resultSection(title: "Patients", icon: "person.2.fill", color: .blue) {
+                ForEach(patients.prefix(5)) { hit in
+                    let name = hit.item.fullName ?? hit.item.email ?? "Unknown"
+                    adminResultRow(
+                        initials: initials(for: name), name: name,
+                        subtitle: hit.item.email ?? "", color: .blue
+                    )
+                }
+            }
+        }
+        if !doctors.isEmpty {
+            resultSection(title: "Doctors", icon: "stethoscope", color: .teal) {
+                ForEach(doctors.prefix(5)) { hit in
+                    let name = hit.item.fullName ?? hit.item.email ?? "Unknown"
+                    adminResultRow(
+                        initials: initials(for: name), name: "Dr. \(name)",
+                        subtitle: hit.item.email ?? "", color: .teal
+                    )
+                }
+            }
+        }
+        if !nurses.isEmpty {
+            resultSection(title: "Nurses", icon: "cross.case.fill", color: .blue) {
+                ForEach(nurses.prefix(5)) { hit in
+                    let name = hit.item.fullName ?? hit.item.email ?? "Unknown"
+                    adminResultRow(
+                        initials: initials(for: name), name: name,
+                        subtitle: hit.item.email ?? "", color: .blue
+                    )
+                }
+            }
+        }
+        if !labStaff.isEmpty {
+            resultSection(title: "Lab Staff", icon: "testtube.2", color: .orange) {
+                ForEach(labStaff.prefix(5)) { hit in
+                    let name = hit.item.fullName ?? hit.item.email ?? "Unknown"
+                    adminResultRow(
+                        initials: initials(for: name), name: name,
+                        subtitle: hit.item.email ?? "", color: .orange
+                    )
+                }
+            }
+        }
+        if !pharmacyStaff.isEmpty {
+            resultSection(title: "Pharmacy Staff", icon: "pills.fill", color: .indigo) {
+                ForEach(pharmacyStaff.prefix(5)) { hit in
+                    let name = hit.item.fullName ?? hit.item.email ?? "Unknown"
+                    adminResultRow(
+                        initials: initials(for: name), name: name,
+                        subtitle: hit.item.email ?? "", color: .indigo
+                    )
+                }
+            }
+        }
+        if !departments.isEmpty {
+            resultSection(title: "Departments", icon: "building.2.fill", color: .purple) {
+                ForEach(departments.prefix(5)) { hit in
+                    adminResultRow(
+                        icon: hit.item.departmentType == .medical ? "cross.case.fill" : "person.3.fill",
+                        name: hit.item.name,
+                        subtitle: hit.item.departmentType.displayName,
+                        color: .purple
+                    )
+                }
+            }
+        }
+    }
+
+    private func initials(for name: String) -> String {
+        let parts = name.split(separator: " ")
+        let first = parts.first?.prefix(1) ?? ""
+        let last = parts.count > 1 ? parts.last!.prefix(1) : ""
+        return "\(first)\(last)".uppercased()
+    }
+
+    // MARK: Helpers
+
+    @ViewBuilder
+    private func resultSection<Content: View>(title: String, icon: String, color: Color, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: title, icon: icon)
+                .padding(.horizontal, 20)
+            LazyVStack(spacing: 8) {
+                content()
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+
+    @ViewBuilder
+    private func adminResultRow(
+        initials: String? = nil,
+        icon: String? = nil,
+        name: String,
+        subtitle: String,
+        color: Color,
+        badge: String? = nil,
+        badgeColor: Color = .secondary
+    ) -> some View {
+        HStack(spacing: 12) {
+            if let initials {
+                ProfileAvatarView(initials: initials, size: 40, color: color)
+            } else if let icon {
+                ZStack {
+                    Circle().fill(color.opacity(0.12)).frame(width: 40, height: 40)
+                    Image(systemName: icon).font(.subheadline.bold()).foregroundStyle(color)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.subheadline.bold()).lineLimit(1)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            if let badge {
+                Text(badge)
+                    .font(.caption2.bold())
+                    .foregroundStyle(badgeColor)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(badgeColor.opacity(0.12)))
+            }
+        }
+        .padding(12)
+        .glassCard()
+    }
+
+}
+
+// MARK: - Admin Staff View (backwards compat)
 
 struct AdminStaffView: View {
     @EnvironmentObject var dataStore: HMSDataStore
@@ -208,7 +1026,6 @@ struct AdminStaffView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    // Doctors
                     SectionHeader(title: "Doctors (\(dataStore.doctors.count))", icon: "stethoscope")
                         .padding(.horizontal, 20)
                         .animateOnAppear(delay: 0)

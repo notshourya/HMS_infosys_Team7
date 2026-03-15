@@ -799,6 +799,79 @@ actor SupabaseAuthService {
 
         return merged
     }
+
+    /// Exchanges a PKCE auth code (from invite/reset deep link) for an access token.
+    func exchangePKCECode(_ code: String) async throws -> String {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            throw SupabaseAuthClientError.notConfigured
+        }
+        let endpoint = baseURL
+            .appendingPathComponent("auth")
+            .appendingPathComponent("v1")
+            .appendingPathComponent("token")
+
+        var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "grant_type", value: "pkce")]
+        guard let url = components?.url else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(SupabaseConfig.anonKey)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONEncoder().encode(["auth_code": code, "code_verifier": ""])
+
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw SupabaseAuthClientError.network(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = (try? JSONDecoder().decode(SupabaseErrorResponse.self, from: data).errorDescription)
+                ?? "PKCE exchange failed (HTTP \(http.statusCode))"
+            throw SupabaseAuthClientError.network(msg)
+        }
+
+        struct TokenResp: Decodable { let access_token: String }
+        let decoded = try JSONDecoder().decode(TokenResp.self, from: data)
+        return decoded.access_token
+    }
+
+    /// Updates the authenticated user's password. Used by the invite deep-link handler.
+    func updatePassword(accessToken: String, newPassword: String) async throws {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            throw SupabaseAuthClientError.notConfigured
+        }
+
+        let endpoint = baseURL
+            .appendingPathComponent("auth")
+            .appendingPathComponent("v1")
+            .appendingPathComponent("user")
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONEncoder().encode(["password": newPassword])
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? "<non-utf8>"
+            Logger.auth.error("[SupabaseAuthService] updatePassword failed HTTP \(http.statusCode, privacy: .public). body=\(body, privacy: .public)")
+            throw SupabaseAuthClientError.network("Failed to update password (HTTP \(http.statusCode)).")
+        }
+    }
 }
 
 private struct SignInPayload: Encodable {

@@ -13,6 +13,7 @@ struct DoctorDashboardView: View {
     @Binding var selectedTab: DoctorContentView.DoctorTab
 
     private let accentColor: Color = .teal
+    @EnvironmentObject var notifService: NotificationService
     @State private var showProfile = false
     @State private var loadErrorMessage: String?
 
@@ -116,10 +117,10 @@ struct DoctorDashboardView: View {
                                 selectedTab = .patients
                             }
                             quickAction(icon: "testtube.2", title: "Order Lab Test", color: .purple) {
-                                selectedTab = .appointments
+                                selectedTab = .schedule
                             }
                             quickAction(icon: "calendar.badge.clock", title: "My Schedule", color: .pink) {
-                                selectedTab = .appointments
+                                selectedTab = .schedule
                             }
                             quickAction(icon: "person.crop.rectangle.fill", title: "Patient Records", color: .blue) {
                                 selectedTab = .patients
@@ -145,17 +146,25 @@ struct DoctorDashboardView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showProfile = true
-                    } label: {
-                        ProfileAvatarView(
-                            initials: String(auth.currentUserName.prefix(2)).uppercased(),
-                            size: 32,
-                            color: accentColor
-                        )
+                    HStack(spacing: 14) {
+                        NotificationBellButton(accentColor: accentColor)
+                        Button {
+                            showProfile = true
+                        } label: {
+                            ProfileAvatarView(
+                                initials: String(auth.currentUserName.prefix(2)).uppercased(),
+                                size: 32,
+                                color: accentColor
+                            )
+                        }
+                        .accessibilityLabel("Profile")
                     }
-                    .accessibilityLabel("Profile")
                 }
+            }
+            .task(id: auth.currentUserId, priority: .background) {
+                guard let userId = auth.currentUserId,
+                      let token = auth.currentAccessToken else { return }
+                await notifService.load(userId: userId, accessToken: token)
             }
             .sheet(isPresented: $showProfile) {
                 DoctorProfileSheet()
@@ -275,4 +284,5 @@ struct DoctorDashboardView: View {
     DoctorDashboardView(selectedTab: .constant(.dashboard))
         .environmentObject(AuthService())
         .environmentObject(HMSDataStore())
+        .environmentObject(NotificationService())
 }

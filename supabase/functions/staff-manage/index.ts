@@ -85,20 +85,52 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "missing_user_id" }, { status: 400 });
     }
 
+    // Determine role so we can delete from the correct role table
+    const { data: profileData } = await admin
+      .from("profiles")
+      .select("role")
+      .eq("id", userId)
+      .maybeSingle();
+
+    const role = profileData?.role as string | undefined;
+
+    // Delete from role-specific account table
+    if (role === "doctor") {
+      await admin.from("doctor_accounts").delete().eq("user_id", userId);
+    } else if (role === "nurse") {
+      await admin.from("nurse_accounts").delete().eq("user_id", userId);
+    } else if (role === "lab_staff") {
+      await admin.from("lab_accounts").delete().eq("user_id", userId);
+    } else if (role === "pharmacy_staff") {
+      await admin.from("pharmacy_accounts").delete().eq("user_id", userId);
+    } else if (role === "admin") {
+      await admin.from("admin_accounts").delete().eq("user_id", userId);
+    }
+
+    // Delete shared tables
+    await admin.from("staff_accounts").delete().eq("user_id", userId);
+    await admin.from("user_role_assignments").delete().eq("user_id", userId);
+    await admin.from("staff_invites").delete().eq("email",
+      (await admin.from("profiles").select("email").eq("id", userId).maybeSingle()).data?.email ?? ""
+    );
+
+    // Delete profile row
     const { error: profileError } = await admin
       .from("profiles")
-      .update({ is_active: false })
+      .delete()
       .eq("id", userId);
 
     if (profileError) {
-      console.error("[staff-manage/remove] profile update failed:", profileError);
-      return jsonResponse({ error: "profile_update_failed" }, { status: 500 });
+      console.error("[staff-manage/remove] profile delete failed:", profileError);
+      return jsonResponse({ error: "profile_delete_failed" }, { status: 500 });
     }
 
-    await admin
-      .from("user_role_assignments")
-      .update({ is_active: false })
-      .eq("user_id", userId);
+    // Delete the auth user — this is the source of truth
+    const { error: authError } = await admin.auth.admin.deleteUser(userId);
+    if (authError) {
+      console.error("[staff-manage/remove] auth user delete failed:", authError);
+      return jsonResponse({ error: "auth_delete_failed" }, { status: 500 });
+    }
 
     return jsonResponse({ success: true });
   }

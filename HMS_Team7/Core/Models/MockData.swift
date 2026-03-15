@@ -24,11 +24,11 @@ extension Department {
 
 extension HMSDoctor {
     static let sampleDoctors: [HMSDoctor] = [
-        HMSDoctor(id: UUID(), name: "Sarah Chen", departmentId: Department.sampleDepartments[0].id, designation: "MD, FACP", registrationNumber: "MCI-42857", tags: ["General Medicine", "Internal Medicine"], availabilitySchedule: nil, isActive: true),
-        HMSDoctor(id: UUID(), name: "James Wilson", departmentId: Department.sampleDepartments[1].id, designation: "MD, FACC", registrationNumber: "MCI-31492", tags: ["Cardiology", "Interventional"], availabilitySchedule: nil, isActive: true),
-        HMSDoctor(id: UUID(), name: "Priya Patel", departmentId: Department.sampleDepartments[2].id, designation: "MBBS, MS Ortho", registrationNumber: "MCI-56381", tags: ["Orthopedics", "Sports Medicine"], availabilitySchedule: nil, isActive: true),
-        HMSDoctor(id: UUID(), name: "Michael Brooks", departmentId: Department.sampleDepartments[3].id, designation: "MD, PhD", registrationNumber: "MCI-78264", tags: ["Neurology", "Movement Disorders"], availabilitySchedule: nil, isActive: true),
-        HMSDoctor(id: UUID(), name: "Aisha Rahman", departmentId: Department.sampleDepartments[4].id, designation: "MD, FAAD", registrationNumber: "MCI-63019", tags: ["Dermatology", "Cosmetic"], availabilitySchedule: nil, isActive: true),
+        HMSDoctor(id: UUID(), name: "Sarah Chen", departmentId: Department.sampleDepartments[0].id, designation: "MD, FACP", registrationNumber: "MCI-42857", tags: ["General Medicine", "Internal Medicine"], availabilitySchedule: nil, isActive: true, weeklyMinHours: 40),
+        HMSDoctor(id: UUID(), name: "James Wilson", departmentId: Department.sampleDepartments[1].id, designation: "MD, FACC", registrationNumber: "MCI-31492", tags: ["Cardiology", "Interventional"], availabilitySchedule: nil, isActive: true, weeklyMinHours: 40),
+        HMSDoctor(id: UUID(), name: "Priya Patel", departmentId: Department.sampleDepartments[2].id, designation: "MBBS, MS Ortho", registrationNumber: "MCI-56381", tags: ["Orthopedics", "Sports Medicine"], availabilitySchedule: nil, isActive: true, weeklyMinHours: 40),
+        HMSDoctor(id: UUID(), name: "Michael Brooks", departmentId: Department.sampleDepartments[3].id, designation: "MD, PhD", registrationNumber: "MCI-78264", tags: ["Neurology", "Movement Disorders"], availabilitySchedule: nil, isActive: true, weeklyMinHours: 40),
+        HMSDoctor(id: UUID(), name: "Aisha Rahman", departmentId: Department.sampleDepartments[4].id, designation: "MD, FAAD", registrationNumber: "MCI-63019", tags: ["Dermatology", "Cosmetic"], availabilitySchedule: nil, isActive: true, weeklyMinHours: 40),
     ]
 }
 
@@ -103,7 +103,7 @@ extension HMSAppointment {
                 scheduledDate: calendar.date(byAdding: .day, value: 1, to: now)!,
                 timeSlot: "10:00 AM", status: .confirmed,
                 declineReason: nil, followUpReason: nil, parentAppointmentId: nil,
-                createdAt: now, updatedAt: now
+                isFollowUp: false, createdAt: now, updatedAt: now
             ),
             HMSAppointment(
                 id: UUID(), patientId: patient.id, doctorId: doctors[1].id,
@@ -111,7 +111,7 @@ extension HMSAppointment {
                 scheduledDate: calendar.date(byAdding: .day, value: 3, to: now)!,
                 timeSlot: "2:30 PM", status: .pending,
                 declineReason: nil, followUpReason: nil, parentAppointmentId: nil,
-                createdAt: now, updatedAt: now
+                isFollowUp: false, createdAt: now, updatedAt: now
             ),
             HMSAppointment(
                 id: UUID(), patientId: patient.id, doctorId: doctors[3].id,
@@ -119,7 +119,7 @@ extension HMSAppointment {
                 scheduledDate: calendar.date(byAdding: .day, value: -2, to: now)!,
                 timeSlot: "11:00 AM", status: .completed,
                 declineReason: nil, followUpReason: nil, parentAppointmentId: nil,
-                createdAt: now, updatedAt: now
+                isFollowUp: false, createdAt: now, updatedAt: now
             ),
         ]
     }

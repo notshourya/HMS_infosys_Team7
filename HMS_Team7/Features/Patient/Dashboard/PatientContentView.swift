@@ -12,6 +12,7 @@ struct PatientContentView: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
 
+    @StateObject private var notifService = NotificationService()
     @State private var selectedTab: PatientTab = .dashboard
 
     enum PatientTab: String, CaseIterable {
@@ -56,6 +57,7 @@ struct PatientContentView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tint(.blue)
+        .environmentObject(notifService)
     }
 }
 

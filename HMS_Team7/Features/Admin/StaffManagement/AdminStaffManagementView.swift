@@ -1,8 +1,9 @@
 //
 //  AdminStaffManagementView.swift
-//  HMS
+//  HMS_Team7
 //
-//  Hospital Management System — Admin Staff Management
+//  Unified Staff & Department management for admin.
+//  Departments → staff per department → staff detail.
 //
 
 import SwiftUI
@@ -21,6 +22,7 @@ struct StaffRow: Identifiable {
     var departmentId: UUID?
     var designation: String?
     var licenseNo: String?
+    var specialization: String?
 
     var initials: String {
         let parts = fullName.split(separator: " ")
@@ -56,7 +58,7 @@ struct StaffProvisionPayload {
 }
 
 enum ProvisionResult {
-    case success(employeeCode: String, emailSent: Bool)
+    case success(employeeCode: String, emailSent: Bool, inviteLink: String)
     case failure(String)
 }
 
@@ -65,6 +67,13 @@ struct BulkProvisionResult {
     struct FailedItem { let email: String; let reason: String }
     let succeeded: [SucceededItem]
     let failed: [FailedItem]
+}
+
+struct DepartmentDraft {
+    var name: String
+    var description: String
+    var departmentType: DepartmentType
+    var symptomKeywords: [String]
 }
 
 // MARK: - View Model
@@ -93,7 +102,6 @@ class StaffManagementViewModel: ObservableObject {
 
     func reload() async {
         guard !accessToken.isEmpty else { return }
-        // Refresh token before reloading to avoid stale JWT
         await authService?.refreshSession()
         if let fresh = authService?.currentAccessToken { self.accessToken = fresh }
         await load(accessToken: accessToken)
@@ -103,7 +111,6 @@ class StaffManagementViewModel: ObservableObject {
         self.accessToken = token
     }
 
-    /// Returns a fresh access token, refreshing the session if needed.
     private func freshToken() async -> String {
         await authService?.refreshSession()
         if let fresh = authService?.currentAccessToken, !fresh.isEmpty {
@@ -131,10 +138,14 @@ class StaffManagementViewModel: ObservableObject {
             let designation: String?
             let license_no: String?
         }
-        // Role-specific tables just need user_id + department_id override
         struct RoleDeptRow: Decodable {
             let user_id: UUID
             let department_id: UUID?
+        }
+        struct DoctorAccountRow: Decodable {
+            let user_id: UUID
+            let department_id: UUID?
+            let specialization: String?
         }
 
         func makeReq(_ path: String, queryItems: [URLQueryItem]) -> URLRequest {
@@ -155,15 +166,14 @@ class StaffManagementViewModel: ObservableObject {
         let saReq = makeReq("rest/v1/staff_accounts", queryItems: [
             URLQueryItem(name: "select", value: "user_id,employee_code,department_id,designation,license_no"),
         ])
-        // Fetch department_id from each role-specific table (authoritative after refactor)
-        let drReq  = makeReq("rest/v1/doctor_accounts",   queryItems: [URLQueryItem(name: "select", value: "user_id,department_id")])
+        let drReq  = makeReq("rest/v1/doctor_accounts",   queryItems: [URLQueryItem(name: "select", value: "user_id,department_id,specialization")])
         let nrReq  = makeReq("rest/v1/nurse_accounts",    queryItems: [URLQueryItem(name: "select", value: "user_id,department_id")])
         let lrReq  = makeReq("rest/v1/lab_accounts",      queryItems: [URLQueryItem(name: "select", value: "user_id,department_id")])
         let prReq  = makeReq("rest/v1/pharmacy_accounts", queryItems: [URLQueryItem(name: "select", value: "user_id,department_id")])
 
         async let profilesFetch       = URLSession.shared.data(for: pReq)
         async let staffAccountsFetch  = URLSession.shared.data(for: saReq)
-        async let doctorDeptFetch     = URLSession.shared.data(for: drReq)
+        async let doctorFetch         = URLSession.shared.data(for: drReq)
         async let nurseDeptFetch      = URLSession.shared.data(for: nrReq)
         async let labDeptFetch        = URLSession.shared.data(for: lrReq)
         async let pharmDeptFetch      = URLSession.shared.data(for: prReq)
@@ -171,16 +181,17 @@ class StaffManagementViewModel: ObservableObject {
         let profiles: [ProfileRow]
         if let (pData, _) = try? await profilesFetch {
             profiles = (try? JSONDecoder().decode([ProfileRow].self, from: pData)) ?? []
-        } else {
-            profiles = []
-        }
+        } else { profiles = [] }
 
         let staffAccounts: [StaffAccountRow]
         if let (saData, _) = try? await staffAccountsFetch {
             staffAccounts = (try? JSONDecoder().decode([StaffAccountRow].self, from: saData)) ?? []
-        } else {
-            staffAccounts = []
-        }
+        } else { staffAccounts = [] }
+
+        let doctorRows: [DoctorAccountRow]
+        if let (data, _) = try? await doctorFetch {
+            doctorRows = (try? JSONDecoder().decode([DoctorAccountRow].self, from: data)) ?? []
+        } else { doctorRows = [] }
 
         func deptMap(_ fetch: (Data, URLResponse)?) -> [UUID: UUID?] {
             guard let (data, _) = fetch,
@@ -188,7 +199,8 @@ class StaffManagementViewModel: ObservableObject {
             return Dictionary(uniqueKeysWithValues: rows.map { ($0.user_id, $0.department_id) })
         }
 
-        let doctorDepts  = deptMap(try? await doctorDeptFetch)
+        let doctorDepts = Dictionary(uniqueKeysWithValues: doctorRows.map { ($0.user_id, $0.department_id) })
+        let doctorSpec  = Dictionary(uniqueKeysWithValues: doctorRows.map { ($0.user_id, $0.specialization) })
         let nurseDepts   = deptMap(try? await nurseDeptFetch)
         let labDepts     = deptMap(try? await labDeptFetch)
         let pharmDepts   = deptMap(try? await pharmDeptFetch)
@@ -199,8 +211,6 @@ class StaffManagementViewModel: ObservableObject {
             guard let role = UserRole(rawValue: row.role), role != .patient, role != .admin else { return nil }
             let account = saMap[row.id]
 
-            // Prefer role-specific table for department_id (authoritative after entity refactor).
-            // Fall back to staff_accounts for backward compatibility.
             let roleDeptId: UUID?
             switch role {
             case .doctor:         roleDeptId = doctorDepts[row.id] ?? account?.department_id
@@ -219,7 +229,8 @@ class StaffManagementViewModel: ObservableObject {
                 employeeCode: account?.employee_code,
                 departmentId: roleDeptId,
                 designation: account?.designation,
-                licenseNo: account?.license_no
+                licenseNo: account?.license_no,
+                specialization: role == .doctor ? (doctorSpec[row.id] ?? nil) : nil
             )
         }
     }
@@ -260,6 +271,78 @@ class StaffManagementViewModel: ObservableObject {
         }
     }
 
+    // MARK: Update Department
+
+    func updateDepartment(id: UUID, draft: DepartmentDraft) async -> String? {
+        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return "Department name is required." }
+        guard let base = SupabaseConfig.url else { return "Not configured" }
+        let token = await freshToken()
+
+        var comps = URLComponents(
+            url: base.appendingPathComponent("rest/v1/departments"),
+            resolvingAgainstBaseURL: false
+        )!
+        comps.queryItems = [URLQueryItem(name: "id", value: "eq.\(id.uuidString.lowercased())")]
+        var req = URLRequest(url: comps.url!)
+        req.httpMethod = "PATCH"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("return=representation", forHTTPHeaderField: "Prefer")
+
+        let trimmedDesc = draft.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        var body: [String: Any] = [
+            "name": name,
+            "department_type": draft.departmentType.rawValue,
+            "symptom_keywords": draft.symptomKeywords,
+            "updated_at": ISO8601DateFormatter().string(from: Date()),
+        ]
+        if !trimmedDesc.isEmpty { body["description"] = trimmedDesc } else { body["description"] = NSNull() }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        guard let (_, resp) = try? await URLSession.shared.data(for: req) else { return "Network error" }
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(status) else { return "Server error (\(status))" }
+
+        if let idx = departments.firstIndex(where: { $0.id == id }) {
+            departments[idx].name = name
+            departments[idx].description = trimmedDesc.isEmpty ? nil : trimmedDesc
+            departments[idx].departmentType = draft.departmentType
+            departments[idx].symptomKeywords = draft.symptomKeywords
+        }
+        return nil
+    }
+
+    // MARK: Create Department
+
+    func createDepartment(draft: DepartmentDraft) async -> String? {
+        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return "Department name is required." }
+        let trimmedDesc = draft.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let now = Date()
+        var department = Department(
+            id: UUID(),
+            name: name,
+            description: trimmedDesc.isEmpty ? nil : trimmedDesc,
+            departmentType: draft.departmentType,
+            isActive: true,
+            symptomKeywords: draft.symptomKeywords,
+            createdAt: now,
+            updatedAt: now
+        )
+        let token = await freshToken()
+        do {
+            department = try await SupabaseAuthService.shared.createDepartment(accessToken: token, department: department)
+            departments.append(department)
+            departments.sort { $0.name < $1.name }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     // MARK: Provision Single
 
     func provision(_ payload: StaffProvisionPayload) async -> ProvisionResult {
@@ -275,7 +358,7 @@ class StaffManagementViewModel: ObservableObject {
         guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return .failure("Network error") }
         let http = resp as? HTTPURLResponse
         struct Resp: Decodable {
-            struct S: Decodable { let email: String; let employee_code: String; let email_sent: Bool? }
+            struct S: Decodable { let employee_code: String; let email_sent: Bool?; let invite_link: String? }
             struct F: Decodable { let email: String; let reason: String }
             let succeeded: [S]?
             let failed: [F]?
@@ -283,7 +366,9 @@ class StaffManagementViewModel: ObservableObject {
         }
         if let r = try? JSONDecoder().decode(Resp.self, from: data) {
             if let e = r.error { return .failure(humanizeServerError(e, status: http?.statusCode)) }
-            if let s = r.succeeded?.first { return .success(employeeCode: s.employee_code, emailSent: s.email_sent ?? false) }
+            if let s = r.succeeded?.first {
+                return .success(employeeCode: s.employee_code, emailSent: s.email_sent ?? false, inviteLink: s.invite_link ?? "")
+            }
             if let f = r.failed?.first { return .failure(humanizeReason(f.reason)) }
         }
         return .failure("Server error (HTTP \(http?.statusCode ?? 0))")
@@ -335,7 +420,7 @@ class StaffManagementViewModel: ObservableObject {
         return BulkProvisionResult(succeeded: [], failed: [])
     }
 
-    // MARK: Remove Staff (deactivate)
+    // MARK: Remove Staff
 
     func removeStaff(id: UUID) async -> String? {
         guard let base = SupabaseConfig.url else { return "Not configured" }
@@ -350,9 +435,7 @@ class StaffManagementViewModel: ObservableObject {
             "action": "remove",
             "user_id": id.uuidString.lowercased()
         ])
-        guard let (data, resp) = try? await URLSession.shared.data(for: req) else {
-            return "Network error"
-        }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return "Network error" }
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if !(200...299).contains(status) {
             struct Err: Decodable { let error: String? }
@@ -388,9 +471,7 @@ class StaffManagementViewModel: ObservableObject {
 
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
 
-        guard let (data, resp) = try? await URLSession.shared.data(for: req) else {
-            return "Network error"
-        }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return "Network error" }
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if !(200...299).contains(status) {
             struct Err: Decodable { let error: String? }
@@ -398,7 +479,6 @@ class StaffManagementViewModel: ObservableObject {
             return msg
         }
 
-        // Optimistic local update
         if let idx = staff.firstIndex(where: { $0.id == id }) {
             staff[idx] = StaffRow(
                 id: id,
@@ -409,15 +489,18 @@ class StaffManagementViewModel: ObservableObject {
                 employeeCode: staff[idx].employeeCode,
                 departmentId: departmentId,
                 designation: designation.isEmpty ? nil : designation,
-                licenseNo: licenseNo.isEmpty ? nil : licenseNo
+                licenseNo: licenseNo.isEmpty ? nil : licenseNo,
+                specialization: specialization.isEmpty ? nil : specialization
             )
         }
         return nil
     }
 
+    // MARK: - Helpers
+
     private func humanizeServerError(_ error: String, status: Int?) -> String {
         switch error {
-        case "forbidden": return "Access denied. Your account may not have admin privileges in the system."
+        case "forbidden": return "Access denied. Your account may not have admin privileges."
         case "unauthorized", "missing_authorization": return "Session expired. Please sign out and sign in again."
         case "server_not_configured": return "Server configuration error. Contact support."
         case "invalid_json": return "Invalid request format."
@@ -436,111 +519,370 @@ class StaffManagementViewModel: ObservableObject {
         case "profile_upsert_failed": return "Profile creation failed"
         case "staff_account_upsert_failed": return "Staff account creation failed"
         case "role_assignment_upsert_failed": return "Role assignment failed"
-        default: return reason.replacingOccurrences(of: "_", with: " ").capitalized
+        default:
+            if reason.hasPrefix("invite_failed:") {
+                return reason.replacingOccurrences(of: "invite_failed: ", with: "Invite error: ")
+            }
+            return reason.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }
 }
 
-// MARK: - Main View
+// MARK: - Main View (Departments)
 
 struct AdminStaffManagementView: View {
     @EnvironmentObject var auth: AuthService
 
     @StateObject private var vm = StaffManagementViewModel()
     @State private var searchText = ""
-    @State private var selectedRole: UserRole? = nil
+    @State private var selectedType: DepartmentType = .medical
+    @State private var showAddDepartment = false
     @State private var showAddStaff = false
     @State private var showCSVUpload = false
-    @State private var staffToEdit: StaffRow? = nil
-    @State private var staffToRemove: StaffRow? = nil
-    @State private var removeError: String? = nil
 
     private let accentColor: Color = .red
-    private let staffRoles: [UserRole] = [.doctor, .nurse, .labStaff, .pharmacyStaff, .admin]
 
-    private var filteredStaff: [StaffRow] {
-        var list = vm.staff
-        if let role = selectedRole { list = list.filter { $0.role == role } }
+    private var filteredDepartments: [Department] {
+        var list = vm.departments.filter { $0.departmentType == selectedType && $0.isActive }
         if !searchText.isEmpty {
-            list = list.filter {
-                $0.fullName.localizedCaseInsensitiveContains(searchText) ||
-                $0.email.localizedCaseInsensitiveContains(searchText) ||
-                ($0.employeeCode?.localizedCaseInsensitiveContains(searchText) ?? false)
-            }
+            list = list.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
         }
-        return list
+        return list.sorted { $0.name < $1.name }
     }
 
-    private func count(for role: UserRole) -> Int {
-        vm.staff.filter { $0.role == role }.count
+    private func staffCount(for dept: Department) -> Int {
+        vm.staff.filter { $0.departmentId == dept.id }.count
+    }
+
+    private var totalDoctors: Int { vm.staff.filter { $0.role == .doctor }.count }
+    private var totalNurses: Int { vm.staff.filter { $0.role == .nurse }.count }
+    private var totalOther: Int { vm.staff.filter { $0.role != .doctor && $0.role != .nurse }.count }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 12) {
+                    Picker("Type", selection: $selectedType) {
+                        Text("Medical").tag(DepartmentType.medical)
+                        Text("Rest").tag(DepartmentType.staff)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 6)
+
+                    // Stats strip
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            StaffStatPill(icon: "person.3.fill", label: "Total Staff", value: vm.staff.count, color: accentColor)
+                            StaffStatPill(icon: "stethoscope", label: "Doctors", value: totalDoctors, color: .teal)
+                            StaffStatPill(icon: "cross.case.fill", label: "Nurses", value: totalNurses, color: .blue)
+                            StaffStatPill(icon: "flask.fill", label: "Other", value: totalOther, color: .orange)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 4)
+                    }
+
+                    if vm.isLoading {
+                        ProgressView().padding(.top, 60)
+                    } else if filteredDepartments.isEmpty {
+                        EmptyStateView(
+                            icon: "building.2.crop.circle",
+                            title: "No Departments",
+                            message: searchText.isEmpty
+                                ? "Add a department using the + menu."
+                                : "No departments match '\(searchText)'."
+                        )
+                        .padding(.top, 20)
+                    } else {
+                        ForEach(Array(filteredDepartments.enumerated()), id: \.element.id) { index, dept in
+                            NavigationLink {
+                                DepartmentStaffView(department: dept, vm: vm)
+                            } label: {
+                                DepartmentCard(
+                                    dept: dept,
+                                    staffCount: staffCount(for: dept)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .animateOnAppear(delay: Double(index) * 0.05)
+                        }
+                    }
+
+                    Spacer(minLength: 40)
+                }
+            }
+            .background {
+                RadialGradient(
+                    colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
+                    center: .top, startRadius: 10, endRadius: 1000
+                )
+                .ignoresSafeArea()
+            }
+            .navigationTitle("Staff Management")
+            .searchable(text: $searchText, prompt: "Search departments")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { showAddDepartment = true } label: {
+                            Label("Add Department", systemImage: "building.2.fill")
+                        }
+                        Button { showAddStaff = true } label: {
+                            Label("Add Staff", systemImage: "person.badge.plus")
+                        }
+                        Button { showCSVUpload = true } label: {
+                            Label("Upload CSV", systemImage: "doc.badge.plus")
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                            .foregroundStyle(accentColor.gradient)
+                    }
+                }
+            }
+            .sheet(isPresented: $showAddDepartment) {
+                AddDepartmentSheet(defaultType: selectedType, vm: vm)
+            }
+            .sheet(isPresented: $showAddStaff) {
+                AddStaffSheet(vm: vm) { Task { await vm.reload() } }
+            }
+            .sheet(isPresented: $showCSVUpload) {
+                CSVUploadSheet(vm: vm) { Task { await vm.reload() } }
+            }
+            .task {
+                vm.authService = auth
+                guard let token = auth.currentAccessToken else { return }
+                await vm.load(accessToken: token)
+            }
+            .onChange(of: auth.currentAccessToken) { _, newToken in
+                if let token = newToken { vm.updateToken(token) }
+            }
+            .refreshable { await vm.reload() }
+        }
+    }
+}
+
+// MARK: - Department Card
+
+private struct DepartmentCard: View {
+    let dept: Department
+    let staffCount: Int
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(Color.purple.opacity(0.12))
+                    .frame(width: 50, height: 50)
+                Image(systemName: dept.departmentType == .medical ? "cross.case.fill" : "person.3.fill")
+                    .font(.title3)
+                    .foregroundStyle(Color.purple.gradient)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(dept.name)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Text("\(staffCount) staff member\(staffCount == 1 ? "" : "s")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Image(systemName: "chevron.right")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(16)
+        .glassCard()
+        .padding(.horizontal, 20)
+    }
+}
+
+// MARK: - Staff Stat Pill
+
+private struct StaffStatPill: View {
+    let icon: String
+    let label: String
+    let value: Int
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.caption2.bold())
+                .foregroundStyle(color)
+            Text("\(value)")
+                .font(.caption.bold().monospacedDigit())
+                .foregroundStyle(.primary)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .glassEffect(in: .capsule)
+    }
+}
+
+// MARK: - Department Staff View
+
+struct DepartmentStaffView: View {
+    let department: Department
+    @ObservedObject var vm: StaffManagementViewModel
+    @State private var searchText = ""
+    @State private var showEditDepartment = false
+
+    private let accentColor: Color = .red
+
+    private var allDeptStaff: [StaffRow] { vm.staff.filter { $0.departmentId == department.id } }
+
+    private var departmentStaff: [StaffRow] {
+        guard !searchText.isEmpty else { return allDeptStaff }
+        return allDeptStaff.filter {
+            $0.fullName.localizedCaseInsensitiveContains(searchText) ||
+            $0.email.localizedCaseInsensitiveContains(searchText) ||
+            ($0.employeeCode?.localizedCaseInsensitiveContains(searchText) ?? false) ||
+            $0.role.displayName.localizedCaseInsensitiveContains(searchText)
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                if vm.isLoading {
+                    ProgressView().padding(.top, 60)
+                } else if departmentStaff.isEmpty {
+                    EmptyStateView(
+                        icon: "person.3.fill",
+                        title: "No Staff",
+                        message: searchText.isEmpty
+                            ? "No staff assigned to \(department.name)."
+                            : "No staff match '\(searchText)'."
+                    )
+                    .padding(.top, 20)
+                } else {
+                    LazyVStack(spacing: 10) {
+                        ForEach(Array(departmentStaff.enumerated()), id: \.element.id) { index, member in
+                            NavigationLink {
+                                StaffDetailView(staffId: member.id, vm: vm)
+                            } label: {
+                                StaffListCard(member: member)
+                            }
+                            .buttonStyle(.plain)
+                            .animateOnAppear(delay: Double(index) * 0.04)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                Spacer(minLength: 40)
+            }
+            .padding(.top, 10)
+        }
+        .background {
+            RadialGradient(
+                colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
+                center: .top, startRadius: 10, endRadius: 1000
+            )
+            .ignoresSafeArea()
+        }
+        .navigationTitle(department.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $searchText, prompt: "Search staff")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showEditDepartment = true
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .foregroundStyle(accentColor.gradient)
+                }
+            }
+        }
+        .sheet(isPresented: $showEditDepartment) {
+            // Use live dept from vm so changes are reflected immediately
+            let liveDept = vm.departments.first { $0.id == department.id } ?? department
+            EditDepartmentSheet(department: liveDept, vm: vm)
+        }
+    }
+}
+
+// MARK: - Edit Department Sheet
+
+private struct EditDepartmentSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let department: Department
+    @ObservedObject var vm: StaffManagementViewModel
+
+    @State private var name: String
+    @State private var description: String
+    @State private var keywords: String
+    @State private var departmentType: DepartmentType
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    private let accentColor: Color = .red
+
+    init(department: Department, vm: StaffManagementViewModel) {
+        self.department = department
+        self.vm = vm
+        _name = State(initialValue: department.name)
+        _description = State(initialValue: department.description ?? "")
+        _keywords = State(initialValue: department.symptomKeywords.joined(separator: ", "))
+        _departmentType = State(initialValue: department.departmentType)
+    }
+
+    private var isValid: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
-                    // Stats
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            DashboardStatPill(icon: "person.3.fill", label: "Total Staff", value: "\(vm.staff.count)", color: accentColor)
-                            DashboardStatPill(icon: "stethoscope", label: "Doctors", value: "\(count(for: .doctor))", color: .teal)
-                            DashboardStatPill(icon: "cross.vial.fill", label: "Nurses", value: "\(count(for: .nurse))", color: .mint)
-                            DashboardStatPill(icon: "flask.fill", label: "Lab", value: "\(count(for: .labStaff))", color: .orange)
-                            DashboardStatPill(icon: "cross.case.fill", label: "Pharmacy", value: "\(count(for: .pharmacyStaff))", color: .pink)
-                        }
-                        .padding(.horizontal, 20)
-                    }
-                    .animateOnAppear(delay: 0)
+                    VStack(spacing: 16) {
+                        FloatingTextField(icon: "building.2.fill", placeholder: "Department Name", text: $name, accentColor: accentColor)
+                        FloatingTextField(icon: "text.alignleft", placeholder: "Description (optional)", text: $description, accentColor: accentColor)
+                        FloatingTextField(icon: "tag.fill", placeholder: "Keywords (comma separated)", text: $keywords, accentColor: accentColor)
 
-                    // Role filter chips
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            roleChip(nil, label: "All")
-                            ForEach(staffRoles, id: \.self) { role in
-                                roleChip(role, label: role.displayName)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Department Type")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Picker("Type", selection: $departmentType) {
+                                Text("Medical").tag(DepartmentType.medical)
+                                Text("Rest").tag(DepartmentType.staff)
                             }
+                            .pickerStyle(.segmented)
                         }
-                        .padding(.horizontal, 20)
                     }
-                    .animateOnAppear(delay: 0.05)
+                    .padding(20)
+                    .glassCard()
+                    .padding(.horizontal, 20)
 
-                    // Content
-                    if vm.isLoading {
-                        ProgressView()
-                            .padding(.top, 60)
-                    } else if let err = vm.errorMessage {
-                        EmptyStateView(icon: "exclamationmark.triangle.fill", title: "Error", message: err)
-                            .padding(.top, 20)
-                    } else if filteredStaff.isEmpty {
-                        EmptyStateView(
-                            icon: "person.3.fill",
-                            title: "No Staff Found",
-                            message: searchText.isEmpty
-                                ? "Add staff using the + button or upload a CSV."
-                                : "No staff match '\(searchText)'."
-                        )
-                        .padding(.top, 20)
-                    } else {
-                        LazyVStack(spacing: 12) {
-                            ForEach(Array(filteredStaff.enumerated()), id: \.element.id) { index, member in
-                                staffCard(member)
-                                    .animateOnAppear(delay: 0.1 + Double(index) * 0.03)
-                                    .contextMenu {
-                                        Button {
-                                            staffToEdit = member
-                                        } label: {
-                                            Label("Edit", systemImage: "pencil")
-                                        }
-                                        Button(role: .destructive) {
-                                            staffToRemove = member
-                                        } label: {
-                                            Label("Remove", systemImage: "person.badge.minus")
-                                        }
-                                    }
-                            }
-                        }
-                        .padding(.horizontal, 20)
+                    if let err = errorMessage {
+                        ErrorTextView(message: err).padding(.horizontal, 20)
                     }
+
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        HStack(spacing: 10) {
+                            if isLoading {
+                                ProgressView().tint(.primary)
+                            } else {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(accentColor.gradient)
+                            }
+                            Text("Save Changes")
+                                .font(.headline.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .controlSize(.large)
+                    .buttonStyle(.glassProminent)
+                    .tint(accentColor)
+                    .padding(.horizontal, 20)
+                    .disabled(!isValid || isLoading)
 
                     Spacer(minLength: 40)
                 }
@@ -553,113 +895,65 @@ struct AdminStaffManagementView: View {
                 )
                 .ignoresSafeArea()
             }
-            .navigationTitle("Staff Management")
-            .searchable(text: $searchText, prompt: "Search by name, ID or email")
+            .navigationTitle("Edit Department")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button {
-                            showAddStaff = true
-                        } label: {
-                            Label("Add Staff", systemImage: "person.badge.plus")
-                        }
-                        Button {
-                            showCSVUpload = true
-                        } label: {
-                            Label("Upload CSV", systemImage: "doc.badge.plus")
-                        }
+                    Button {
+                        Task { await save() }
                     } label: {
-                        Image(systemName: "plus")
-                            .foregroundStyle(accentColor.gradient)
-                    }
-                }
-            }
-            .sheet(isPresented: $showAddStaff) {
-                AddStaffSheet(vm: vm) {
-                    Task { await vm.reload() }
-                }
-            }
-            .sheet(isPresented: $showCSVUpload) {
-                CSVUploadSheet(vm: vm) {
-                    Task { await vm.reload() }
-                }
-            }
-            .sheet(item: $staffToEdit) { member in
-                EditStaffSheet(vm: vm, member: member)
-            }
-            .alert("Remove Staff Member?", isPresented: Binding(
-                get: { staffToRemove != nil },
-                set: { if !$0 { staffToRemove = nil } }
-            )) {
-                Button("Cancel", role: .cancel) { staffToRemove = nil }
-                Button("Remove", role: .destructive) {
-                    guard let member = staffToRemove else { return }
-                    staffToRemove = nil
-                    Task {
-                        if let err = await vm.removeStaff(id: member.id) {
-                            removeError = err
+                        if isLoading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(accentColor.gradient)
+                                .font(.title3)
                         }
                     }
+                    .disabled(!isValid || isLoading)
                 }
-            } message: {
-                if let member = staffToRemove {
-                    Text("This will deactivate \(member.fullName)'s account. They will no longer be able to sign in.")
-                }
-            }
-            .alert("Remove Failed", isPresented: Binding(
-                get: { removeError != nil },
-                set: { if !$0 { removeError = nil } }
-            )) {
-                Button("OK", role: .cancel) { removeError = nil }
-            } message: {
-                Text(removeError ?? "")
-            }
-            .task {
-                vm.authService = auth
-                guard let token = auth.currentAccessToken else { return }
-                await vm.load(accessToken: token)
-            }
-            .onChange(of: auth.currentAccessToken) { _, newToken in
-                if let token = newToken { vm.updateToken(token) }
-            }
-            .refreshable {
-                await vm.reload()
             }
         }
     }
 
-    @ViewBuilder
-    private func roleChip(_ role: UserRole?, label: String) -> some View {
-        let selected = selectedRole == role
-        Button {
-            withAnimation(.spring(response: 0.3)) { selectedRole = role }
-        } label: {
-            Text(label)
-                .font(.caption.bold())
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .foregroundStyle(selected ? .white : .primary)
-                .background {
-                    if selected {
-                        Capsule().glassEffect(.clear.tint(accentColor), in: .capsule)
-                    } else {
-                        Capsule().glassEffect(in: .capsule)
-                    }
-                }
+    private func save() async {
+        errorMessage = nil
+        isLoading = true
+        let parsedKeywords = keywords
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        let draft = DepartmentDraft(
+            name: name,
+            description: description,
+            departmentType: departmentType,
+            symptomKeywords: Array(Set(parsedKeywords)).sorted()
+        )
+        if let err = await vm.updateDepartment(id: department.id, draft: draft) {
+            errorMessage = err
+        } else {
+            dismiss()
         }
-        .buttonStyle(.plain)
+        isLoading = false
     }
+}
 
-    @ViewBuilder
-    private func staffCard(_ member: StaffRow) -> some View {
-        let deptName = vm.departments.first { $0.id == member.departmentId }?.name
+// MARK: - Staff List Card
 
+private struct StaffListCard: View {
+    let member: StaffRow
+
+    var body: some View {
         HStack(spacing: 14) {
-            ProfileAvatarView(initials: member.initials, size: 50, color: member.role.color)
+            ProfileAvatarView(initials: member.initials, size: 46, color: member.role.color)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(member.fullName)
                     .font(.headline)
+                    .foregroundStyle(.primary)
 
                 HStack(spacing: 6) {
                     Label(member.role.displayName, systemImage: member.role.icon)
@@ -674,11 +968,7 @@ struct AdminStaffManagementView: View {
                     }
                 }
 
-                if let dept = deptName {
-                    Text(dept)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                } else if let desig = member.designation {
+                if let desig = member.designation, !desig.isEmpty {
                     Text(desig)
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
@@ -687,12 +977,348 @@ struct AdminStaffManagementView: View {
 
             Spacer()
 
-            Image(systemName: member.role.icon)
-                .font(.title3)
-                .foregroundStyle(member.role.color.opacity(0.3))
+            Image(systemName: "chevron.right")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
         }
         .padding(14)
         .glassCard()
+    }
+}
+
+// MARK: - Staff Detail View
+
+struct StaffDetailView: View {
+    let staffId: UUID
+    @ObservedObject var vm: StaffManagementViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showEdit = false
+    @State private var showDeleteConfirm = false
+    @State private var deleteError: String?
+    @State private var isDeleting = false
+    @State private var detailTab: StaffDetailTab = .profile
+
+    enum StaffDetailTab: String, CaseIterable {
+        case profile  = "Profile"
+        case schedule = "Schedule"
+    }
+
+    private let accentColor: Color = .red
+
+    private var staff: StaffRow? {
+        vm.staff.first { $0.id == staffId }
+    }
+
+    private var department: Department? {
+        guard let deptId = staff?.departmentId else { return nil }
+        return vm.departments.first { $0.id == deptId }
+    }
+
+    var body: some View {
+        Group {
+            if let member = staff {
+                detailContent(member)
+            } else {
+                Color.clear.onAppear { dismiss() }
+            }
+        }
+        .background {
+            RadialGradient(
+                colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
+                center: .top, startRadius: 10, endRadius: 1000
+            )
+            .ignoresSafeArea()
+        }
+    }
+
+    @ViewBuilder
+    private func detailContent(_ member: StaffRow) -> some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                // Header card
+                VStack(spacing: 14) {
+                    ProfileAvatarView(initials: member.initials, size: 80, color: member.role.color)
+
+                    VStack(spacing: 6) {
+                        Text(member.fullName)
+                            .font(.title2.bold())
+
+                        Label(member.role.displayName, systemImage: member.role.icon)
+                            .font(.subheadline.bold())
+                            .foregroundStyle(member.role.color)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background { Capsule().fill(member.role.color.opacity(0.12)) }
+
+                        if let code = member.employeeCode {
+                            Text("Employee ID: \(code)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 20)
+                .glassCard()
+                .padding(.horizontal, 20)
+
+                // Segmented tab picker for doctors
+                if member.role == .doctor {
+                    Picker("Detail", selection: $detailTab) {
+                        ForEach(StaffDetailTab.allCases, id: \.self) { tab in
+                            Text(tab.rawValue).tag(tab)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 20)
+                }
+
+                if member.role == .doctor && detailTab == .schedule {
+                    // Schedule tab
+                    DoctorScheduleAdminView(doctorId: member.id)
+                        .padding(.horizontal, 20)
+                } else {
+                    // Profile tab (default for all roles)
+                    VStack(spacing: 0) {
+                        detailRow(icon: "envelope.fill", label: "Email", value: member.email, color: .blue)
+
+                        if let desig = member.designation, !desig.isEmpty {
+                            Divider().padding(.leading, 56)
+                            detailRow(icon: "briefcase.fill", label: "Designation", value: desig, color: accentColor)
+                        }
+
+                        if let lic = member.licenseNo, !lic.isEmpty {
+                            Divider().padding(.leading, 56)
+                            detailRow(icon: "checkmark.seal.fill", label: "License No.", value: lic, color: .green)
+                        }
+
+                        if let spec = member.specialization, !spec.isEmpty {
+                            Divider().padding(.leading, 56)
+                            detailRow(icon: "stethoscope", label: "Specialization", value: spec, color: .teal)
+                        }
+
+                        Divider().padding(.leading, 56)
+                        detailRow(
+                            icon: "building.2.fill",
+                            label: "Department",
+                            value: department?.name ?? "Unassigned",
+                            color: .purple
+                        )
+                    }
+                    .glassCard()
+                    .padding(.horizontal, 20)
+                }
+
+                if let err = deleteError {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 20)
+                }
+
+                Spacer(minLength: 40)
+            }
+            .padding(.top, 16)
+        }
+        .navigationTitle(member.fullName)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showEdit = true
+                } label: {
+                    Image(systemName: "pencil")
+                }
+
+                Button(role: .destructive) {
+                    showDeleteConfirm = true
+                } label: {
+                    if isDeleting {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "trash")
+                            .foregroundStyle(.red)
+                    }
+                }
+                .disabled(isDeleting)
+            }
+        }
+        .sheet(isPresented: $showEdit) {
+            EditStaffSheet(vm: vm, member: member)
+        }
+        .alert("Remove Staff Member?", isPresented: $showDeleteConfirm) {
+            Button("Cancel", role: .cancel) { }
+            Button("Remove", role: .destructive) {
+                Task { await deleteStaff(member) }
+            }
+        } message: {
+            Text("This will deactivate \(member.fullName)'s account. They will no longer be able to sign in.")
+        }
+    }
+
+    @ViewBuilder
+    private func detailRow(icon: String, label: String, value: String, color: Color) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.body)
+                .foregroundStyle(color)
+                .frame(width: 24)
+                .padding(.leading, 16)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(value)
+                    .font(.body)
+            }
+
+            Spacer()
+        }
+        .padding(.vertical, 12)
+        .padding(.trailing, 16)
+    }
+
+    private func deleteStaff(_ member: StaffRow) async {
+        isDeleting = true
+        if let err = await vm.removeStaff(id: member.id) {
+            deleteError = err
+            isDeleting = false
+        }
+        // vm.staff no longer has this member → computed staff becomes nil → onAppear dismiss
+    }
+}
+
+// MARK: - Add Department Sheet
+
+private struct AddDepartmentSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var vm: StaffManagementViewModel
+
+    @State private var name = ""
+    @State private var description = ""
+    @State private var keywords = ""
+    @State private var departmentType: DepartmentType
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    private let accentColor: Color = .red
+
+    init(defaultType: DepartmentType, vm: StaffManagementViewModel) {
+        _departmentType = State(initialValue: defaultType)
+        self.vm = vm
+    }
+
+    private var isValid: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    VStack(spacing: 16) {
+                        FloatingTextField(icon: "building.2.fill", placeholder: "Department Name", text: $name, accentColor: accentColor)
+                        FloatingTextField(icon: "text.alignleft", placeholder: "Description (optional)", text: $description, accentColor: accentColor)
+                        FloatingTextField(icon: "tag.fill", placeholder: "Keywords (comma separated)", text: $keywords, accentColor: accentColor)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Department Type")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Picker("Type", selection: $departmentType) {
+                                Text("Medical").tag(DepartmentType.medical)
+                                Text("Rest").tag(DepartmentType.staff)
+                            }
+                            .pickerStyle(.segmented)
+                        }
+                    }
+                    .padding(20)
+                    .glassCard()
+                    .padding(.horizontal, 20)
+
+                    if let err = errorMessage {
+                        ErrorTextView(message: err)
+                            .padding(.horizontal, 20)
+                    }
+
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        HStack(spacing: 10) {
+                            if isLoading {
+                                ProgressView().tint(.primary)
+                            } else {
+                                Image(systemName: "plus.circle.fill")
+                                    .foregroundStyle(accentColor.gradient)
+                            }
+                            Text("Create Department")
+                                .font(.headline.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .controlSize(.large)
+                    .buttonStyle(.glassProminent)
+                    .tint(accentColor)
+                    .padding(.horizontal, 20)
+                    .disabled(!isValid || isLoading)
+
+                    Spacer(minLength: 40)
+                }
+                .padding(.top, 10)
+            }
+            .background {
+                RadialGradient(
+                    colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
+                    center: .top, startRadius: 10, endRadius: 1000
+                )
+                .ignoresSafeArea()
+            }
+            .navigationTitle("Add Department")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        if isLoading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(accentColor.gradient)
+                                .font(.title3)
+                        }
+                    }
+                    .disabled(!isValid || isLoading)
+                }
+            }
+        }
+    }
+
+    private func save() async {
+        errorMessage = nil
+        isLoading = true
+        let parsedKeywords = keywords
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        let draft = DepartmentDraft(
+            name: name,
+            description: description,
+            departmentType: departmentType,
+            symptomKeywords: Array(Set(parsedKeywords)).sorted()
+        )
+        if let err = await vm.createDepartment(draft: draft) {
+            errorMessage = err
+        } else {
+            dismiss()
+        }
+        isLoading = false
     }
 }
 
@@ -714,10 +1340,27 @@ struct AddStaffSheet: View {
     @State private var errorMessage: String?
     @State private var successCode: String?
     @State private var successEmailSent: Bool = false
+    @State private var successInviteLink: String = ""
 
     private let accentColor: Color = .red
-    // Admin can only provision these roles (not admin — that's done by developers in backend)
     private let staffRoles: [UserRole] = [.doctor, .nurse, .labStaff, .pharmacyStaff]
+
+    // Auto-assigned department for non-doctor roles
+    private var autoAssignedDept: Department? {
+        switch role {
+        case .nurse:
+            return vm.departments.first { $0.name.localizedCaseInsensitiveContains("nurs") }
+        case .labStaff:
+            return vm.departments.first { $0.name.localizedCaseInsensitiveContains("lab") }
+        case .pharmacyStaff:
+            return vm.departments.first {
+                $0.name.localizedCaseInsensitiveContains("pharma") ||
+                $0.name.localizedCaseInsensitiveContains("pharmacy")
+            }
+        default:
+            return nil
+        }
+    }
 
     private var canSubmit: Bool {
         !fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
@@ -759,43 +1402,45 @@ struct AddStaffSheet: View {
     private func successView(code: String) -> some View {
         VStack(spacing: 20) {
             Spacer(minLength: 40)
-
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 64))
                 .foregroundStyle(.green.gradient)
-
             VStack(spacing: 8) {
                 Text("Staff Member Added")
                     .font(.title3.bold())
                 Text("Employee ID: \(code)")
                     .font(.title2.bold().monospacedDigit())
-                    .foregroundStyle(.primary)
                 if successEmailSent {
-                    Text("Login credentials have been emailed to \(email).")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                    Label("Invite email sent", systemImage: "envelope.fill")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 } else {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .font(.subheadline)
-                        Text("Email could not be sent. Share credentials manually.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
+                    Label("Email couldn't be sent — share the link below", systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline).foregroundStyle(.orange).multilineTextAlignment(.center)
                 }
             }
-
-            Button("Done") {
-                onSuccess()
-                dismiss()
+            if !successInviteLink.isEmpty {
+                VStack(spacing: 10) {
+                    Text(successInviteLink)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background { RoundedRectangle(cornerRadius: 10).glassEffect(in: .rect(cornerRadius: 10)) }
+                    Button {
+                        UIPasteboard.general.string = successInviteLink
+                    } label: {
+                        Label("Copy Invite Link", systemImage: "doc.on.doc")
+                            .font(.subheadline.bold()).frame(maxWidth: .infinity)
+                    }
+                    .controlSize(.large).buttonStyle(.glassProminent).tint(.blue)
+                }
+                .padding(.horizontal, 20)
             }
-            .controlSize(.large)
-            .buttonStyle(.glassProminent)
-            .tint(accentColor)
-            .padding(.horizontal, 30)
+            Button("Done") { onSuccess(); dismiss() }
+                .controlSize(.large).buttonStyle(.glassProminent).tint(accentColor)
+                .padding(.horizontal, 30)
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)
@@ -803,50 +1448,45 @@ struct AddStaffSheet: View {
 
     @ViewBuilder
     private var formContent: some View {
-        // Personal info
+        // Basic info
         VStack(spacing: 14) {
             FloatingTextField(icon: "person.fill", placeholder: "Full Name", text: $fullName, accentColor: accentColor)
             FloatingTextField(icon: "envelope.fill", placeholder: "Email", text: $email, accentColor: accentColor)
-                .keyboardType(.emailAddress)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
+                .keyboardType(.emailAddress).autocorrectionDisabled().textInputAutocapitalization(.never)
         }
-        .padding(16)
-        .glassCard()
-        .padding(.horizontal, 20)
+        .padding(16).glassCard().padding(.horizontal, 20)
 
-        // Role picker
+        // Role selection — pill chips
         VStack(alignment: .leading, spacing: 10) {
-            Text("Role")
-                .font(.caption.bold())
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(staffRoles, id: \.self) { r in
-                        Button {
-                            withAnimation(.spring(response: 0.3)) {
-                                role = r
-                                licenseNo = ""
-                                specialization = ""
-                            }
-                        } label: {
-                            Label(r.displayName, systemImage: r.icon)
-                                .font(.caption.bold())
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+            Text("Role").font(.caption.bold()).foregroundStyle(.secondary).padding(.horizontal, 4)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(staffRoles, id: \.self) { r in
+                    Button {
+                        withAnimation(.spring(response: 0.3)) { role = r; licenseNo = ""; specialization = "" }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: r.icon)
+                                .font(.subheadline.bold())
                                 .foregroundStyle(role == r ? .white : r.color)
-                                .background {
-                                    if role == r {
-                                        Capsule().glassEffect(.clear.tint(r.color), in: .capsule)
-                                    } else {
-                                        Capsule().glassEffect(in: .capsule)
-                                    }
-                                }
+                            Text(r.displayName)
+                                .font(.subheadline.bold())
+                                .foregroundStyle(role == r ? .white : .primary)
+                                .lineLimit(1)
                         }
-                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .background {
+                            Capsule()
+                                .fill(role == r ? r.color : r.color.opacity(0.10))
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(role == r ? r.color : r.color.opacity(0.25), lineWidth: 1.5)
+                                )
+                                .glassEffect(in: .capsule)
+                        }
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -856,91 +1496,92 @@ struct AddStaffSheet: View {
         VStack(spacing: 14) {
             FloatingTextField(icon: "briefcase.fill", placeholder: "Designation", text: $designation, accentColor: accentColor)
 
-            // Department: only for doctors (nurses auto-assign to nursing, lab/pharmacy have no dept)
-            if role == .doctor && !vm.departments.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Department")
-                        .font(.caption.bold())
-                        .foregroundStyle(.secondary)
-                    Picker("Department", selection: $selectedDeptId) {
-                        Text("None").tag(UUID?.none)
-                        ForEach(vm.departments.filter { $0.departmentType == .medical }) { dept in
-                            Text(dept.name).tag(UUID?.some(dept.id))
+            if role == .doctor {
+                // Doctor: let admin choose any medical department
+                let medicalDepts = vm.departments.filter { $0.departmentType == .medical }
+                if !medicalDepts.isEmpty {
+                    Menu {
+                        Button("None") { selectedDeptId = nil }
+                        ForEach(medicalDepts) { dept in
+                            Button(dept.name) { selectedDeptId = dept.id }
                         }
+                    } label: {
+                        HStack(spacing: 16) {
+                            ZStack {
+                                Circle()
+                                    .fill(accentColor.opacity(0.08))
+                                    .frame(width: 44, height: 44)
+                                Image(systemName: "building.2.fill")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundColor(accentColor.opacity(0.7))
+                            }
+                            Text(vm.departments.first { $0.id == selectedDeptId }?.name ?? "Department")
+                                .font(.system(size: 17))
+                                .foregroundColor(selectedDeptId == nil ? .secondary : .primary)
+                            Spacer()
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer().frame(width: 8)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 16)
+                        .glassEffect(in: .capsule)
                     }
-                    .pickerStyle(.menu)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background { RoundedRectangle(cornerRadius: 12).glassEffect(in: .rect(cornerRadius: 12)) }
+                    .buttonStyle(.plain)
                 }
-            } else if role == .nurse {
-                // Show which department nurses will be assigned to
-                let nursingDept = vm.departments.first { $0.name.localizedCaseInsensitiveContains("nurs") }
-                if let nursingDept {
-                    HStack(spacing: 8) {
+            } else if let autoDept = autoAssignedDept {
+                // Other roles: show read-only auto-assigned department
+                HStack(spacing: 16) {
+                    ZStack {
+                        Circle()
+                            .fill(accentColor.opacity(0.08))
+                            .frame(width: 44, height: 44)
                         Image(systemName: "building.2.fill")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("Will be assigned to \(nursingDept.name)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(accentColor.opacity(0.7))
                     }
+                    Text(autoDept.name)
+                        .font(.system(size: 17))
+                        .foregroundColor(.primary)
+                    Spacer()
+                    Image(systemName: "lock.fill")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                    Spacer().frame(width: 8)
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 16)
+                .glassEffect(in: .capsule)
             }
 
-            FloatingTextField(icon: "checkmark.seal.fill", placeholder: "License No.", text: $licenseNo, accentColor: accentColor)
-
+            FloatingTextField(icon: "checkmark.seal.fill", placeholder: "License No. (optional)", text: $licenseNo, accentColor: accentColor)
             if role == .doctor {
                 FloatingTextField(icon: "stethoscope", placeholder: "Specialization", text: $specialization, accentColor: accentColor)
             }
         }
-        .padding(16)
-        .glassCard()
-        .padding(.horizontal, 20)
+        .padding(16).glassCard().padding(.horizontal, 20)
 
         if let err = errorMessage {
-            ErrorTextView(message: err)
-                .padding(.horizontal, 20)
+            ErrorTextView(message: err).padding(.horizontal, 20)
         }
 
-        Button {
-            Task { await submit() }
-        } label: {
+        Button { Task { await submit() } } label: {
             HStack(spacing: 10) {
-                if isLoading {
-                    ProgressView().tint(.primary)
-                } else {
-                    Image(systemName: "person.badge.plus")
-                        .font(.title3)
-                        .foregroundStyle(accentColor.gradient)
-                }
-                Text("Add Staff Member")
-                    .font(.headline.weight(.semibold))
+                if isLoading { ProgressView().tint(.primary) }
+                else { Image(systemName: "person.badge.plus").font(.title3).foregroundStyle(accentColor.gradient) }
+                Text("Add Staff Member").font(.headline.weight(.semibold))
             }
             .frame(maxWidth: .infinity)
         }
-        .controlSize(.large)
-        .buttonStyle(.glassProminent)
-        .tint(accentColor)
-        .padding(.horizontal, 20)
-        .disabled(!canSubmit || isLoading)
+        .controlSize(.large).buttonStyle(.glassProminent).tint(accentColor)
+        .padding(.horizontal, 20).disabled(!canSubmit || isLoading)
     }
 
     private func submit() async {
         errorMessage = nil
         isLoading = true
-
-        // Auto-resolve department for nurses
-        let resolvedDeptId: UUID?
-        if role == .nurse {
-            resolvedDeptId = vm.departments.first { $0.name.localizedCaseInsensitiveContains("nurs") }?.id
-        } else if role == .doctor {
-            resolvedDeptId = selectedDeptId
-        } else {
-            resolvedDeptId = nil
-        }
-
+        let resolvedDeptId: UUID? = role == .doctor ? selectedDeptId : autoAssignedDept?.id
         let payload = StaffProvisionPayload(
             fullName: fullName.trimmingCharacters(in: .whitespacesAndNewlines),
             email: email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
@@ -952,8 +1593,9 @@ struct AddStaffSheet: View {
         )
         let result = await vm.provision(payload)
         switch result {
-        case .success(let code, let emailSent):
+        case .success(let code, let emailSent, let link):
             successEmailSent = emailSent
+            successInviteLink = link
             withAnimation { successCode = code }
         case .failure(let reason):
             errorMessage = reason
@@ -981,212 +1623,114 @@ struct CSVUploadSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
-                    if let result {
-                        resultView(result)
-                    } else if parsedRows.isEmpty {
-                        uploadPromptView
-                    } else {
-                        previewView
-                    }
+                    if let result { resultView(result) }
+                    else if parsedRows.isEmpty { uploadPromptView }
+                    else { previewView }
                 }
-                .padding(.top, 16)
-                .padding(.bottom, 40)
+                .padding(.top, 16).padding(.bottom, 40)
             }
             .background {
-                RadialGradient(
-                    colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
-                    center: .top, startRadius: 10, endRadius: 1000
-                )
-                .ignoresSafeArea()
+                RadialGradient(colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)], center: .top, startRadius: 10, endRadius: 1000).ignoresSafeArea()
             }
-            .navigationTitle("CSV Upload")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
-            .fileImporter(
-                isPresented: $showFilePicker,
-                allowedContentTypes: [.commaSeparatedText]
-            ) { result in
-                handleFilePick(result)
-            }
+            .navigationTitle("CSV Upload").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } } }
+            .fileImporter(isPresented: $showFilePicker, allowedContentTypes: [.commaSeparatedText]) { handleFilePick($0) }
         }
     }
 
-    @ViewBuilder
-    private var uploadPromptView: some View {
+    @ViewBuilder private var uploadPromptView: some View {
         VStack(spacing: 24) {
             VStack(spacing: 12) {
-                Image(systemName: "doc.badge.plus")
-                    .font(.system(size: 52))
-                    .foregroundStyle(accentColor.gradient)
-                Text("Upload Staff CSV")
-                    .font(.title3.bold())
+                Image(systemName: "doc.badge.plus").font(.system(size: 52)).foregroundStyle(accentColor.gradient)
+                Text("Upload Staff CSV").font(.title3.bold())
                 Text("Provision multiple staff members at once.\nEach row creates an account and emails credentials.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
-            .padding(30)
-            .frame(maxWidth: .infinity)
-            .glassCard()
-            .padding(.horizontal, 20)
+            .padding(30).frame(maxWidth: .infinity).glassCard().padding(.horizontal, 20)
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Required columns:")
-                    .font(.caption.bold())
-                    .foregroundStyle(.secondary)
+                Text("Required columns:").font(.caption.bold()).foregroundStyle(.secondary)
                 Text("full_name, email, role, designation")
-                    .font(.system(.caption, design: .monospaced))
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.system(.caption, design: .monospaced)).padding(10).frame(maxWidth: .infinity, alignment: .leading)
                     .background { RoundedRectangle(cornerRadius: 8).glassEffect(in: .rect(cornerRadius: 8)) }
-
-                Text("Optional columns:")
-                    .font(.caption.bold())
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 4)
+                Text("Optional columns:").font(.caption.bold()).foregroundStyle(.secondary).padding(.top, 4)
                 Text("department, license_no, specialization")
-                    .font(.system(.caption, design: .monospaced))
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.system(.caption, design: .monospaced)).padding(10).frame(maxWidth: .infinity, alignment: .leading)
                     .background { RoundedRectangle(cornerRadius: 8).glassEffect(in: .rect(cornerRadius: 8)) }
-
-                Text("Valid roles: doctor, nurse, lab_staff, pharmacy_staff, admin")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                Text("Valid roles: doctor, nurse, lab_staff, pharmacy_staff, admin").font(.caption).foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 20)
 
-            if let err = parseError {
-                ErrorTextView(message: err)
-                    .padding(.horizontal, 20)
-            }
+            if let err = parseError { ErrorTextView(message: err).padding(.horizontal, 20) }
 
-            Button {
-                showFilePicker = true
-            } label: {
-                Label("Choose CSV File", systemImage: "folder")
-                    .font(.headline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
+            Button { showFilePicker = true } label: {
+                Label("Choose CSV File", systemImage: "folder").font(.headline.weight(.semibold)).frame(maxWidth: .infinity)
             }
-            .controlSize(.large)
-            .buttonStyle(.glassProminent)
-            .tint(accentColor)
-            .padding(.horizontal, 20)
+            .controlSize(.large).buttonStyle(.glassProminent).tint(accentColor).padding(.horizontal, 20)
         }
     }
 
-    @ViewBuilder
-    private var previewView: some View {
+    @ViewBuilder private var previewView: some View {
         VStack(spacing: 16) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(parsedRows.count) staff ready to provision")
-                        .font(.headline)
-                    Text("Review before confirming")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text("\(parsedRows.count) staff ready to provision").font(.headline)
+                    Text("Review before confirming").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Change File") {
-                    withAnimation { parsedRows = []; parseError = nil }
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(accentColor)
+                Button("Change File") { withAnimation { parsedRows = []; parseError = nil } }
+                    .font(.caption.weight(.semibold)).foregroundStyle(accentColor)
             }
             .padding(.horizontal, 20)
 
             LazyVStack(spacing: 10) {
                 ForEach(Array(parsedRows.enumerated()), id: \.offset) { _, row in
                     HStack(spacing: 12) {
-                        Image(systemName: row.role.icon)
-                            .font(.title3)
-                            .foregroundStyle(row.role.color)
-                            .frame(width: 36)
-
+                        Image(systemName: row.role.icon).font(.title3).foregroundStyle(row.role.color).frame(width: 36)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(row.fullName)
-                                .font(.subheadline.bold())
-                            Text(row.email)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            Text(row.fullName).font(.subheadline.bold())
+                            Text(row.email).font(.caption).foregroundStyle(.secondary)
                         }
-
                         Spacer()
-
-                        Text(row.role.displayName)
-                            .font(.caption.bold())
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .foregroundStyle(row.role.color)
-                            .background { Capsule().glassEffect(in: .capsule) }
+                        Text(row.role.displayName).font(.caption.bold()).padding(.horizontal, 10).padding(.vertical, 4)
+                            .foregroundStyle(row.role.color).background { Capsule().glassEffect(in: .capsule) }
                     }
-                    .padding(12)
-                    .glassCard()
-                    .padding(.horizontal, 20)
+                    .padding(12).glassCard().padding(.horizontal, 20)
                 }
             }
 
-            Button {
-                Task { await provisionAll() }
-            } label: {
+            Button { Task { await provisionAll() } } label: {
                 HStack(spacing: 10) {
-                    if isProvisioning {
-                        ProgressView().tint(.primary)
-                    } else {
-                        Image(systemName: "person.3.fill")
-                            .foregroundStyle(accentColor.gradient)
-                    }
-                    Text(isProvisioning ? "Provisioning…" : "Provision All (\(parsedRows.count))")
-                        .font(.headline.weight(.semibold))
+                    if isProvisioning { ProgressView().tint(.primary) }
+                    else { Image(systemName: "person.3.fill").foregroundStyle(accentColor.gradient) }
+                    Text(isProvisioning ? "Provisioning…" : "Provision All (\(parsedRows.count))").font(.headline.weight(.semibold))
                 }
                 .frame(maxWidth: .infinity)
             }
-            .controlSize(.large)
-            .buttonStyle(.glassProminent)
-            .tint(accentColor)
-            .padding(.horizontal, 20)
-            .disabled(isProvisioning)
+            .controlSize(.large).buttonStyle(.glassProminent).tint(accentColor).padding(.horizontal, 20).disabled(isProvisioning)
         }
     }
 
-    @ViewBuilder
-    private func resultView(_ res: BulkProvisionResult) -> some View {
+    @ViewBuilder private func resultView(_ res: BulkProvisionResult) -> some View {
         VStack(spacing: 20) {
             VStack(spacing: 10) {
                 Image(systemName: res.failed.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .font(.system(size: 52))
-                    .foregroundStyle(res.failed.isEmpty ? Color.green.gradient : Color.orange.gradient)
-                Text("Provisioning Complete")
-                    .font(.title3.bold())
-                Text("\(res.succeeded.count) succeeded · \(res.failed.count) failed")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 20)
+                    .font(.system(size: 52)).foregroundStyle(res.failed.isEmpty ? Color.green.gradient : Color.orange.gradient)
+                Text("Provisioning Complete").font(.title3.bold())
+                Text("\(res.succeeded.count) succeeded · \(res.failed.count) failed").font(.subheadline).foregroundStyle(.secondary)
+            }.padding(.horizontal, 20)
 
             if !res.succeeded.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Succeeded (\(res.succeeded.count))")
-                        .font(.caption.bold())
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 20)
+                    Text("Succeeded (\(res.succeeded.count))").font(.caption.bold()).foregroundStyle(.secondary).padding(.horizontal, 20)
                     LazyVStack(spacing: 8) {
                         ForEach(res.succeeded, id: \.email) { s in
                             HStack {
                                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                                 Text(s.email).font(.subheadline)
                                 Spacer()
-                                Text("ID \(s.employeeCode)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(12)
-                            .glassCard()
-                            .padding(.horizontal, 20)
+                                Text("ID \(s.employeeCode)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            }.padding(12).glassCard().padding(.horizontal, 20)
                         }
                     }
                 }
@@ -1194,10 +1738,7 @@ struct CSVUploadSheet: View {
 
             if !res.failed.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Failed (\(res.failed.count))")
-                        .font(.caption.bold())
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 20)
+                    Text("Failed (\(res.failed.count))").font(.caption.bold()).foregroundStyle(.secondary).padding(.horizontal, 20)
                     LazyVStack(spacing: 8) {
                         ForEach(res.failed, id: \.email) { f in
                             HStack(spacing: 10) {
@@ -1207,104 +1748,57 @@ struct CSVUploadSheet: View {
                                     Text(f.reason).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                            }
-                            .padding(12)
-                            .glassCard()
-                            .padding(.horizontal, 20)
+                            }.padding(12).glassCard().padding(.horizontal, 20)
                         }
                     }
                 }
             }
 
-            Button("Done") {
-                if !res.succeeded.isEmpty { onSuccess() }
-                dismiss()
-            }
-            .controlSize(.large)
-            .buttonStyle(.glassProminent)
-            .tint(accentColor)
-            .padding(.horizontal, 20)
+            Button("Done") { if !res.succeeded.isEmpty { onSuccess() }; dismiss() }
+                .controlSize(.large).buttonStyle(.glassProminent).tint(accentColor).padding(.horizontal, 20)
         }
     }
 
     private func handleFilePick(_ res: Result<URL, Error>) {
-        parseError = nil
-        parsedRows = []
+        parseError = nil; parsedRows = []
         switch res {
-        case .failure(let e):
-            parseError = e.localizedDescription
+        case .failure(let e): parseError = e.localizedDescription
         case .success(let url):
-            guard url.startAccessingSecurityScopedResource() else {
-                parseError = "Cannot access file. Please try again."
-                return
-            }
+            guard url.startAccessingSecurityScopedResource() else { parseError = "Cannot access file."; return }
             defer { url.stopAccessingSecurityScopedResource() }
             do {
                 let raw = try String(contentsOf: url, encoding: .utf8)
                 let rows = try parseCSV(raw)
-                if rows.isEmpty {
-                    parseError = "No valid rows found in CSV."
-                } else {
-                    parsedRows = rows
-                }
-            } catch {
-                parseError = error.localizedDescription
-            }
+                if rows.isEmpty { parseError = "No valid rows found in CSV." }
+                else { parsedRows = rows }
+            } catch { parseError = error.localizedDescription }
         }
     }
 
     private func parseCSV(_ raw: String) throws -> [StaffProvisionPayload] {
-        var lines = raw
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-
+        var lines = raw.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard let headerLine = lines.first else {
             throw NSError(domain: "CSV", code: 0, userInfo: [NSLocalizedDescriptionKey: "Empty file"])
         }
         lines.removeFirst()
-
-        let cols = headerLine.lowercased()
-            .components(separatedBy: ",")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-
+        let cols = headerLine.lowercased().components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         func idx(_ name: String) -> Int? { cols.firstIndex(of: name) }
-
-        guard let nameIdx = idx("full_name"),
-              let emailIdx = idx("email"),
-              let roleIdx = idx("role"),
-              let desigIdx = idx("designation") else {
-            throw NSError(domain: "CSV", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "CSV must have columns: full_name, email, role, designation"
-            ])
+        guard let nameIdx = idx("full_name"), let emailIdx = idx("email"),
+              let roleIdx = idx("role"), let desigIdx = idx("designation") else {
+            throw NSError(domain: "CSV", code: 1, userInfo: [NSLocalizedDescriptionKey: "CSV must have: full_name, email, role, designation"])
         }
-
-        let deptIdx = idx("department")
-        let licIdx = idx("license_no")
-        let specIdx = idx("specialization")
-
+        let deptIdx = idx("department"); let licIdx = idx("license_no"); let specIdx = idx("specialization")
         var rows: [StaffProvisionPayload] = []
         for line in lines {
             let parts = line.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             func val(_ i: Int?) -> String { i.flatMap { $0 < parts.count ? parts[$0] : nil } ?? "" }
-
             let roleStr = val(roleIdx).lowercased()
             guard let role = UserRole(rawValue: roleStr), role != .patient else { continue }
-
             let deptName = val(deptIdx)
-            let deptId = deptName.isEmpty ? nil : vm.departments.first {
-                $0.name.localizedCaseInsensitiveCompare(deptName) == .orderedSame
-            }?.id
-
-            rows.append(StaffProvisionPayload(
-                fullName: val(nameIdx),
-                email: val(emailIdx).lowercased(),
-                role: role,
-                designation: val(desigIdx),
-                departmentId: deptId,
-                licenseNo: val(licIdx),
-                specialization: val(specIdx)
-            ))
+            let deptId = deptName.isEmpty ? nil : vm.departments.first { $0.name.localizedCaseInsensitiveCompare(deptName) == .orderedSame }?.id
+            rows.append(StaffProvisionPayload(fullName: val(nameIdx), email: val(emailIdx).lowercased(), role: role,
+                designation: val(desigIdx), departmentId: deptId, licenseNo: val(licIdx), specialization: val(specIdx)))
         }
         return rows
     }
@@ -1340,7 +1834,7 @@ struct EditStaffSheet: View {
         _fullName = State(initialValue: member.fullName)
         _designation = State(initialValue: member.designation ?? "")
         _licenseNo = State(initialValue: member.licenseNo ?? "")
-        _specialization = State(initialValue: "")
+        _specialization = State(initialValue: member.specialization ?? "")
         _selectedDeptId = State(initialValue: member.departmentId)
     }
 
@@ -1348,6 +1842,7 @@ struct EditStaffSheet: View {
         fullName.trimmingCharacters(in: .whitespacesAndNewlines) != member.fullName ||
         designation.trimmingCharacters(in: .whitespacesAndNewlines) != (member.designation ?? "") ||
         licenseNo.trimmingCharacters(in: .whitespacesAndNewlines) != (member.licenseNo ?? "") ||
+        specialization.trimmingCharacters(in: .whitespacesAndNewlines) != (member.specialization ?? "") ||
         selectedDeptId != member.departmentId
     }
 
@@ -1355,87 +1850,71 @@ struct EditStaffSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
-                    // Header
                     HStack(spacing: 14) {
                         ProfileAvatarView(initials: member.initials, size: 56, color: member.role.color)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(member.fullName)
-                                .font(.headline)
-                            Label(member.role.displayName, systemImage: member.role.icon)
-                                .font(.caption.bold())
-                                .foregroundStyle(member.role.color)
-                            if let code = member.employeeCode {
-                                Text("ID \(code)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
+                            Text(member.fullName).font(.headline)
+                            Label(member.role.displayName, systemImage: member.role.icon).font(.caption.bold()).foregroundStyle(member.role.color)
+                            if let code = member.employeeCode { Text("ID \(code)").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
                         }
                         Spacer()
                     }
-                    .padding(16)
-                    .glassCard()
-                    .padding(.horizontal, 20)
+                    .padding(16).glassCard().padding(.horizontal, 20)
 
-                    // Editable fields
                     VStack(spacing: 14) {
                         FloatingTextField(icon: "person.fill", placeholder: "Full Name", text: $fullName, accentColor: accentColor)
                         FloatingTextField(icon: "briefcase.fill", placeholder: "Designation", text: $designation, accentColor: accentColor)
-
                         if member.role == .doctor, !vm.departments.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Department")
-                                    .font(.caption.bold())
-                                    .foregroundStyle(.secondary)
-                                Picker("Department", selection: $selectedDeptId) {
-                                    Text("None").tag(UUID?.none)
-                                    ForEach(vm.departments.filter { $0.departmentType == .medical }) { dept in
-                                        Text(dept.name).tag(UUID?.some(dept.id))
-                                    }
+                            Menu {
+                                Button("None") { selectedDeptId = nil }
+                                ForEach(vm.departments.filter { $0.departmentType == .medical }) { dept in
+                                    Button(dept.name) { selectedDeptId = dept.id }
                                 }
-                                .pickerStyle(.menu)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
-                                .background { RoundedRectangle(cornerRadius: 12).glassEffect(in: .rect(cornerRadius: 12)) }
+                            } label: {
+                                HStack(spacing: 16) {
+                                    ZStack {
+                                        Circle()
+                                            .fill(accentColor.opacity(0.08))
+                                            .frame(width: 44, height: 44)
+                                        Image(systemName: "building.2.fill")
+                                            .font(.system(size: 18, weight: .semibold))
+                                            .foregroundColor(accentColor.opacity(0.7))
+                                    }
+                                    Text(vm.departments.first { $0.id == selectedDeptId }?.name ?? "Department")
+                                        .font(.system(size: 17))
+                                        .foregroundColor(selectedDeptId == nil ? .secondary : .primary)
+                                    Spacer()
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer().frame(width: 8)
+                                }
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 16)
+                                .glassEffect(in: .capsule)
                             }
+                            .buttonStyle(.plain)
                         }
-
                         if member.role != .admin {
                             FloatingTextField(icon: "checkmark.seal.fill", placeholder: "License No.", text: $licenseNo, accentColor: accentColor)
                         }
-
                         if member.role == .doctor {
                             FloatingTextField(icon: "stethoscope", placeholder: "Specialization", text: $specialization, accentColor: accentColor)
                         }
                     }
-                    .padding(16)
-                    .glassCard()
-                    .padding(.horizontal, 20)
+                    .padding(16).glassCard().padding(.horizontal, 20)
 
-                    if let err = errorMessage {
-                        ErrorTextView(message: err)
-                            .padding(.horizontal, 20)
-                    }
+                    if let err = errorMessage { ErrorTextView(message: err).padding(.horizontal, 20) }
 
-                    Button {
-                        Task { await save() }
-                    } label: {
+                    Button { Task { await save() } } label: {
                         HStack(spacing: 10) {
-                            if isLoading {
-                                ProgressView().tint(.primary)
-                            } else {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(accentColor.gradient)
-                            }
-                            Text("Save Changes")
-                                .font(.headline.weight(.semibold))
+                            if isLoading { ProgressView().tint(.primary) }
+                            else { Image(systemName: "checkmark.circle.fill").foregroundStyle(accentColor.gradient) }
+                            Text("Save Changes").font(.headline.weight(.semibold))
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .controlSize(.large)
-                    .buttonStyle(.glassProminent)
-                    .tint(accentColor)
-                    .padding(.horizontal, 20)
+                    .controlSize(.large).buttonStyle(.glassProminent).tint(accentColor).padding(.horizontal, 20)
                     .disabled(!hasChanges || isLoading || fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     Spacer(minLength: 40)
@@ -1443,25 +1922,15 @@ struct EditStaffSheet: View {
                 .padding(.top, 16)
             }
             .background {
-                RadialGradient(
-                    colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
-                    center: .top, startRadius: 10, endRadius: 1000
-                )
-                .ignoresSafeArea()
+                RadialGradient(colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)], center: .top, startRadius: 10, endRadius: 1000).ignoresSafeArea()
             }
-            .navigationTitle("Edit Staff")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
+            .navigationTitle("Edit Staff").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } } }
         }
     }
 
     private func save() async {
-        errorMessage = nil
-        isLoading = true
+        errorMessage = nil; isLoading = true
         let err = await vm.updateStaff(
             id: member.id,
             fullName: fullName.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1472,11 +1941,7 @@ struct EditStaffSheet: View {
             role: member.role
         )
         isLoading = false
-        if let err {
-            errorMessage = err
-        } else {
-            dismiss()
-        }
+        if let err { errorMessage = err } else { dismiss() }
     }
 }
 
