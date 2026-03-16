@@ -174,7 +174,11 @@ struct StaffLoginView: View {
 
         do {
             try await auth.signIn(employeeCode: employeeCode, password: password)
-            HapticService.success()
+            if auth.pendingOTPSessionToken != nil {
+                authSheetState = .staffOTPChallenge
+            } else {
+                HapticService.success()
+            }
         } catch let error as AuthError {
             HapticService.error()
             errorMessage = error.errorDescription

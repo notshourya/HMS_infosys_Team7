@@ -127,7 +127,12 @@ struct HMS_Team7App: App {
 
         let host = url.host ?? ""
         let path = url.path
-        guard host == "auth" && (path == "/reset" || path.hasPrefix("/reset")) else { return }
+        let isResetPath = path == "/reset" || path.hasPrefix("/reset")
+        let isCallbackPath = path == "/callback" || path.hasPrefix("/callback")
+        guard host == "auth" && (isResetPath || isCallbackPath) else { return }
+
+        // Dismiss auth sheet so SetPasswordView isn't covered
+        auth.requestedAuthState = nil
 
         // Implicit flow: access_token arrives directly in the fragment
         if let token = params["access_token"], !token.isEmpty {

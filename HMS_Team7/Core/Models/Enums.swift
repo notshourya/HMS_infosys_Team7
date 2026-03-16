@@ -347,6 +347,7 @@ enum AuthState: Equatable, Identifiable {
     case login
     case signUp
     case staffLogin
+    case staffOTPChallenge
     case onboardingCarousel
     case onboardingPersonal
     case onboardingMedical
@@ -360,6 +361,7 @@ enum AuthState: Equatable, Identifiable {
         case .login: "login"
         case .signUp: "signUp"
         case .staffLogin: "staffLogin"
+        case .staffOTPChallenge: "staffOTPChallenge"
         case .onboardingCarousel: "onboardingCarousel"
         case .onboardingPersonal: "onboardingPersonal"
         case .onboardingMedical: "onboardingMedical"

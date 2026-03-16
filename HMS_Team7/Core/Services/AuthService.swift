@@ -53,6 +53,7 @@ class AuthService: ObservableObject {
     @Published private(set) var currentAccessToken: String? = nil
     @Published private(set) var currentRefreshToken: String? = nil
     @Published var pendingInviteToken: String? = nil
+    @Published var pendingOTPSessionToken: String? = nil
 
     // Registration state
     @Published var registrationMnemonic: String? = nil
@@ -136,6 +137,10 @@ class AuthService: ObservableObject {
                 employeeCode: normalizedCode,
                 password: password
             )
+        } catch SupabaseAuthClientError.otpRequired(let token) {
+            self.pendingOTPSessionToken = token
+            self.isAuthenticating = false
+            return
         } catch let e as SupabaseAuthClientError {
             switch e {
             case .notConfigured:
@@ -177,6 +182,44 @@ class AuthService: ObservableObject {
                 Logger.auth.warning("No local keys found. Recovery may be needed.")
             }
         }
+
+        applySignedInState(
+            authId: session.authId,
+            email: email,
+            displayName: displayName,
+            role: profileRole,
+            userIdOverride: session.profileId ?? session.authId,
+            accessToken: session.accessToken,
+            refreshToken: session.refreshToken
+        )
+    }
+
+    func verifyStaffOTP(code: String) async throws {
+        guard let token = pendingOTPSessionToken else { throw AuthError.unknown }
+
+        let session: StaffEmployeeSession
+        do {
+            session = try await supabaseAuth.verifyStaffOTP(sessionToken: token, code: code)
+        } catch SupabaseAuthClientError.unauthorized {
+            throw AuthError.invalidCredentials
+        } catch {
+            throw AuthError.networkError
+        }
+
+        pendingOTPSessionToken = nil
+
+        guard let roleRaw = session.role?.lowercased(),
+              let profileRole = UserRole(rawValue: roleRaw),
+              profileRole != .patient else {
+            throw AuthError.accountNotProvisioned
+        }
+
+        let email = session.email?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? (session.email ?? "")
+            : ""
+        let displayName = session.fullName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? (session.fullName ?? "")
+            : email.components(separatedBy: "@").first?.capitalized ?? ""
 
         applySignedInState(
             authId: session.authId,

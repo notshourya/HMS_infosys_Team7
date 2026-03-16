@@ -43,6 +43,13 @@ struct AuthSheetContainerView: View {
                                 removal: .move(edge: .leading).combined(with: .opacity)
                             ))
 
+                    case .staffOTPChallenge:
+                        StaffOTPChallengeView(authSheetState: $authState)
+                            .transition(.asymmetric(
+                                insertion: .move(edge: .trailing).combined(with: .opacity),
+                                removal: .move(edge: .leading).combined(with: .opacity)
+                            ))
+
                     case .onboardingCarousel:
                         OnboardingCarouselView(authSheetState: $authState)
                             .transition(.asymmetric(
@@ -93,6 +100,9 @@ struct AuthSheetContainerView: View {
                     if let backState = backState(for: authState) {
                         Button {
                             withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
+                                if authState == .staffOTPChallenge {
+                                    auth.pendingOTPSessionToken = nil
+                                }
                                 authState = backState
                             }
                         } label: {
@@ -136,6 +146,7 @@ struct AuthSheetContainerView: View {
     private func backState(for state: AuthState) -> AuthState? {
         switch state {
         case .staffLogin: return .login
+        case .staffOTPChallenge: return .staffLogin
         case .onboardingPersonal: return nil           // No back from first onboarding step
         case .onboardingHealth: return .onboardingPersonal
         case .onboardingMedical: return .onboardingHealth

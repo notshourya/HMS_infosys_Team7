@@ -26,6 +26,7 @@ enum SupabaseAuthClientError: Error, LocalizedError {
     case accountNotProvisioned
     case decodeFailed
     case network(String)
+    case otpRequired(sessionToken: String)
 
     var errorDescription: String? {
         switch self {
@@ -45,6 +46,8 @@ enum SupabaseAuthClientError: Error, LocalizedError {
             return "Failed to decode Supabase auth response."
         case .network(let message):
             return message
+        case .otpRequired:
+            return "OTP verification required."
         }
     }
 }
@@ -138,6 +141,7 @@ actor SupabaseAuthService {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(SupabaseConfig.anonKey)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONEncoder().encode(StaffLoginFunctionPayload(
             employeeCode: employeeCode,
             password: password
@@ -187,10 +191,15 @@ actor SupabaseAuthService {
             throw SupabaseAuthClientError.decodeFailed
         }
 
+        // OTP required — credentials were correct, 2FA step needed
+        if decoded.otpRequired == true, let sessionToken = decoded.sessionToken {
+            throw SupabaseAuthClientError.otpRequired(sessionToken: sessionToken)
+        }
+
         guard let authId = decoded.authId else {
             throw SupabaseAuthClientError.invalidResponse
         }
-        guard !decoded.accessToken.isEmpty else {
+        guard let accessToken = decoded.accessToken, !accessToken.isEmpty else {
             throw SupabaseAuthClientError.invalidResponse
         }
 
@@ -201,7 +210,64 @@ actor SupabaseAuthService {
             fullName: decoded.fullName,
             role: decoded.role,
             employeeCode: decoded.employeeCode,
-            accessToken: decoded.accessToken,
+            accessToken: accessToken,
+            refreshToken: decoded.refreshToken,
+            isActive: decoded.isActive
+        )
+    }
+
+    func verifyStaffOTP(sessionToken: String, code: String) async throws -> StaffEmployeeSession {
+        let endpoint = try edgeFunctionURL(named: "staff-verify-otp")
+
+        struct Payload: Encodable {
+            let session_token: String
+            let otp_code: String
+        }
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(SupabaseConfig.anonKey)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONEncoder().encode(Payload(session_token: sessionToken, otp_code: code))
+
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw SupabaseAuthClientError.network(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+        if http.statusCode == 401 {
+            throw SupabaseAuthClientError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw SupabaseAuthClientError.network("OTP verification failed (HTTP \(http.statusCode)).")
+        }
+
+        let decoded: StaffLoginFunctionResponse
+        do {
+            decoded = try JSONDecoder().decode(StaffLoginFunctionResponse.self, from: data)
+        } catch {
+            throw SupabaseAuthClientError.decodeFailed
+        }
+
+        guard let authId = decoded.authId,
+              let accessToken = decoded.accessToken, !accessToken.isEmpty else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+
+        return StaffEmployeeSession(
+            authId: authId,
+            profileId: decoded.profileId,
+            email: decoded.email,
+            fullName: decoded.fullName,
+            role: decoded.role,
+            employeeCode: decoded.employeeCode,
+            accessToken: accessToken,
             refreshToken: decoded.refreshToken,
             isActive: decoded.isActive
         )
@@ -214,6 +280,7 @@ actor SupabaseAuthService {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(SupabaseConfig.anonKey)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONEncoder().encode(StaffForgotPasswordPayload(
             employeeCode: employeeCode,
             redirectTo: redirectTo.absoluteString
@@ -943,7 +1010,7 @@ struct StaffEmployeeSession: Sendable {
 }
 
 private struct StaffLoginFunctionResponse: Decodable {
-    let accessToken: String
+    let accessToken: String?
     let refreshToken: String?
     let authId: UUID?
     let profileId: UUID?
@@ -952,6 +1019,8 @@ private struct StaffLoginFunctionResponse: Decodable {
     let role: String?
     let employeeCode: String?
     let isActive: Bool?
+    let otpRequired: Bool?
+    let sessionToken: String?
 
     enum CodingKeys: String, CodingKey {
         case accessToken = "access_token"
@@ -965,17 +1034,21 @@ private struct StaffLoginFunctionResponse: Decodable {
         case role
         case employeeCode = "employee_code"
         case isActive = "is_active"
+        case otpRequired = "otp_required"
+        case sessionToken = "session_token"
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        accessToken = try container.decode(String.self, forKey: .accessToken)
+        accessToken = try container.decodeIfPresent(String.self, forKey: .accessToken)
         refreshToken = try container.decodeIfPresent(String.self, forKey: .refreshToken)
         email = try container.decodeIfPresent(String.self, forKey: .email)
         fullName = try container.decodeIfPresent(String.self, forKey: .fullName)
         role = try container.decodeIfPresent(String.self, forKey: .role)
         employeeCode = try container.decodeIfPresent(String.self, forKey: .employeeCode)
         isActive = try container.decodeIfPresent(Bool.self, forKey: .isActive)
+        otpRequired = try container.decodeIfPresent(Bool.self, forKey: .otpRequired)
+        sessionToken = try container.decodeIfPresent(String.self, forKey: .sessionToken)
 
         let authIdRaw = try container.decodeIfPresent(String.self, forKey: .authId)
             ?? (try container.decodeIfPresent(String.self, forKey: .userId))
