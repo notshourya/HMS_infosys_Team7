@@ -309,12 +309,77 @@ actor SupabaseAppointmentService {
         reason: String? = nil
     ) async throws {
         let payload = UpdateAppointmentPayload(status: status, notes: reason)
-        let _: [AppointmentIDOnly] = try await patch(
+        let updated: [AppointmentStatusContext] = try await patch(
             path: "rest/v1/appointments",
             queryItems: [
                 URLQueryItem(name: "id", value: "eq.\(appointmentId.uuidString.lowercased())"),
-                URLQueryItem(name: "select", value: "id")
+                URLQueryItem(name: "select", value: "id,patient_id,doctor_id,starts_at")
             ],
+            body: payload,
+            accessToken: accessToken
+        )
+
+        if let context = updated.first {
+            try await sendPatientStatusNotificationIfNeeded(
+                accessToken: accessToken,
+                appointment: context,
+                status: status,
+                reason: reason
+            )
+        }
+    }
+
+    func cancelAppointment(
+        accessToken: String,
+        appointmentId: UUID,
+        reason: String? = nil
+    ) async throws {
+        let payload = CancelAppointmentRPCPayload(
+            pAppointmentId: appointmentId,
+            pReason: reason
+        )
+        try await postVoid(
+            path: "rest/v1/rpc/cancel_appointment",
+            queryItems: [],
+            body: payload,
+            accessToken: accessToken
+        )
+    }
+
+    func rescheduleAppointment(
+        accessToken: String,
+        appointmentId: UUID,
+        newSlotId: UUID,
+        reason: String? = nil
+    ) async throws {
+        let payload = RescheduleAppointmentRPCPayload(
+            pAppointmentId: appointmentId,
+            pNewSlotId: newSlotId,
+            pReason: reason
+        )
+        try await postVoid(
+            path: "rest/v1/rpc/reschedule_appointment",
+            queryItems: [],
+            body: payload,
+            accessToken: accessToken
+        )
+    }
+
+    func requestAppointmentReschedule(
+        accessToken: String,
+        appointmentId: UUID,
+        doctorName: String,
+        reason: String? = nil
+    ) async throws {
+        let payload = RequestAppointmentRescheduleRPCPayload(
+            pAppointmentId: appointmentId,
+            pDoctorName: normalizedDoctorName(doctorName),
+            pReason: reason
+        )
+
+        try await postVoid(
+            path: "rest/v1/rpc/request_appointment_reschedule",
+            queryItems: [],
             body: payload,
             accessToken: accessToken
         )
@@ -363,6 +428,23 @@ actor SupabaseAppointmentService {
             return try decoder.decode(T.self, from: data)
         } catch {
             throw SupabaseAppointmentClientError.decodeFailed
+        }
+    }
+
+    private func postVoid<Body: Encodable>(
+        path: String,
+        queryItems: [URLQueryItem],
+        body: Body,
+        accessToken: String
+    ) async throws {
+        var request = try makeRequest(path: path, queryItems: queryItems, method: "POST", accessToken: accessToken)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try encoder.encode(body)
+
+        let (data, http) = try await execute(request)
+        guard (200...299).contains(http.statusCode) else {
+            throw mapHTTPError(data: data, statusCode: http.statusCode, context: path)
         }
     }
 
@@ -431,6 +513,15 @@ actor SupabaseAppointmentService {
         if body.localizedCaseInsensitiveContains("doctor_not_available") {
             return .network("Doctor is not available at the selected time.")
         }
+        if body.localizedCaseInsensitiveContains("appointment_not_reschedulable") {
+            return .network("This appointment cannot be rescheduled in its current state.")
+        }
+        if body.localizedCaseInsensitiveContains("appointment_not_found") {
+            return .network("Appointment not found.")
+        }
+        if body.localizedCaseInsensitiveContains("forbidden") {
+            return .network("You are not allowed to change this appointment.")
+        }
         if body.localizedCaseInsensitiveContains("invalid_doctor") {
             return .network("Selected doctor is not available for booking.")
         }
@@ -450,6 +541,89 @@ actor SupabaseAppointmentService {
             return .network("You are not authorized for this action.")
         }
         return .network("Request failed (HTTP \(statusCode)).")
+    }
+
+    private func sendPatientStatusNotificationIfNeeded(
+        accessToken: String,
+        appointment: AppointmentStatusContext,
+        status: String,
+        reason: String?
+    ) async throws {
+        let normalizedStatus = status.lowercased()
+        guard let notification = notificationContent(
+            for: normalizedStatus,
+            appointment: appointment,
+            reason: reason
+        ) else {
+            return
+        }
+
+        let payload = InAppNotificationInsertPayload(
+            userId: appointment.patientId,
+            type: notification.type,
+            title: notification.title,
+            body: notification.body,
+            payload: NotificationPayload(
+                appointmentId: appointment.id,
+                doctorId: appointment.doctorId
+            )
+        )
+
+        try await postVoid(
+            path: "rest/v1/in_app_notifications",
+            queryItems: [],
+            body: payload,
+            accessToken: accessToken
+        )
+    }
+
+    private func notificationContent(
+        for status: String,
+        appointment: AppointmentStatusContext,
+        reason: String?
+    ) -> (type: String, title: String, body: String)? {
+        switch status {
+        case "cancelled":
+            let suffix = trimmedReason(reason).map { ": \($0)" } ?? "."
+            return (
+                "appointment_cancelled",
+                "Appointment Cancelled",
+                "Your appointment has been cancelled\(suffix)"
+            )
+        case "rescheduled":
+            return (
+                "appointment_rescheduled",
+                "Appointment Rescheduled",
+                "Your appointment has been moved to \(formattedAppointmentDate(appointment.startsAt))."
+            )
+        case "declined":
+            let suffix = trimmedReason(reason).map { ": \($0)" } ?? "."
+            return (
+                "appointment_cancelled",
+                "Appointment Cancelled",
+                "Your appointment request was declined by the doctor\(suffix)"
+            )
+        default:
+            return nil
+        }
+    }
+
+    private func formattedAppointmentDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "MMM d 'at' h:mm a"
+        return formatter.string(from: date)
+    }
+
+    private func normalizedDoctorName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "Your doctor" }
+        return trimmed.lowercased().hasPrefix("dr.") ? trimmed : "Dr. \(trimmed)"
+    }
+
+    private func trimmedReason(_ reason: String?) -> String? {
+        let trimmed = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed?.isEmpty == false ? trimmed : nil
     }
 
     private var slotFormatter: DateFormatter {
@@ -516,9 +690,46 @@ private struct BookAppointmentRPCPayload: Encodable {
     let pNotes: String?
 }
 
+private struct CancelAppointmentRPCPayload: Encodable {
+    let pAppointmentId: UUID
+    let pReason: String?
+}
+
+private struct RescheduleAppointmentRPCPayload: Encodable {
+    let pAppointmentId: UUID
+    let pNewSlotId: UUID
+    let pReason: String?
+}
+
+private struct RequestAppointmentRescheduleRPCPayload: Encodable {
+    let pAppointmentId: UUID
+    let pDoctorName: String
+    let pReason: String?
+}
+
 private struct UpdateAppointmentPayload: Encodable {
     let status: String
     let notes: String?
+}
+
+private struct AppointmentStatusContext: Decodable {
+    let id: UUID
+    let patientId: UUID
+    let doctorId: UUID
+    let startsAt: Date
+}
+
+private struct InAppNotificationInsertPayload: Encodable {
+    let userId: UUID
+    let type: String
+    let title: String
+    let body: String
+    let payload: NotificationPayload
+}
+
+private struct NotificationPayload: Encodable {
+    let appointmentId: UUID
+    let doctorId: UUID?
 }
 
 private struct AppointmentIDOnly: Decodable {

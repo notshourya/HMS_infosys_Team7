@@ -312,6 +312,7 @@ enum SlotStatus: String, Codable, CaseIterable {
 enum NotificationType: String, Codable {
     case appointmentBooked      = "appointment_booked"
     case appointmentRescheduled = "appointment_rescheduled"
+    case appointmentRescheduleRequested = "appointment_reschedule_requested"
     case appointmentCancelled   = "appointment_cancelled"
     case followUpMarked         = "follow_up_marked"
     case slotRequestReviewed    = "slot_request_reviewed"
@@ -321,6 +322,7 @@ enum NotificationType: String, Codable {
         switch self {
         case .appointmentBooked:      "calendar.badge.plus"
         case .appointmentRescheduled: "arrow.triangle.2.circlepath"
+        case .appointmentRescheduleRequested: "bell.badge"
         case .appointmentCancelled:   "calendar.badge.minus"
         case .followUpMarked:         "arrow.uturn.backward.circle.fill"
         case .slotRequestReviewed:    "checkmark.seal.fill"
@@ -332,6 +334,7 @@ enum NotificationType: String, Codable {
         switch self {
         case .appointmentBooked:      .green
         case .appointmentRescheduled: .blue
+        case .appointmentRescheduleRequested: .orange
         case .appointmentCancelled:   .red
         case .followUpMarked:         .orange
         case .slotRequestReviewed:    .teal

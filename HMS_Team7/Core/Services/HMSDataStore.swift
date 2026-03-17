@@ -573,10 +573,33 @@ class HMSDataStore: ObservableObject {
         status: AppointmentStatus,
         reason: String? = nil
     ) async throws {
+        if status == .cancelled {
+            try await supabaseAppointments.cancelAppointment(
+                accessToken: accessToken,
+                appointmentId: appointmentId,
+                reason: reason
+            )
+            return
+        }
+
         try await supabaseAppointments.updateAppointmentStatus(
             accessToken: accessToken,
             appointmentId: appointmentId,
             status: mapDatabaseStatus(from: status),
+            reason: reason
+        )
+    }
+
+    func requestDoctorAppointmentReschedule(
+        accessToken: String,
+        appointmentId: UUID,
+        doctorName: String,
+        reason: String? = nil
+    ) async throws {
+        try await supabaseAppointments.requestAppointmentReschedule(
+            accessToken: accessToken,
+            appointmentId: appointmentId,
+            doctorName: doctorName,
             reason: reason
         )
     }
@@ -652,7 +675,7 @@ class HMSDataStore: ObservableObject {
 
     private func mapAppointmentStatus(from dbStatus: String) -> AppointmentStatus {
         switch dbStatus.lowercased() {
-        case "pending": return .pending
+        case "pending": return .confirmed
         case "booked": return .confirmed
         case "completed": return .completed
         case "cancelled": return .cancelled
@@ -660,7 +683,7 @@ class HMSDataStore: ObservableObject {
         case "in_progress": return .inProgress
         case "follow_up_pending": return .followUpPending
         case "rescheduled": return .rescheduled
-        default: return .pending
+        default: return .confirmed
         }
     }
 
