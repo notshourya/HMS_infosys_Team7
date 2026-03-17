@@ -53,7 +53,6 @@ struct DoctorScheduleHubView: View {
     private var filteredAppointments: [HMSAppointment] {
         switch selectedFilter {
         case .all:       return appointmentsForDate
-        case .pending:   return appointmentsForDate.filter { $0.status == .pending }
         case .confirmed: return appointmentsForDate.filter { $0.status == .confirmed }
         case .followUp:  return appointmentsForDate.filter { $0.status == .followUpPending }
         }
@@ -325,14 +324,12 @@ struct DoctorScheduleHubView: View {
 
 enum ApptFilter: String, CaseIterable {
     case all       = "All"
-    case pending   = "Pending"
     case confirmed = "Confirmed"
     case followUp  = "Follow-Up"
 
     var icon: String {
         switch self {
         case .all:       "calendar"
-        case .pending:   "clock"
         case .confirmed: "checkmark.circle"
         case .followUp:  "arrow.uturn.right.circle"
         }

@@ -30,7 +30,10 @@ struct DoctorDashboardView: View {
 
     private var upcomingAppointments: [HMSAppointment] {
         doctorAppointments
-            .filter { $0.scheduledDate > Date() && ($0.status == .confirmed || $0.status == .pending) }
+            .filter {
+                $0.scheduledDate > Date()
+                    && [.confirmed, .inProgress, .followUpPending, .rescheduled].contains($0.status)
+            }
             .sorted { $0.scheduledDate < $1.scheduledDate }
     }
 
@@ -38,8 +41,8 @@ struct DoctorDashboardView: View {
         doctorAppointments.filter { $0.status == .completed }.count
     }
 
-    private var pendingCount: Int {
-        doctorAppointments.filter { $0.status == .pending }.count
+    private var followUpCount: Int {
+        doctorAppointments.filter { $0.status == .followUpPending }.count
     }
 
     var body: some View {
@@ -67,7 +70,7 @@ struct DoctorDashboardView: View {
                             DashboardStatPill(icon: "person.2.fill", label: "Patients Today", value: "\(todayAppointments.count)", color: .teal)
                             DashboardStatPill(icon: "calendar.badge.clock", label: "Scheduled", value: "\(upcomingAppointments.count)", color: .blue)
                             DashboardStatPill(icon: "checkmark.circle.fill", label: "Completed", value: "\(completedCount)", color: .green)
-                            DashboardStatPill(icon: "exclamationmark.triangle.fill", label: "Pending Review", value: "\(pendingCount)", color: .orange)
+                            DashboardStatPill(icon: "arrow.uturn.backward.circle.fill", label: "Follow-Ups", value: "\(followUpCount)", color: .orange)
                         }
                         .padding(.horizontal, 20)
                     }

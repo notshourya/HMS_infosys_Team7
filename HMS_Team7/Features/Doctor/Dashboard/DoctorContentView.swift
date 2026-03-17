@@ -11,6 +11,7 @@ import SwiftUI
 struct DoctorContentView: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
+    @Environment(\.scenePhase) private var scenePhase
 
     @StateObject private var notifService = NotificationService()
     @State private var selectedTab: DoctorTab = .schedule
@@ -58,6 +59,26 @@ struct DoctorContentView: View {
         .tabViewStyle(.sidebarAdaptable)
         .tint(.teal)
         .environmentObject(notifService)
+        .task(id: auth.currentUserId) {
+            await refreshNotificationsLoop()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase == .active else { return }
+            Task { await loadNotificationsOnce() }
+        }
+    }
+
+    private func refreshNotificationsLoop() async {
+        while !Task.isCancelled {
+            await loadNotificationsOnce()
+            try? await Task.sleep(for: .seconds(20))
+        }
+    }
+
+    private func loadNotificationsOnce() async {
+        guard let userId = auth.currentUserId,
+              let token = auth.currentAccessToken else { return }
+        await notifService.load(userId: userId, accessToken: token)
     }
 }
 
