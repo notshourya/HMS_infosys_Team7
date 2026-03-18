@@ -817,10 +817,34 @@ struct StaffManagement: Codable, Identifiable, Sendable {
     let id: UUID
     var userId: UUID
     var departmentId: UUID?
-    var shiftSchedule: [String: [[String]]]?
     var roleDetail: String
     var managedBy: UUID
     var createdAt: Date
+}
+
+// MARK: - Staff Shift
+
+/// One date-specific shift assigned by admin to a Nurse / Lab / Pharmacy staff member.
+/// Maps to the `staff_shifts` table.
+struct StaffShift: Codable, Identifiable, Sendable {
+    let id: UUID
+    var staffId: UUID
+    var shiftDate: Date
+    var startTime: String
+    var endTime: String
+    var notes: String?
+    var createdAt: Date
+    var updatedAt: Date  
+
+    enum CodingKeys: String, CodingKey {
+        case id, notes
+        case staffId   = "staff_id"
+        case shiftDate = "shift_date"
+        case startTime = "start_time"
+        case endTime   = "end_time"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
 }
 
 // MARK: - Reminder
