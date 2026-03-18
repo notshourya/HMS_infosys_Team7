@@ -47,7 +47,7 @@ struct AdminContentView: View {
             }
 
             Tab(AdminTab.staff.title, systemImage: AdminTab.staff.icon, value: AdminTab.staff) {
-                AdminStaffManagementView()
+                AdminStaffHubView()
             }
 
             Tab(AdminTab.patients.title, systemImage: AdminTab.patients.icon, value: AdminTab.patients) {

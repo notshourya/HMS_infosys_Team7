@@ -90,8 +90,15 @@ struct DepartmentDraft {
 
 @MainActor
 class StaffManagementViewModel: ObservableObject {
+    struct AppointmentSummary {
+        var assigned: Int = 0
+        var completed: Int = 0
+        var upcoming: Int = 0
+    }
+
     @Published var staff: [StaffRow] = []
     @Published var departments: [Department] = []
+    @Published var appointmentSummary = AppointmentSummary()
     @Published var isLoading = false
     @Published var errorMessage: String?
 
@@ -104,9 +111,11 @@ class StaffManagementViewModel: ObservableObject {
         errorMessage = nil
         async let staffFetch = fetchStaff()
         async let deptFetch = fetchDepartments()
-        let (s, d) = await (staffFetch, deptFetch)
+        async let appointmentFetch = fetchAppointmentSummary()
+        let (s, d, a) = await (staffFetch, deptFetch, appointmentFetch)
         staff = s
         departments = d
+        appointmentSummary = a
         isLoading = false
     }
 
@@ -279,6 +288,53 @@ class StaffManagementViewModel: ObservableObject {
                 updatedAt: Date()
             )
         }
+    }
+
+    // MARK: Fetch Appointment Summary
+
+    private func fetchAppointmentSummary() async -> AppointmentSummary {
+        guard let base = SupabaseConfig.url else { return AppointmentSummary() }
+
+        struct AppointmentRow: Decodable {
+            let starts_at: String
+            let status: String
+        }
+
+        var comps = URLComponents(url: base.appendingPathComponent("rest/v1/appointments"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = [
+            URLQueryItem(name: "select", value: "starts_at,status"),
+            URLQueryItem(name: "doctor_id", value: "not.is.null"),
+        ]
+
+        var req = URLRequest(url: comps.url!)
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let rows = try? JSONDecoder().decode([AppointmentRow].self, from: data) else {
+            return AppointmentSummary()
+        }
+
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let fallback = ISO8601DateFormatter()
+        fallback.formatOptions = [.withInternetDateTime]
+
+        let now = Date()
+        let upcomingStatuses = Set(["booked", "pending", "confirmed", "follow_up_pending"])
+
+        let completed = rows.filter { $0.status == "completed" }.count
+        let upcoming = rows.filter { row in
+            guard upcomingStatuses.contains(row.status) else { return false }
+            guard let date = iso.date(from: row.starts_at) ?? fallback.date(from: row.starts_at) else { return false }
+            return date >= now
+        }.count
+
+        return AppointmentSummary(
+            assigned: rows.count,
+            completed: completed,
+            upcoming: upcoming
+        )
     }
 
     // MARK: Update Department
@@ -763,6 +819,8 @@ class StaffManagementViewModel: ObservableObject {
 struct AdminStaffManagementView: View {
     @EnvironmentObject var auth: AuthService
 
+    let embedsInNavigationStack: Bool
+
     @StateObject private var vm = StaffManagementViewModel()
     @State private var searchText = ""
     @State private var selectedType: DepartmentType = .medical
@@ -788,8 +846,23 @@ struct AdminStaffManagementView: View {
     private var totalNurses: Int { vm.staff.filter { $0.role == .nurse }.count }
     private var totalOther: Int { vm.staff.filter { $0.role != .doctor && $0.role != .nurse }.count }
 
+    init(embedsInNavigationStack: Bool = true) {
+        self.embedsInNavigationStack = embedsInNavigationStack
+    }
+
     var body: some View {
-        NavigationStack {
+        Group {
+            if embedsInNavigationStack {
+                NavigationStack {
+                    content
+                }
+            } else {
+                content
+            }
+        }
+    }
+
+    private var content: some View {
             ScrollView {
                 VStack(spacing: 12) {
                     Picker("Type", selection: $selectedType) {
@@ -799,6 +872,15 @@ struct AdminStaffManagementView: View {
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 20)
                     .padding(.top, 6)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            DashboardStatPill(icon: "calendar.badge.clock", label: "Assigned", value: "\(vm.appointmentSummary.assigned)", color: .orange)
+                            DashboardStatPill(icon: "checkmark.seal.fill", label: "Completed", value: "\(vm.appointmentSummary.completed)", color: .green)
+                            DashboardStatPill(icon: "clock.arrow.circlepath", label: "Upcoming", value: "\(vm.appointmentSummary.upcoming)", color: .blue)
+                        }
+                        .padding(.horizontal, 20)
+                    }
 
                     // Stats strip
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -886,7 +968,6 @@ struct AdminStaffManagementView: View {
                 if let token = newToken { vm.updateToken(token) }
             }
             .refreshable { await vm.reload() }
-        }
     }
 }
 
