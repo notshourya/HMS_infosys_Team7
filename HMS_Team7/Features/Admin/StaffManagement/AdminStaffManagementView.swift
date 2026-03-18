@@ -10,6 +10,12 @@ import SwiftUI
 import Combine
 import UniformTypeIdentifiers
 
+
+
+struct AppError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
 // MARK: - Staff Row Model
 
 struct StaffRow: Identifiable {
@@ -23,6 +29,10 @@ struct StaffRow: Identifiable {
     var designation: String?
     var licenseNo: String?
     var specialization: String?
+
+    var supportsAdminShiftScheduling: Bool {
+        role == .nurse || role == .labStaff || role == .pharmacyStaff
+    }
 
     var initials: String {
         let parts = fullName.split(separator: " ")
@@ -357,6 +367,16 @@ class StaffManagementViewModel: ObservableObject {
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["staff": [payload.dict]])
         guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return .failure("Network error") }
         let http = resp as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        if !(200...299).contains(status) {
+            if let json = try? JSONDecoder().decode([String: String].self, from: data) {
+                if let msg = json["error"] ?? json["message"] { return .failure(msg) }
+            }
+            if let raw = String(data: data, encoding: .utf8), !raw.isEmpty {
+                return .failure(raw)
+            }
+            return .failure("Server error (HTTP \(status))")
+        }
         struct Resp: Decodable {
             struct S: Decodable { let employee_code: String; let email_sent: Bool?; let invite_link: String? }
             struct F: Decodable { let email: String; let reason: String }
@@ -391,10 +411,25 @@ class StaffManagementViewModel: ObservableObject {
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["staff": payloads.map(\.dict)])
-        guard let (data, _) = try? await URLSession.shared.data(for: req) else {
+        guard let (data, resp) = try? await URLSession.shared.data(for: req) else {
             return BulkProvisionResult(
                 succeeded: [],
                 failed: payloads.map { BulkProvisionResult.FailedItem(email: $0.email, reason: "Network error") }
+            )
+        }
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if !(200...299).contains(status) {
+            let msg: String
+            if let json = try? JSONDecoder().decode([String: String].self, from: data) {
+                msg = json["error"] ?? json["message"] ?? "Server error (HTTP \(status))"
+            } else if let raw = String(data: data, encoding: .utf8), !raw.isEmpty {
+                msg = raw
+            } else {
+                msg = "Server error (HTTP \(status))"
+            }
+            return BulkProvisionResult(
+                succeeded: [],
+                failed: payloads.map { BulkProvisionResult.FailedItem(email: $0.email, reason: msg) }
             )
         }
         struct Resp: Decodable {
@@ -493,6 +528,201 @@ class StaffManagementViewModel: ObservableObject {
                 specialization: specialization.isEmpty ? nil : specialization
             )
         }
+        return nil
+    }
+
+    // MARK: - Staff Shifts (new table)
+    
+    
+    private func staffShiftDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        let dateOnlyFormatter = DateFormatter()
+        dateOnlyFormatter.dateFormat = "yyyy-MM-dd"
+        dateOnlyFormatter.timeZone = TimeZone(secondsFromGMT: 0)
+
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let dateString = try container.decode(String.self)
+
+            // Try date‑only format (for shift_date)
+            if let date = dateOnlyFormatter.date(from: dateString) {
+                return date
+            }
+
+            // Try ISO8601 with fractional seconds
+            let isoFormatter = ISO8601DateFormatter()
+            isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = isoFormatter.date(from: dateString) {
+                return date
+            }
+
+            // Try ISO8601 without fractional seconds
+            isoFormatter.formatOptions = [.withInternetDateTime]
+            if let date = isoFormatter.date(from: dateString) {
+                return date
+            }
+
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Invalid date format: \(dateString)"
+            )
+        }
+        return decoder
+    }
+
+    /// Fetch all shifts for a given staff member, ordered by date then start time.
+    func fetchShifts(staffId: UUID) async throws -> [StaffShift] {
+        guard let base = SupabaseConfig.url else { return [] }
+        let token = await freshToken()
+        var comps = URLComponents(
+            url: base.appendingPathComponent("rest/v1/staff_shifts"),
+            resolvingAgainstBaseURL: false
+        )!
+        comps.queryItems = [
+            URLQueryItem(name: "staff_id", value: "eq.\(staffId.uuidString.lowercased())"),
+            URLQueryItem(name: "order",    value: "shift_date.asc,start_time.asc"),
+        ]
+        var req = URLRequest(url: comps.url!)
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(token)",      forHTTPHeaderField: "Authorization")
+        req.setValue("application/json",      forHTTPHeaderField: "Accept")
+
+        let (data, _) = try await URLSession.shared.data(for: req)
+
+        // Debug: print raw JSON
+        if let raw = String(data: data, encoding: .utf8) {
+            print("🔍 fetchShifts raw: \(raw)")
+        }
+
+        do {
+            let shifts = try staffShiftDecoder().decode([StaffShift].self, from: data)
+            print("✅ Decoded \(shifts.count) shifts")
+            return shifts
+        } catch {
+            print("❌ Decoding error: \(error)")
+            return []
+        }
+    }
+
+    /// Insert a new shift row and return the created StaffShift.
+    func addShift(
+        staffId: UUID,
+        date: Date,
+        startTime: String,
+        endTime: String,
+        notes: String?
+    ) async -> Result<Void, Error> {   // Return Void on success
+
+        guard let base = SupabaseConfig.url else {
+            return .failure(AppError(message: "Not configured"))
+        }
+
+        let token = await freshToken()
+        let url = base.appendingPathComponent("rest/v1/staff_shifts")
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("return=representation", forHTTPHeaderField: "Prefer")
+
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        df.timeZone = TimeZone.current
+
+        var body: [String: Any] = [
+            "staff_id": staffId.uuidString.lowercased(),
+            "shift_date": df.string(from: date),
+            "start_time": startTime,
+            "end_time": endTime
+        ]
+        if let n = notes, !n.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["notes"] = n.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+
+            guard (200...299).contains(status) else {
+                let errorMsg = (try? JSONDecoder().decode([String: String].self, from: data))?["message"]
+                    ?? "Server error (\(status))"
+                return .failure(AppError(message: errorMsg))
+            }
+
+            // Success – ignore response body
+            return .success(())
+
+        } catch {
+            return .failure(error)
+        }
+    }
+    func updateShift(id: UUID, staffId: UUID, date: Date, startTime: String, endTime: String, notes: String?) async -> Result<Void, Error> {
+        guard let base = SupabaseConfig.url else { return .failure(AppError(message: "Not configured")) }
+        let token = await freshToken()
+        // Construct URL with filter by id
+        var comps = URLComponents(url: base.appendingPathComponent("rest/v1/staff_shifts"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = [URLQueryItem(name: "id", value: "eq.\(id.uuidString.lowercased())")]
+        var req = URLRequest(url: comps.url!)
+        req.httpMethod = "PATCH"
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("return=representation", forHTTPHeaderField: "Prefer") // optional, to get updated object back
+
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        df.timeZone = TimeZone.current
+
+        var body: [String: Any] = [
+            "shift_date": df.string(from: date),
+            "start_time": startTime,
+            "end_time": endTime
+        ]
+        if let n = notes, !n.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["notes"] = n
+        } else {
+            body["notes"] = NSNull() // explicitly set to null if empty
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200...299).contains(status) else {
+                let errorMsg = (try? JSONDecoder().decode([String: String].self, from: data))?["message"] ?? "Server error (\(status))"
+                return .failure(AppError(message: errorMsg))
+            }
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
+    /// Delete a shift row by its UUID.
+    func deleteShift(id: UUID) async -> String? {
+        guard let base = SupabaseConfig.url else { return "Not configured" }
+        let token = await freshToken()
+        var comps = URLComponents(
+            url: base.appendingPathComponent("rest/v1/staff_shifts"),
+            resolvingAgainstBaseURL: false
+        )!
+        comps.queryItems = [
+            URLQueryItem(name: "id", value: "eq.\(id.uuidString.lowercased())")
+        ]
+        var req = URLRequest(url: comps.url!)
+        req.httpMethod = "DELETE"
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(token)",      forHTTPHeaderField: "Authorization")
+        req.setValue("application/json",      forHTTPHeaderField: "Accept")
+        guard let (_, resp) = try? await URLSession.shared.data(for: req) else {
+            return "Network error"
+        }
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200...299).contains(status) else { return "Server error (\(status))" }
         return nil
     }
 
@@ -1016,6 +1246,11 @@ struct StaffDetailView: View {
         return vm.departments.first { $0.id == deptId }
     }
 
+    private var showsDetailTabs: Bool {
+        guard let member = staff else { return false }
+        return member.role == .doctor || member.supportsAdminShiftScheduling
+    }
+
     var body: some View {
         Group {
             if let member = staff {
@@ -1063,8 +1298,8 @@ struct StaffDetailView: View {
                 .padding(.top, 20)
                 .padding(.bottom, 8)
 
-                // Segmented tab picker for doctors
-                if member.role == .doctor {
+                // Segmented tab picker for doctors + rest staff schedule
+                if showsDetailTabs {
                     Picker("Detail", selection: $detailTab) {
                         ForEach(StaffDetailTab.allCases, id: \.self) { tab in
                             Text(tab.rawValue).tag(tab)
@@ -1077,6 +1312,9 @@ struct StaffDetailView: View {
                 if member.role == .doctor && detailTab == .schedule {
                     // Schedule tab
                     DoctorScheduleAdminView(doctorId: member.id)
+                        .padding(.horizontal, 20)
+                } else if member.supportsAdminShiftScheduling && detailTab == .schedule {
+                    StaffShiftScheduleAdminView(member: member, vm: vm)
                         .padding(.horizontal, 20)
                 } else {
                     // Profile tab (default for all roles)
