@@ -57,16 +57,6 @@ struct DoctorAppointmentDetailView: View {
         .sheet(isPresented: $showConsultationCompletion) {
             ConsultationCompletionView(appointment: appointment)
         }
-        .alert("Decline Reason", isPresented: $showDeclineReason) {
-            TextField("Reason (optional)", text: $declineReason)
-            Button("Decline", role: .destructive) {
-                Task { await updateAppointment(status: .declined,
-                                               reason: declineReason.isEmpty ? "Declined by doctor" : declineReason) }
-            }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("Provide an optional reason for declining this appointment.")
-        }
         .task { await loadConsent() }
     }
 
@@ -273,34 +263,6 @@ struct DoctorAppointmentDetailView: View {
                 .controlSize(.large)
                 .buttonStyle(.glassProminent)
                 .tint(Color.green.gradient)
-            }
-
-            if appointment.status == .pending {
-                Button {
-                    Task { await updateAppointment(status: .confirmed) }
-                } label: {
-                    HStack {
-                        Image(systemName: "checkmark.circle.fill")
-                        Text("Approve Appointment").font(.headline.weight(.semibold))
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .controlSize(.large)
-                .buttonStyle(.glassProminent)
-                .tint(Color.green.gradient)
-                .disabled(isSaving)
-
-                Button { showDeclineReason = true } label: {
-                    HStack {
-                        Image(systemName: "xmark.circle.fill")
-                        Text("Decline Appointment").font(.headline.weight(.semibold))
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .controlSize(.large)
-                .buttonStyle(.glass)
-                .tint(Color.red.gradient)
-                .disabled(isSaving)
             }
 
         }
