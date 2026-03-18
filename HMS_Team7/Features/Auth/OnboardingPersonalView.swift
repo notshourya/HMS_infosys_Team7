@@ -289,7 +289,7 @@ struct OnboardingPersonalView: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("Cancel") { showDatePicker = false }
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.red)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Done") { showDatePicker = false }

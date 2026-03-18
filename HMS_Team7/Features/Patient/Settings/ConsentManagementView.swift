@@ -608,8 +608,9 @@ struct GrantConsentSheet: View {
             .navigationTitle("Grant Access")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button(isSaved ? "Done" : "Cancel") { dismiss() }
+                        .foregroundStyle(isSaved ? .blue : .red)
                 }
             }
         }
@@ -842,8 +843,9 @@ struct EmergencyAccessSheet: View {
             .navigationTitle("Emergency Access")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button(isSaved ? "Done" : "Cancel") { dismiss() }
+                        .foregroundStyle(isSaved ? .blue : .red)
                 }
             }
         }

@@ -543,8 +543,9 @@ struct PharmacyInventoryView: View {
             .navigationTitle("Restock")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { showRestockSheet = false }
+                        .foregroundStyle(.red)
                 }
             }
         }

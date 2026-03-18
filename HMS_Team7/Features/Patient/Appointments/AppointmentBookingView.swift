@@ -219,6 +219,7 @@ struct AppointmentBookingView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     if currentStep == .chooseMethod || (isPrefilledMode && currentStep == .dateTimeSelection) {
                         Button("Cancel") { dismiss() }
+                            .foregroundStyle(.red)
                     } else {
                         Button {
                             withAnimation(.spring(response: 0.4)) {

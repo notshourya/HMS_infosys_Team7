@@ -887,6 +887,7 @@ struct TemplateBuilderView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { showCopySheet = false }
+                        .foregroundStyle(.red)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Apply") {

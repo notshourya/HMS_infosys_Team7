@@ -575,6 +575,7 @@ struct ScanDocumentSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
                 }
             }
             .sheet(isPresented: $showImagePicker) {

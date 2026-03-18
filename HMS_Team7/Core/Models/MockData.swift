@@ -202,95 +202,74 @@ extension HMSPrescription {
         let doctors = HMSDoctor.sampleDoctors
         let appointments = HMSAppointment.generateSampleAppointments()
 
-        // v1: Original prescription — "Follow up in 2 weeks"
-        let structuredData1: [String: Any] = [
-            "doctorNotes": "Patient presents with mild upper respiratory infection. Prescribed antibiotics for 14 days. Monitor for improvement after 5 days. Increase fluid intake and rest. Follow up in 2 weeks.",
-            "medications": [
-                ["name": "Amoxicillin 500mg", "dosage": "500mg", "frequency": "Twice daily", "durationDays": 14, "quantity": 28, "instructions": "Take with food. Complete full course even if symptoms improve."],
-                ["name": "Ibuprofen 400mg", "dosage": "400mg", "frequency": "As needed", "durationDays": 7, "quantity": 10, "instructions": "Take for pain/fever. Do not exceed 3 tablets per day."]
-            ],
-            "labTests": [
-                ["name": "Complete Blood Count (CBC)", "type": "lab", "instructions": "Fasting not required"],
-                ["name": "HbA1c (Glycated Hemoglobin)", "type": "lab", "instructions": "Fasting for 8 hours"]
-            ]
+        let rx1Meds = [
+            PrescriptionMedication(prescriptionId: mockPrescriptionId1, medicationName: "Amoxicillin 500mg", dosage: "500mg", frequency: "Twice daily", frequencyPerDay: 2, durationDays: 14, instructions: "Take with food. Complete full course."),
+            PrescriptionMedication(prescriptionId: mockPrescriptionId1, medicationName: "Ibuprofen 400mg", dosage: "400mg", frequency: "As needed", durationDays: 7, instructions: "Take for pain/fever. Max 3 tablets/day.")
+        ]
+        let rx1Labs = [
+            PrescriptionLabTest(prescriptionId: mockPrescriptionId1, testName: "Complete Blood Count (CBC)", instructions: "Fasting not required"),
+            PrescriptionLabTest(prescriptionId: mockPrescriptionId1, testName: "HbA1c", instructions: "Fasting 8 hours")
         ]
 
-        // v2: Follow-up amendment — extended course, added new med, adjusted dosage
-        let structuredData2: [String: Any] = [
-            "doctorNotes": "Follow-up visit. Infection improving but not fully resolved. Extending antibiotic course by 7 days. Adding Cetirizine for persistent congestion. Ibuprofen no longer needed. Follow up in 1 week if symptoms persist.",
-            "medications": [
-                ["name": "Amoxicillin 500mg", "dosage": "500mg", "frequency": "Twice daily", "durationDays": 21, "quantity": 42, "instructions": "Extended course. Take with food. Complete full course."],
-                ["name": "Cetirizine 10mg", "dosage": "10mg", "frequency": "Once daily", "durationDays": 14, "quantity": 14, "instructions": "Take at night for congestion and allergy symptoms."]
-            ],
-            "labTests": [
-                ["name": "Complete Blood Count (CBC)", "type": "lab", "instructions": "Repeat CBC to monitor WBC levels"],
-                ["name": "HbA1c (Glycated Hemoglobin)", "type": "lab", "instructions": "Fasting for 8 hours"]
-            ]
+        let rx2Meds = [
+            PrescriptionMedication(prescriptionId: mockPrescriptionId2, medicationName: "Amoxicillin 500mg", dosage: "500mg", frequency: "Twice daily", frequencyPerDay: 2, durationDays: 21, instructions: "Extended course. Take with food."),
+            PrescriptionMedication(prescriptionId: mockPrescriptionId2, medicationName: "Cetirizine 10mg", dosage: "10mg", frequency: "Once daily", frequencyPerDay: 1, durationDays: 14, instructions: "Take at night.")
+        ]
+        let rx2Labs = [
+            PrescriptionLabTest(prescriptionId: mockPrescriptionId2, testName: "Complete Blood Count (CBC)", instructions: "Repeat to monitor WBC"),
+            PrescriptionLabTest(prescriptionId: mockPrescriptionId2, testName: "HbA1c", instructions: "Fasting 8 hours")
         ]
 
-        // Independent expired prescription
-        let structuredData3: [String: Any] = [
-            "doctorNotes": "Routine follow-up for metabolic panel. Blood sugar levels have been elevated. Adjusting Metformin dosage. Continue current diet plan. Lipid panel results pending review.",
-            "medications": [
-                ["name": "Metformin 850mg", "dosage": "850mg", "frequency": "Daily", "durationDays": 30, "quantity": 30, "instructions": "Take with evening meal. Monitor blood sugar regularly."]
-            ],
-            "labTests": [
-                ["name": "Lipid Panel", "type": "home", "instructions": "Home collection preferred"]
-            ]
+        let rx3Meds = [
+            PrescriptionMedication(prescriptionId: mockPrescriptionId3, medicationName: "Metformin 850mg", dosage: "850mg", frequency: "Daily", frequencyPerDay: 1, durationDays: 30, instructions: "Take with evening meal.")
         ]
-
-        let data1 = (try? JSONSerialization.data(withJSONObject: structuredData1)) ?? Data()
-        let data2 = (try? JSONSerialization.data(withJSONObject: structuredData2)) ?? Data()
-        let data3 = (try? JSONSerialization.data(withJSONObject: structuredData3)) ?? Data()
+        let rx3Labs = [
+            PrescriptionLabTest(prescriptionId: mockPrescriptionId3, testName: "Lipid Panel", instructions: "Home collection preferred")
+        ]
 
         return [
-            // v1 — original, now superseded by v2
             HMSPrescription(
                 id: mockPrescriptionId1,
-                appointmentId: appointments.last?.id ?? UUID(),
+                appointmentId: appointments.last?.id,
                 doctorId: doctors[3].id,
                 patientId: patient.id,
-                version: 1,
-                parentPrescriptionId: nil,
-                encryptedPdfPath: "/prescriptions/mock_1.pdf",
-                encryptedStructuredData: data1,
-                encryptedKeys: [:],
+                diagnosis: "Upper respiratory infection",
+                doctorNotes: "Prescribed antibiotics for 14 days. Follow up in 2 weeks.",
                 validUntil: Calendar.current.date(byAdding: .day, value: 14, to: now)!,
                 status: .superseded,
+                version: 1,
                 createdAt: Calendar.current.date(byAdding: .day, value: -14, to: now)!,
-                updatedAt: Calendar.current.date(byAdding: .day, value: -2, to: now)!
+                updatedAt: Calendar.current.date(byAdding: .day, value: -2, to: now)!,
+                medications: rx1Meds, labTests: rx1Labs
             ),
-            // v2 — follow-up amendment, active
             HMSPrescription(
                 id: mockPrescriptionId2,
-                appointmentId: appointments.last?.id ?? UUID(),
+                appointmentId: appointments.last?.id,
                 doctorId: doctors[3].id,
                 patientId: patient.id,
-                version: 2,
-                parentPrescriptionId: mockPrescriptionId1,
-                encryptedPdfPath: "/prescriptions/mock_2.pdf",
-                encryptedStructuredData: data2,
-                encryptedKeys: [:],
+                diagnosis: "Upper respiratory infection",
+                doctorNotes: "Infection improving. Extending course. Follow up in 1 week if symptoms persist.",
                 validUntil: Calendar.current.date(byAdding: .day, value: 14, to: now)!,
                 status: .active,
+                version: 2,
+                parentPrescriptionId: mockPrescriptionId1,
                 createdAt: Calendar.current.date(byAdding: .day, value: -2, to: now)!,
-                updatedAt: now
+                updatedAt: now,
+                medications: rx2Meds, labTests: rx2Labs
             ),
-            // Independent expired prescription (different doctor)
             HMSPrescription(
                 id: mockPrescriptionId3,
-                appointmentId: UUID(),
+                appointmentId: nil,
                 doctorId: doctors[0].id,
                 patientId: patient.id,
-                version: 1,
-                parentPrescriptionId: nil,
-                encryptedPdfPath: "/prescriptions/mock_3.pdf",
-                encryptedStructuredData: data3,
-                encryptedKeys: [:],
+                diagnosis: "Type 2 Diabetes — routine follow-up",
+                doctorNotes: "Blood sugar elevated. Adjusting Metformin. Continue diet plan.",
                 validUntil: Calendar.current.date(byAdding: .day, value: -5, to: now)!,
                 status: .expired,
+                version: 1,
                 createdAt: Calendar.current.date(byAdding: .day, value: -35, to: now)!,
-                updatedAt: Calendar.current.date(byAdding: .day, value: -5, to: now)!
+                updatedAt: Calendar.current.date(byAdding: .day, value: -5, to: now)!,
+                medications: rx3Meds, labTests: rx3Labs
             ),
         ]
     }

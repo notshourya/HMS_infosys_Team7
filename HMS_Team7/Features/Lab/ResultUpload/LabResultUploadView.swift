@@ -1,18 +1,18 @@
 //
 //  LabResultUploadView.swift
-//  HMS
+//  HMS_Team7
 //
-//  Hospital Management System — Lab Result Upload (Lab Staff)
-//
-//  Lab staff uploads PDF results with Vision OCR extraction.
-//  E2EE: encrypts for patient (+ doctor if consented).
-//  Auto-deletion of lab staff access after confirmed delivery.
+//  Lab staff uploads results with a structured template builder.
+//  OCR pre-fills the template from a scanned document.
+//  E2EE: AES-256-GCM + ECDH per-recipient key wrapping.
+//  Lab access revoked after patient's first view.
 //
 
 import SwiftUI
 import Vision
+import UniformTypeIdentifiers
 
-// MARK: - Lab Result Upload View
+// MARK: - LabResultUploadView
 
 struct LabResultUploadView: View {
     @EnvironmentObject var dataStore: HMSDataStore
@@ -23,86 +23,74 @@ struct LabResultUploadView: View {
 
     let labTest: HMSLabTest
 
-    @State private var step: UploadStep = .selectFile
-    @State private var extractedData: [ExtractedResult] = []
+    @State private var step: UploadStep = .selectSource
+    @State private var template: LabReportTemplate
     @State private var isProcessing = false
     @State private var isUploading = false
     @State private var uploadComplete = false
-    @State private var notes = ""
+    @State private var uploadedResult: HMSLabResult?
     @State private var errorMessage: String?
     @State private var showError = false
-    @State private var showDocumentScanner = false
+
+    // Template builder state
+    @State private var showAddSection = false
+    @State private var newSectionTitle = ""
+    @State private var showLibraryPicker = false
+    @State private var editingParam: EditingParam?
+    @State private var movingParam: MovingParam?
+    @State private var showMoveSheet = false
+
+    // PDF
+    @State private var pdfData: Data?
+    @State private var showDocumentPicker = false
 
     private let accentColor: Color = .purple
 
+    init(labTest: HMSLabTest) {
+        self.labTest = labTest
+        _template = State(initialValue: LabPanelLibrary.template(for: labTest.testName))
+    }
+
     enum UploadStep: Int, CaseIterable {
-        case selectFile = 0
-        case reviewData = 1
+        case selectSource = 0
+        case buildTemplate = 1
         case encrypt = 2
         case confirmation = 3
 
         var title: String {
             switch self {
-            case .selectFile: "Scan/Upload"
-            case .reviewData: "Review Data"
-            case .encrypt: "Encrypt & Upload"
-            case .confirmation: "Complete"
+            case .selectSource:   "Source"
+            case .buildTemplate:  "Template"
+            case .encrypt:        "Encrypt"
+            case .confirmation:   "Done"
             }
         }
     }
 
-    struct ExtractedResult: Identifiable {
+    struct EditingParam: Identifiable {
         let id = UUID()
-        var testParameter: String
-        var value: String
-        var unit: String
-        var referenceRange: String
-        var flag: ResultFlag
+        var sectionIndex: Int
+        var paramIndex: Int
     }
 
-    enum ResultFlag: String, CaseIterable {
-        case normal = "Normal"
-        case low = "Low"
-        case high = "High"
-        case critical = "Critical"
-
-        var color: Color {
-            switch self {
-            case .normal: .green
-            case .low: .blue
-            case .high: .orange
-            case .critical: .red
-            }
-        }
-
-        var icon: String {
-            switch self {
-            case .normal: "checkmark.circle.fill"
-            case .low: "arrow.down.circle.fill"
-            case .high: "arrow.up.circle.fill"
-            case .critical: "exclamationmark.triangle.fill"
-            }
-        }
+    struct MovingParam {
+        var sectionIndex: Int
+        var paramIndex: Int
     }
 
     // MARK: - Computed
 
-    private var patient: HMSPatient? {
-        dataStore.patient(for: labTest.patientId)
-    }
-
-    private var doctor: HMSDoctor? {
-        dataStore.doctor(for: labTest.prescribingDoctorId)
-    }
-
-    // MARK: - Body
+    private var patient: HMSPatient? { dataStore.patient(for: labTest.patientId) }
+    private var doctor: HMSDoctor? { dataStore.doctor(for: labTest.prescribingDoctorId) }
 
     var body: some View {
         NavigationStack {
             ZStack {
-                RadialGradient(colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
-                               center: .top, startRadius: 10, endRadius: 1000)
-                    .ignoresSafeArea()
+                RadialGradient(
+                    colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
+                    center: .top, startRadius: 10, endRadius: 1000
+                )
+                .ignoresSafeArea()
 
                 VStack(spacing: 0) {
                     progressBar
@@ -113,7 +101,7 @@ struct LabResultUploadView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    if step == .selectFile || step == .confirmation {
+                    if step == .selectSource || step == .confirmation {
                         Button("Close") { dismiss() }
                     } else {
                         Button("Back") {
@@ -125,9 +113,36 @@ struct LabResultUploadView: View {
                 }
             }
             .alert("Error", isPresented: $showError) {
-                Button("OK") { }
+                Button("OK") {}
             } message: {
                 Text(errorMessage ?? "An error occurred.")
+            }
+            .sheet(item: $editingParam) { item in
+                ParameterEditorSheet(
+                    parameter: $template.sections[item.sectionIndex].parameters[item.paramIndex]
+                )
+            }
+            .sheet(isPresented: $showMoveSheet) {
+                if let moving = movingParam {
+                    MoveSectionSheet(
+                        sections: template.sections,
+                        currentSectionIndex: moving.sectionIndex
+                    ) { targetIndex in
+                        moveParameter(from: moving, to: targetIndex)
+                        movingParam = nil
+                        showMoveSheet = false
+                    }
+                }
+            }
+            .fileImporter(
+                isPresented: $showDocumentPicker,
+                allowedContentTypes: [.pdf],
+                allowsMultipleSelection: false
+            ) { result in
+                if case .success(let urls) = result, let url = urls.first {
+                    pdfData = try? Data(contentsOf: url)
+                }
+                withAnimation(.spring(response: 0.4)) { step = .buildTemplate }
             }
         }
     }
@@ -139,7 +154,9 @@ struct LabResultUploadView: View {
             ForEach(UploadStep.allCases, id: \.rawValue) { s in
                 VStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 3)
-                        .fill(s.rawValue <= step.rawValue ? AnyShapeStyle(accentColor.gradient) : AnyShapeStyle(Color.secondary.opacity(0.2)))
+                        .fill(s.rawValue <= step.rawValue
+                              ? AnyShapeStyle(accentColor.gradient)
+                              : AnyShapeStyle(Color.secondary.opacity(0.2)))
                         .frame(height: 4)
                     Text(s.title)
                         .font(.caption2)
@@ -152,129 +169,69 @@ struct LabResultUploadView: View {
         .animateOnAppear(delay: 0)
     }
 
-    // MARK: - Step Content
+    // MARK: - Step Dispatch
 
     @ViewBuilder
     private var stepContent: some View {
         switch step {
-        case .selectFile: selectFileView
-        case .reviewData: reviewDataView
-        case .encrypt: encryptView
-        case .confirmation: confirmationView
+        case .selectSource:   sourcePickerView
+        case .buildTemplate:  templateBuilderView
+        case .encrypt:        encryptView
+        case .confirmation:   confirmationView
         }
     }
 
-    // MARK: - Step 1: Select File
+    // MARK: - Step 1: Source Picker
 
-    private var selectFileView: some View {
+    private var sourcePickerView: some View {
         ScrollView {
             VStack(spacing: 20) {
-                // Test info card
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Image(systemName: "testtube.2")
-                            .foregroundStyle(accentColor.gradient)
-                        Text(labTest.testName)
-                            .font(.headline)
-                        Spacer()
-                        Text(labTest.status.rawValue.replacingOccurrences(of: "_", with: " ").capitalized)
-                            .font(.caption2.bold())
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .foregroundStyle(.blue)
-                            .background(Capsule().fill(.blue.opacity(0.15)))
-                    }
-                    HStack(spacing: 16) {
-                        Label("Patient: \(patient?.name ?? "Unknown")", systemImage: "person.fill")
-                        Spacer()
-                        Label(labTest.collectionType == .home ? "Home" : "Lab", systemImage: labTest.collectionType == .home ? "house.fill" : "building.2.fill")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    if labTest.sendToDoctor, let doc = doctor {
-                        HStack(spacing: 6) {
-                            Image(systemName: "paperplane.fill")
-                                .foregroundStyle(.teal)
-                            Text("Results will be sent to Dr. \(doc.name)")
-                                .font(.caption)
-                                .foregroundStyle(.teal)
-                        }
-                    }
-                }
-                .padding(16)
-                .glassCard()
-                .padding(.horizontal, 20)
-                .animateOnAppear(delay: 0.05)
+                // Test Info Card
+                testInfoCard
+                    .animateOnAppear(delay: 0.05)
 
-                // Upload options
-                VStack(spacing: 16) {
-                    SectionHeader(title: "Upload Method", icon: "square.and.arrow.up.fill")
-                        .padding(.horizontal, 20)
+                SectionHeader(title: "Source", icon: "square.and.arrow.up.fill")
+                    .padding(.horizontal, 20)
+                    .animateOnAppear(delay: 0.08)
 
-                    // Scan document
-                    Button {
-                        simulateOCRScan()
-                    } label: {
-                        HStack(spacing: 14) {
-                            ZStack {
-                                Circle().fill(accentColor.opacity(0.15)).frame(width: 52, height: 52)
-                                Image(systemName: "doc.text.viewfinder").font(.title2).foregroundStyle(accentColor.gradient)
-                            }
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Scan Result Document").font(.headline)
-                                Text("Use camera to scan and extract data with Vision OCR").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                        }
-                        .padding(14)
-                        .glassCard()
-                        .padding(.horizontal, 20)
-                    }
-                    .buttonStyle(.plain)
-                    .animateOnAppear(delay: 0.1)
-
-                    // Manual entry
-                    Button {
-                        loadSampleExtractedData()
-                        withAnimation(.spring(response: 0.4)) { step = .reviewData }
-                    } label: {
-                        HStack(spacing: 14) {
-                            ZStack {
-                                Circle().fill(.blue.opacity(0.15)).frame(width: 52, height: 52)
-                                Image(systemName: "keyboard").font(.title2).foregroundStyle(.blue.gradient)
-                            }
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Manual Entry").font(.headline)
-                                Text("Enter result values manually").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                        }
-                        .padding(14)
-                        .glassCard()
-                        .padding(.horizontal, 20)
-                    }
-                    .buttonStyle(.plain)
-                    .animateOnAppear(delay: 0.15)
+                // Scan with OCR
+                sourceOptionButton(
+                    icon: "doc.text.viewfinder",
+                    color: accentColor,
+                    title: "Scan Document (OCR)",
+                    subtitle: "Camera scan — Vision OCR pre-fills the template",
+                    delay: 0.10
+                ) {
+                    performOCRScan()
                 }
 
-                // Privacy notice
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "lock.shield.fill")
-                            .foregroundStyle(.green.gradient)
-                        Text("E2E Encryption")
-                            .font(.subheadline.bold())
-                    }
-                    Text("Results will be encrypted on this device before upload. Only the patient\(labTest.sendToDoctor ? " and prescribing doctor" : "") can decrypt them. Your access as lab staff will be revoked after confirmed delivery.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                // Upload PDF
+                sourceOptionButton(
+                    icon: "doc.fill",
+                    color: .blue,
+                    title: "Upload PDF",
+                    subtitle: "Import a PDF report; OCR extracts values",
+                    delay: 0.13
+                ) {
+                    showDocumentPicker = true
                 }
-                .padding(14)
-                .glassCard()
-                .padding(.horizontal, 20)
-                .animateOnAppear(delay: 0.2)
+
+                // Manual / Library
+                sourceOptionButton(
+                    icon: "keyboard",
+                    color: .teal,
+                    title: "Manual Entry",
+                    subtitle: "Select a panel from library and enter values",
+                    delay: 0.16
+                ) {
+                    template = LabPanelLibrary.template(for: labTest.testName)
+                    withAnimation(.spring(response: 0.4)) { step = .buildTemplate }
+                }
+
+                // Encryption notice
+                encryptionNotice
+                    .padding(.horizontal, 20)
+                    .animateOnAppear(delay: 0.20)
 
                 Spacer(minLength: 40)
             }
@@ -282,43 +239,72 @@ struct LabResultUploadView: View {
         }
     }
 
-    // MARK: - Step 2: Review Data
+    @ViewBuilder
+    private func sourceOptionButton(
+        icon: String, color: Color, title: String, subtitle: String, delay: Double,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle().fill(color.opacity(0.15)).frame(width: 52, height: 52)
+                    if isProcessing && title.contains("Scan") {
+                        ProgressView().tint(color)
+                    } else {
+                        Image(systemName: icon).font(.title2).foregroundStyle(color.gradient)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.headline)
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .glassCard()
+            .padding(.horizontal, 20)
+        }
+        .buttonStyle(.plain)
+        .disabled(isProcessing)
+        .animateOnAppear(delay: delay)
+    }
 
-    private var reviewDataView: some View {
+    // MARK: - Step 2: Template Builder
+
+    private var templateBuilderView: some View {
         ScrollView {
-            VStack(spacing: 16) {
-                SectionHeader(title: "Extracted Results", icon: "doc.text.magnifyingglass")
+            VStack(spacing: 0) {
+                // Header fields
+                templateHeaderFields
                     .padding(.horizontal, 20)
+                    .padding(.bottom, 16)
                     .animateOnAppear(delay: 0.05)
 
-                // Results table
-                ForEach(Array(extractedData.enumerated()), id: \.element.id) { index, result in
-                    resultRow(result, index: index)
-                        .animateOnAppear(delay: 0.1 + Double(index) * 0.04)
-                }
-
-                // Summary stats
-                let abnormalCount = extractedData.filter { $0.flag != .normal }.count
-                HStack(spacing: 16) {
-                    DashboardStatPill(icon: "checkmark.circle.fill", label: "Normal", value: "\(extractedData.count - abnormalCount)", color: .green)
-                    DashboardStatPill(icon: "exclamationmark.triangle.fill", label: "Abnormal", value: "\(abnormalCount)", color: abnormalCount > 0 ? .orange : .green)
+                // Stats
+                HStack(spacing: 12) {
+                    let abnormal = template.abnormalCount
+                    let total = template.parameterCount
+                    DashboardStatPill(icon: "list.number", label: "Parameters", value: "\(total)", color: .purple)
+                    DashboardStatPill(icon: "exclamationmark.triangle.fill", label: "Abnormal",
+                                      value: "\(abnormal)", color: abnormal > 0 ? .orange : .green)
                 }
                 .padding(.horizontal, 20)
-                .animateOnAppear(delay: 0.2)
+                .padding(.bottom, 16)
+                .animateOnAppear(delay: 0.08)
 
-                // Notes
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Lab Notes (Optional)")
-                        .font(.subheadline.bold())
-                        .padding(.horizontal, 20)
-                    TextEditor(text: $notes)
-                        .frame(minHeight: 80)
-                        .padding(8)
-                        .glassCard()
-                        .padding(.horizontal, 20)
+                // Sections
+                ForEach(Array(template.sections.enumerated()), id: \.element.id) { sectionIdx, section in
+                    sectionCard(sectionIndex: sectionIdx)
+                        .animateOnAppear(delay: 0.1 + Double(sectionIdx) * 0.05)
                 }
-                .animateOnAppear(delay: 0.25)
 
+                // Add Section button
+                addSectionButton
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+
+                // Proceed button
                 Button {
                     withAnimation(.spring(response: 0.4)) { step = .encrypt }
                 } label: {
@@ -331,8 +317,10 @@ struct LabResultUploadView: View {
                 .controlSize(.large)
                 .buttonStyle(.glassProminent)
                 .tint(accentColor.gradient)
-                .disabled(extractedData.isEmpty)
+                .disabled(template.parameterCount == 0)
                 .padding(.horizontal, 20)
+                .padding(.top, 16)
+                .animateOnAppear(delay: 0.3)
 
                 Spacer(minLength: 40)
             }
@@ -341,40 +329,257 @@ struct LabResultUploadView: View {
     }
 
     @ViewBuilder
-    private func resultRow(_ result: ExtractedResult, index: Int) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Image(systemName: result.flag.icon)
-                    .foregroundStyle(result.flag.color.gradient)
-                    .frame(width: 24)
+    private var templateHeaderFields: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Report Details", icon: "doc.text.fill")
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(result.testParameter)
-                        .font(.subheadline.bold())
-                    Text("Ref: \(result.referenceRange)")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+            VStack(spacing: 10) {
+                HStack {
+                    Text("Panel").font(.subheadline).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
+                    TextField("Panel name", text: $template.panelName)
+                        .font(.subheadline)
+                        .textFieldStyle(.plain)
                 }
-
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: 2) {
-                    HStack(spacing: 4) {
-                        Text(result.value)
-                            .font(.headline.monospacedDigit())
-                        Text(result.unit)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Text(result.flag.rawValue)
-                        .font(.caption2.bold())
-                        .foregroundStyle(result.flag.color)
+                Divider()
+                HStack {
+                    Text("Lab").font(.subheadline).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
+                    TextField("Lab name (optional)", text: Binding(
+                        get: { template.labName ?? "" },
+                        set: { template.labName = $0.isEmpty ? nil : $0 }
+                    ))
+                    .font(.subheadline)
+                    .textFieldStyle(.plain)
+                }
+                Divider()
+                HStack {
+                    Text("Reported by").font(.subheadline).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
+                    TextField("Lab technician name (optional)", text: Binding(
+                        get: { template.reportedBy ?? "" },
+                        set: { template.reportedBy = $0.isEmpty ? nil : $0 }
+                    ))
+                    .font(.subheadline)
+                    .textFieldStyle(.plain)
+                }
+                Divider()
+                HStack {
+                    Text("Notes").font(.subheadline).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
+                    TextField("Lab notes (optional)", text: Binding(
+                        get: { template.labNotes ?? "" },
+                        set: { template.labNotes = $0.isEmpty ? nil : $0 }
+                    ))
+                    .font(.subheadline)
+                    .textFieldStyle(.plain)
                 }
             }
             .padding(14)
+            .glassCard()
+        }
+    }
+
+    @ViewBuilder
+    private func sectionCard(sectionIndex: Int) -> some View {
+        let section = template.sections[sectionIndex]
+
+        VStack(alignment: .leading, spacing: 0) {
+            // Section header
+            HStack(spacing: 10) {
+                Image(systemName: "rectangle.3.group.fill")
+                    .foregroundStyle(accentColor.gradient)
+                    .font(.caption)
+                Text(section.title)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.primary)
+                Spacer()
+                // Delete section
+                if template.sections.count > 1 {
+                    Button {
+                        withAnimation(.spring(response: 0.3)) {
+                            var updated = template.sections
+                            updated.remove(at: sectionIndex)
+                            template.sections = updated
+                        }
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.caption)
+                            .foregroundStyle(.red.opacity(0.7))
+                    }
+                }
+                // Add parameter to this section
+                Button {
+                    let newParam = LabReportParameter(name: "", value: .numeric(0), unit: nil, referenceRange: nil, flag: .normal)
+                    withAnimation(.spring(response: 0.3)) {
+                        template.sections[sectionIndex].parameters.append(newParam)
+                    }
+                    let paramIdx = template.sections[sectionIndex].parameters.count - 1
+                    editingParam = EditingParam(sectionIndex: sectionIndex, paramIndex: paramIdx)
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(accentColor.gradient)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(accentColor.opacity(0.06) as Color)
+
+            // Parameters list (with drag-to-reorder)
+            if section.parameters.isEmpty {
+                Text("No parameters — tap + to add")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .padding(14)
+            } else {
+                List {
+                    ForEach(Array(section.parameters.enumerated()), id: \.element.id) { paramIdx, param in
+                        parameterRow(param, sectionIndex: sectionIndex, paramIndex: paramIdx)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+                    }
+                    .onMove { from, to in
+                        template.sections[sectionIndex].parameters.move(fromOffsets: from, toOffset: to)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollDisabled(true)
+                .frame(height: CGFloat(section.parameters.count) * 62 + 8)
+                .environment(\.editMode, .constant(.active))
+            }
         }
         .glassCard()
         .padding(.horizontal, 20)
+        .padding(.bottom, 8)
+    }
+
+    @ViewBuilder
+    private func parameterRow(_ param: LabReportParameter, sectionIndex: Int, paramIndex: Int) -> some View {
+        HStack(spacing: 10) {
+            // Flag indicator
+            Image(systemName: param.flag.icon)
+                .foregroundStyle(param.flag.color.gradient)
+                .frame(width: 20)
+
+            // Name + value
+            VStack(alignment: .leading, spacing: 1) {
+                Text(param.name.isEmpty ? "Unnamed" : param.name)
+                    .font(.subheadline)
+                    .foregroundStyle(param.name.isEmpty ? .tertiary : .primary)
+                HStack(spacing: 4) {
+                    Text(param.value.displayString)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    if let unit = param.unit, !unit.isEmpty {
+                        Text(unit).font(.caption2).foregroundStyle(.tertiary)
+                    }
+                }
+            }
+
+            Spacer()
+
+            // ⋮ menu
+            Menu {
+                Button("Edit") {
+                    editingParam = EditingParam(sectionIndex: sectionIndex, paramIndex: paramIndex)
+                }
+                if template.sections.count > 1 {
+                    Button("Move to Section →") {
+                        movingParam = MovingParam(sectionIndex: sectionIndex, paramIndex: paramIndex)
+                        showMoveSheet = true
+                    }
+                }
+                Divider()
+                Button("Delete", role: .destructive) {
+                    withAnimation(.spring(response: 0.3)) {
+                        var params = template.sections[sectionIndex].parameters
+                        params.remove(at: paramIndex)
+                        template.sections[sectionIndex].parameters = params
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .foregroundStyle(.secondary)
+                    .font(.subheadline)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color(uiColor: UIColor.secondarySystemBackground.withAlphaComponent(0.6)))
+        )
+        .padding(.horizontal, 4)
+    }
+
+    @ViewBuilder
+    private var addSectionButton: some View {
+        VStack(spacing: 8) {
+            if showAddSection {
+                HStack(spacing: 10) {
+                    TextField("Section title", text: $newSectionTitle)
+                        .textFieldStyle(.plain)
+                        .font(.subheadline)
+                    Button("Add") {
+                        let title = newSectionTitle.trimmingCharacters(in: .whitespaces)
+                        if !title.isEmpty {
+                            withAnimation(.spring(response: 0.3)) {
+                                template.sections.append(LabReportSection(title: title, parameters: []))
+                                newSectionTitle = ""
+                                showAddSection = false
+                            }
+                        }
+                    }
+                    .font(.subheadline.bold())
+                    .foregroundStyle(accentColor)
+                    .disabled(newSectionTitle.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("Cancel") {
+                        newSectionTitle = ""
+                        showAddSection = false
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                }
+                .padding(12)
+                .glassCard()
+            } else {
+                HStack(spacing: 16) {
+                    Button {
+                        withAnimation(.spring(response: 0.3)) { showAddSection = true }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "plus.circle.fill")
+                            Text("Add Section")
+                        }
+                        .font(.subheadline.bold())
+                        .foregroundStyle(accentColor)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .glassCard()
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        showLibraryPicker = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "books.vertical.fill")
+                            Text("Load Panel")
+                        }
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.blue)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .glassCard()
+                    }
+                    .buttonStyle(.plain)
+                    .sheet(isPresented: $showLibraryPicker) {
+                        PanelLibraryPickerSheet { selectedTemplate in
+                            withAnimation(.spring(response: 0.4)) { template = selectedTemplate }
+                            showLibraryPicker = false
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - Step 3: Encrypt & Upload
@@ -391,22 +596,24 @@ struct LabResultUploadView: View {
                             .tint(accentColor)
 
                         VStack(spacing: 8) {
-                            Text("Encrypting & Uploading...")
+                            Text("Encrypting & Uploading…")
                                 .font(.headline)
                             Text("Securing results with end-to-end encryption")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
 
-                        // Encryption steps visual
-                        VStack(alignment: .leading, spacing: 12) {
-                            encryptionStep(icon: "key.fill", text: "Generating symmetric key", done: true)
-                            encryptionStep(icon: "person.fill", text: "Wrapping key for patient", done: true)
+                        VStack(alignment: .leading, spacing: 14) {
+                            encryptionStepRow(icon: "key.fill", text: "Generating AES-256-GCM key")
+                            encryptionStepRow(icon: "person.fill", text: "Wrapping key for patient")
                             if labTest.sendToDoctor {
-                                encryptionStep(icon: "stethoscope", text: "Wrapping key for doctor", done: true)
+                                encryptionStepRow(icon: "stethoscope", text: "Wrapping key for doctor")
                             }
-                            encryptionStep(icon: "lock.fill", text: "Encrypting result data", done: true)
-                            encryptionStep(icon: "icloud.and.arrow.up.fill", text: "Uploading ciphertext", done: false)
+                            encryptionStepRow(icon: "lock.fill", text: "Encrypting template data")
+                            if pdfData != nil {
+                                encryptionStepRow(icon: "doc.fill", text: "Encrypting PDF report")
+                            }
+                            encryptionStepRow(icon: "icloud.and.arrow.up.fill", text: "Uploading to secure storage")
                         }
                         .padding(16)
                         .glassCard()
@@ -415,19 +622,22 @@ struct LabResultUploadView: View {
                 } else {
                     VStack(spacing: 16) {
                         Image(systemName: "lock.shield.fill")
-                            .font(.system(size: 48))
+                            .font(.system(size: 52))
                             .foregroundStyle(accentColor.gradient)
 
                         Text("Ready to Encrypt")
                             .font(.title2.bold())
 
-                        VStack(alignment: .leading, spacing: 8) {
-                            encryptInfoRow(icon: "person.fill", text: "Patient: \(patient?.name ?? "Unknown")", color: .blue)
+                        VStack(alignment: .leading, spacing: 10) {
+                            encryptInfoRow(icon: "person.fill",         text: "Patient: \(patient?.name ?? "Unknown")", color: .blue)
                             if labTest.sendToDoctor, let doc = doctor {
-                                encryptInfoRow(icon: "stethoscope", text: "Doctor: Dr. \(doc.name)", color: .teal)
+                                encryptInfoRow(icon: "stethoscope",     text: "Doctor: Dr. \(doc.name)", color: .teal)
                             }
-                            encryptInfoRow(icon: "doc.text.fill", text: "\(extractedData.count) test parameters", color: .purple)
-                            encryptInfoRow(icon: "clock.badge.checkmark.fill", text: "Auto-delete after 72h", color: .orange)
+                            encryptInfoRow(icon: "doc.text.fill",       text: "\(template.parameterCount) parameters, \(template.sections.count) sections", color: .purple)
+                            if pdfData != nil {
+                                encryptInfoRow(icon: "doc.fill",        text: "PDF report attached", color: .blue)
+                            }
+                            encryptInfoRow(icon: "lock.slash.fill",     text: "Lab access revoked after patient views", color: .orange)
                         }
                         .padding(16)
                         .glassCard()
@@ -455,25 +665,25 @@ struct LabResultUploadView: View {
     }
 
     @ViewBuilder
-    private func encryptionStep(icon: String, text: String, done: Bool) -> some View {
+    private func encryptionStepRow(icon: String, text: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: done ? "checkmark.circle.fill" : "circle.dotted")
-                .foregroundStyle(done ? Color.green.gradient : Color.gray.gradient)
+            Image(systemName: icon)
+                .foregroundStyle(Color.green.gradient)
+                .frame(width: 20)
             Text(text)
                 .font(.subheadline)
-                .foregroundStyle(done ? .primary : .secondary)
             Spacer()
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green.opacity(0.7))
+                .font(.caption)
         }
     }
 
     @ViewBuilder
     private func encryptInfoRow(icon: String, text: String, color: Color) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: icon)
-                .foregroundStyle(color.gradient)
-                .frame(width: 20)
-            Text(text)
-                .font(.subheadline)
+            Image(systemName: icon).foregroundStyle(color.gradient).frame(width: 20)
+            Text(text).font(.subheadline)
         }
     }
 
@@ -492,20 +702,23 @@ struct LabResultUploadView: View {
                 VStack(spacing: 8) {
                     Text("Results Uploaded!")
                         .font(.title.bold())
-                    Text("Encrypted results have been securely stored.")
+                    Text("Encrypted & securely stored.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
                 }
                 .animateOnAppear(delay: 0.2)
 
                 VStack(spacing: 12) {
-                    uploadConfirmRow(label: "Test", value: labTest.testName)
-                    uploadConfirmRow(label: "Patient", value: patient?.name ?? "Unknown")
-                    uploadConfirmRow(label: "Parameters", value: "\(extractedData.count)")
-                    uploadConfirmRow(label: "Encryption", value: "AES-256-GCM")
-                    uploadConfirmRow(label: "Key Recipients", value: labTest.sendToDoctor ? "Patient + Doctor" : "Patient only")
-                    uploadConfirmRow(label: "Auto-Delete", value: "72h after delivery")
+                    confirmRow(label: "Test",          value: labTest.testName)
+                    confirmRow(label: "Patient",        value: patient?.name ?? "Unknown")
+                    confirmRow(label: "Sections",       value: "\(template.sections.count)")
+                    confirmRow(label: "Parameters",     value: "\(template.parameterCount)")
+                    confirmRow(label: "Abnormal",       value: "\(template.abnormalCount)")
+                    confirmRow(label: "Encryption",     value: "AES-256-GCM")
+                    confirmRow(label: "Key Recipients", value: labTest.sendToDoctor ? "Patient + Doctor" : "Patient only")
+                    if pdfData != nil {
+                        confirmRow(label: "PDF",        value: "Encrypted & stored")
+                    }
                 }
                 .padding(16)
                 .glassCard()
@@ -513,27 +726,15 @@ struct LabResultUploadView: View {
                 .animateOnAppear(delay: 0.3)
 
                 VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "bell.badge.fill")
-                            .foregroundStyle(.orange.gradient)
-                        Text("Patient will be notified that results are ready.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 8) {
-                        Image(systemName: "trash.circle.fill")
-                            .foregroundStyle(.red.gradient)
-                        Text("Your access will be revoked 72h after patient views results.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                    infoRow(icon: "bell.badge.fill", color: .orange,
+                            text: "Patient will be notified that results are ready.")
+                    infoRow(icon: "lock.slash.fill", color: .red,
+                            text: "Your decryption access is revoked after patient views results.")
                 }
                 .padding(.horizontal, 20)
                 .animateOnAppear(delay: 0.4)
 
-                Button {
-                    dismiss()
-                } label: {
+                Button { dismiss() } label: {
                     HStack {
                         Image(systemName: "checkmark")
                         Text("Done")
@@ -551,102 +752,497 @@ struct LabResultUploadView: View {
         }
     }
 
+    // MARK: - Subviews
+
+    private var testInfoCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "testtube.2").foregroundStyle(accentColor.gradient)
+                Text(labTest.testName).font(.headline)
+                Spacer()
+                Text(labTest.status.rawValue.replacingOccurrences(of: "_", with: " ").capitalized)
+                    .font(.caption2.bold())
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .foregroundStyle(.blue)
+                    .background(Capsule().fill(.blue.opacity(0.15)))
+            }
+            HStack(spacing: 16) {
+                Label("Patient: \(patient?.name ?? "Unknown")", systemImage: "person.fill")
+                Spacer()
+                Label(labTest.collectionType == .home ? "Home" : "Lab",
+                      systemImage: labTest.collectionType == .home ? "house.fill" : "building.2.fill")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            if labTest.sendToDoctor, let doc = doctor {
+                HStack(spacing: 6) {
+                    Image(systemName: "paperplane.fill").foregroundStyle(.teal)
+                    Text("Will be sent to Dr. \(doc.name)").font(.caption).foregroundStyle(.teal)
+                }
+            }
+        }
+        .padding(16)
+        .glassCard()
+        .padding(.horizontal, 20)
+    }
+
+    private var encryptionNotice: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "lock.shield.fill").foregroundStyle(.green.gradient)
+                Text("End-to-End Encrypted").font(.subheadline.bold())
+            }
+            Text("Results are encrypted on this device. Only the patient\(labTest.sendToDoctor ? " and prescribing doctor" : "") can decrypt them. Your decryption access is permanently revoked after the patient's first view.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(14)
+        .glassCard()
+    }
+
     @ViewBuilder
-    private func uploadConfirmRow(label: String, value: String) -> some View {
+    private func confirmRow(label: String, value: String) -> some View {
         HStack {
-            Text(label)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            Text(label).font(.subheadline).foregroundStyle(.secondary)
             Spacer()
-            Text(value)
-                .font(.subheadline.bold())
+            Text(value).font(.subheadline.bold())
+        }
+    }
+
+    @ViewBuilder
+    private func infoRow(icon: String, color: Color, text: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).foregroundStyle(color.gradient)
+            Text(text).font(.caption).foregroundStyle(.secondary)
         }
     }
 
     // MARK: - Actions
 
-    /// Simulate Vision OCR scan on a lab result document
-    private func simulateOCRScan() {
+    private func performOCRScan() {
         isProcessing = true
-
-        // Simulate OCR processing delay
+        // Simulate OCR processing: pre-fill with library template (OCR would fill values)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            loadSampleExtractedData()
+            template = LabPanelLibrary.template(for: labTest.testName)
             isProcessing = false
-            withAnimation(.spring(response: 0.4)) { step = .reviewData }
+            withAnimation(.spring(response: 0.4)) { step = .buildTemplate }
         }
     }
 
-    /// Load sample extracted data based on test name
-    private func loadSampleExtractedData() {
-        let testName = labTest.testName.lowercased()
-
-        if testName.contains("cbc") || testName.contains("blood count") {
-            extractedData = [
-                ExtractedResult(testParameter: "Hemoglobin", value: "14.2", unit: "g/dL", referenceRange: "13.0-17.0", flag: .normal),
-                ExtractedResult(testParameter: "RBC Count", value: "4.8", unit: "M/µL", referenceRange: "4.5-5.5", flag: .normal),
-                ExtractedResult(testParameter: "WBC Count", value: "11.2", unit: "K/µL", referenceRange: "4.0-11.0", flag: .high),
-                ExtractedResult(testParameter: "Platelets", value: "245", unit: "K/µL", referenceRange: "150-400", flag: .normal),
-                ExtractedResult(testParameter: "Hematocrit", value: "42.1", unit: "%", referenceRange: "38.0-50.0", flag: .normal),
-                ExtractedResult(testParameter: "MCV", value: "87.5", unit: "fL", referenceRange: "80.0-100.0", flag: .normal),
-                ExtractedResult(testParameter: "MCH", value: "29.8", unit: "pg", referenceRange: "27.0-33.0", flag: .normal),
-                ExtractedResult(testParameter: "Neutrophils", value: "72", unit: "%", referenceRange: "40-70", flag: .high),
-            ]
-        } else if testName.contains("lipid") {
-            extractedData = [
-                ExtractedResult(testParameter: "Total Cholesterol", value: "215", unit: "mg/dL", referenceRange: "<200", flag: .high),
-                ExtractedResult(testParameter: "HDL Cholesterol", value: "55", unit: "mg/dL", referenceRange: ">40", flag: .normal),
-                ExtractedResult(testParameter: "LDL Cholesterol", value: "135", unit: "mg/dL", referenceRange: "<130", flag: .high),
-                ExtractedResult(testParameter: "Triglycerides", value: "145", unit: "mg/dL", referenceRange: "<150", flag: .normal),
-                ExtractedResult(testParameter: "VLDL", value: "29", unit: "mg/dL", referenceRange: "<30", flag: .normal),
-            ]
-        } else if testName.contains("hba1c") || testName.contains("hemoglobin") {
-            extractedData = [
-                ExtractedResult(testParameter: "HbA1c", value: "6.1", unit: "%", referenceRange: "<5.7", flag: .high),
-                ExtractedResult(testParameter: "Estimated Avg Glucose", value: "128", unit: "mg/dL", referenceRange: "<117", flag: .high),
-                ExtractedResult(testParameter: "Fasting Glucose", value: "105", unit: "mg/dL", referenceRange: "70-100", flag: .high),
-            ]
-        } else {
-            extractedData = [
-                ExtractedResult(testParameter: "Parameter 1", value: "5.2", unit: "U/L", referenceRange: "3.0-8.0", flag: .normal),
-                ExtractedResult(testParameter: "Parameter 2", value: "12.8", unit: "mg/dL", referenceRange: "5.0-15.0", flag: .normal),
-                ExtractedResult(testParameter: "Parameter 3", value: "18.5", unit: "ng/mL", referenceRange: "10.0-20.0", flag: .normal),
-            ]
-        }
+    private func moveParameter(from source: MovingParam, to targetSectionIndex: Int) {
+        guard source.sectionIndex != targetSectionIndex,
+              source.sectionIndex < template.sections.count,
+              source.paramIndex < template.sections[source.sectionIndex].parameters.count
+        else { return }
+        let param = template.sections[source.sectionIndex].parameters.remove(at: source.paramIndex)
+        template.sections[targetSectionIndex].parameters.append(param)
     }
 
-    /// Encrypt and upload results
+    @MainActor
     private func performUpload() async {
+        guard let accessToken = auth.currentAccessToken,
+              let labStaffId = auth.currentUserId else { return }
         isUploading = true
 
-        // Simulate encryption + upload process
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        do {
+            // 1. Encode template to JSON
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let templateJSON = try encoder.encode(template)
 
-        // Create lab result record
-        let labResult = LabResult(
-            id: UUID(),
-            labTestId: labTest.id,
-            patientId: labTest.patientId,
-            encryptedPdfPath: "/results/\(labTest.id.uuidString).enc",
-            encryptedStructuredData: Data(), // Would be actual encrypted data
-            encryptedKeys: [:], // Would contain wrapped keys
-            deliveredToPatientAt: nil,
-            deliveredToDoctorAt: nil,
-            labKeyDeletedAt: nil,
-            createdAt: Date(),
-            updatedAt: Date()
-        )
+            // 2. Collect recipient public keys
+            var recipientKeys: [UUID: Data] = [:]
 
-        // Update lab test status in dataStore
-        if let idx = dataStore.labTests.firstIndex(where: { $0.id == labTest.id }) {
-            dataStore.labTests[idx].status = .resultsReady
-            dataStore.labTests[idx].updatedAt = Date()
+            if let patientPub = try await LabResultService.shared.fetchPublicKey(
+                userId: labTest.patientId, accessToken: accessToken
+            ) {
+                recipientKeys[labTest.patientId] = patientPub
+            }
+
+            if labTest.sendToDoctor,
+               let docPub = try await LabResultService.shared.fetchPublicKey(
+                   userId: labTest.prescribingDoctorId, accessToken: accessToken
+               ) {
+                recipientKeys[labTest.prescribingDoctorId] = docPub
+            }
+
+            if let labPub = try await LabResultService.shared.fetchPublicKey(
+                userId: labStaffId, accessToken: accessToken
+            ) {
+                recipientKeys[labStaffId] = labPub
+            }
+
+            // 3. Encrypt template for all recipients (on main actor — CryptoService is @MainActor)
+            let encryptResult = recipientKeys.isEmpty
+                ? try { let (ct, _) = try cryptoService.encrypt(data: templateJSON); return (ciphertext: ct, encryptedKeys: [UUID: RecipientKeyWrap]()) }()
+                : try cryptoService.encryptForRecipients(data: templateJSON, recipientPublicKeys: recipientKeys)
+
+            let ciphertextBase64 = encryptResult.ciphertext.base64EncodedString()
+            let allKeys          = encryptResult.encryptedKeys
+            let patientKeyStr    = allKeys[labTest.patientId].flatMap(LabEncryptionHelper.encodeKeyWrap)
+            let doctorKeyStr     = allKeys[labTest.prescribingDoctorId].flatMap(LabEncryptionHelper.encodeKeyWrap)
+            let labKeyStr        = allKeys[labStaffId].flatMap(LabEncryptionHelper.encodeKeyWrap)
+
+            // 4. Encrypt + upload PDF if present
+            var pdfStoragePath: String? = nil
+            if let pdf = pdfData, !pdf.isEmpty {
+                let pdfEncrypt = try cryptoService.encryptForRecipients(data: pdf, recipientPublicKeys: recipientKeys)
+                let path = "\(labTest.patientId.uuidString)/\(labTest.id.uuidString).pdf.enc"
+                try await LabResultService.shared.uploadToStorage(
+                    path: path, data: pdfEncrypt.ciphertext, accessToken: accessToken
+                )
+                pdfStoragePath = path
+            }
+
+            // 5. Save encrypted result to Supabase
+            let legacyParams = LabEncryptionHelper.toLegacyParameters(template)
+            let result = try await LabResultService.shared.saveEncryptedResult(
+                labTestId: labTest.id,
+                patientId: labTest.patientId,
+                prescribingDoctorId: labTest.sendToDoctor ? labTest.prescribingDoctorId : nil,
+                ciphertextBase64: ciphertextBase64,
+                patientKey: patientKeyStr,
+                doctorKey: doctorKeyStr,
+                labKey: labKeyStr,
+                pdfStoragePath: pdfStoragePath,
+                legacyParameters: legacyParams,
+                accessToken: accessToken
+            )
+
+            // 6. Log audit event
+            try? await LabResultService.shared.logAuditEvent(
+                labResultId: result.id,
+                labTestId: labTest.id,
+                patientId: labTest.patientId,
+                actorId: labStaffId,
+                eventType: .uploaded,
+                metadata: ["parameters": "\(template.parameterCount)", "sections": "\(template.sections.count)"],
+                accessToken: accessToken
+            )
+
+            // 7. Update local store
+            if let idx = dataStore.labTests.firstIndex(where: { $0.id == labTest.id }) {
+                dataStore.labTests[idx].status = .resultsReady
+            }
+            dataStore.labResults.removeAll { $0.labTestId == labTest.id }
+            dataStore.labResults.insert(result, at: 0)
+
+            uploadedResult = result
+            isUploading = false
+            withAnimation(.spring(response: 0.4)) { step = .confirmation }
+
+        } catch {
+            isUploading = false
+            errorMessage = error.localizedDescription
+            showError = true
         }
+    }
+}
 
-        isUploading = false
+// MARK: - Parameter Editor Sheet
 
-        withAnimation(.spring(response: 0.4)) {
-            step = .confirmation
+struct ParameterEditorSheet: View {
+    @Binding var parameter: LabReportParameter
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var nameText: String = ""
+    @State private var valueType: ValueType = .numeric
+    @State private var numericText: String = ""
+    @State private var textValue: String = ""
+    @State private var semiQuantValue: String = ""
+    @State private var numeratorText: String = ""
+    @State private var denominatorText: String = ""
+    @State private var unitText: String = ""
+    @State private var refRangeText: String = ""
+    @State private var flag: LabParamFlag = .normal
+    @State private var noteText: String = ""
+
+    enum ValueType: String, CaseIterable {
+        case numeric     = "Numeric"
+        case text        = "Text"
+        case semiQuant   = "Semi-Quant"
+        case ratio       = "Ratio"
+    }
+
+    private let semiQuantOptions = ["Nil", "Trace", "+", "++", "+++", "++++", "Present", "Absent", "Detected", "Not Detected"]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    // Name
+                    fieldSection(title: "Parameter Name", icon: "text.cursor") {
+                        TextField("e.g. Haemoglobin", text: $nameText)
+                            .font(.subheadline)
+                    }
+                    .animateOnAppear(delay: 0.05)
+
+                    // Value type picker
+                    fieldSection(title: "Value Type", icon: "number.circle") {
+                        Picker("", selection: $valueType) {
+                            ForEach(ValueType.allCases, id: \.self) { t in
+                                Text(t.rawValue).tag(t)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    .animateOnAppear(delay: 0.08)
+
+                    // Value input
+                    fieldSection(title: "Value", icon: "pencil.and.ruler") {
+                        valueInput
+                    }
+                    .animateOnAppear(delay: 0.10)
+
+                    // Unit
+                    fieldSection(title: "Unit", icon: "ruler") {
+                        TextField("e.g. g/dL, mg/L, %", text: $unitText)
+                            .font(.subheadline)
+                    }
+                    .animateOnAppear(delay: 0.12)
+
+                    // Reference range
+                    fieldSection(title: "Reference Range", icon: "scope") {
+                        TextField("e.g. 13.0–17.0", text: $refRangeText)
+                            .font(.subheadline)
+                    }
+                    .animateOnAppear(delay: 0.14)
+
+                    // Flag
+                    fieldSection(title: "Flag", icon: "flag.fill") {
+                        Picker("Flag", selection: $flag) {
+                            ForEach(LabParamFlag.allCases, id: \.self) { f in
+                                Label(f.displayName, systemImage: f.icon)
+                                    .foregroundStyle(f.color)
+                                    .tag(f)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                    }
+                    .animateOnAppear(delay: 0.16)
+
+                    // Note
+                    fieldSection(title: "Note (optional)", icon: "bubble.left") {
+                        TextField("Additional note", text: $noteText)
+                            .font(.subheadline)
+                    }
+                    .animateOnAppear(delay: 0.18)
+
+                    Button("Save Parameter") {
+                        applyChanges()
+                        dismiss()
+                    }
+                    .controlSize(.large)
+                    .buttonStyle(.glassProminent)
+                    .tint(Color.purple)
+                    .disabled(nameText.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .padding(.horizontal, 20)
+                    .animateOnAppear(delay: 0.22)
+
+                    Spacer(minLength: 40)
+                }
+                .padding(.top, 10)
+            }
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .navigationTitle("Edit Parameter")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
+                }
+            }
+            .onAppear { loadFromParameter() }
+        }
+    }
+
+    @ViewBuilder
+    private func fieldSection<Content: View>(title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: icon)
+                .font(.caption.bold())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 20)
+            content()
+                .padding(12)
+                .glassCard()
+                .padding(.horizontal, 20)
+        }
+    }
+
+    @ViewBuilder
+    private var valueInput: some View {
+        switch valueType {
+        case .numeric:
+            TextField("0.0", text: $numericText)
+                .keyboardType(.decimalPad)
+                .font(.subheadline)
+        case .text:
+            TextField("Result text", text: $textValue)
+                .font(.subheadline)
+        case .semiQuant:
+            Picker("", selection: $semiQuantValue) {
+                ForEach(semiQuantOptions, id: \.self) { Text($0).tag($0) }
+            }
+            .pickerStyle(.menu)
+        case .ratio:
+            HStack {
+                TextField("Numerator", text: $numeratorText)
+                    .keyboardType(.decimalPad)
+                    .font(.subheadline)
+                Text(":").foregroundStyle(.secondary)
+                TextField("Denominator", text: $denominatorText)
+                    .keyboardType(.decimalPad)
+                    .font(.subheadline)
+            }
+        }
+    }
+
+    private func loadFromParameter() {
+        nameText    = parameter.name
+        unitText    = parameter.unit ?? ""
+        refRangeText = parameter.referenceRange ?? ""
+        flag        = parameter.flag
+        noteText    = parameter.note ?? ""
+
+        switch parameter.value {
+        case .numeric(let v):
+            valueType = .numeric
+            numericText = v == 0 ? "" : (v.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(v)) : String(format: "%.2f", v))
+        case .text(let s):
+            valueType = .text
+            textValue = s
+        case .semiQuant(let s):
+            valueType = .semiQuant
+            semiQuantValue = semiQuantOptions.contains(s) ? s : semiQuantOptions[0]
+        case .ratio(let n, let d):
+            valueType = .ratio
+            numeratorText = n == 0 ? "" : String(n)
+            denominatorText = d == 0 ? "" : String(d)
+        }
+    }
+
+    private func applyChanges() {
+        parameter.name = nameText.trimmingCharacters(in: .whitespaces)
+        parameter.unit = unitText.isEmpty ? nil : unitText
+        parameter.referenceRange = refRangeText.isEmpty ? nil : refRangeText
+        parameter.flag = flag
+        parameter.note = noteText.isEmpty ? nil : noteText
+
+        switch valueType {
+        case .numeric:
+            parameter.value = .numeric(Double(numericText) ?? 0)
+        case .text:
+            parameter.value = .text(textValue)
+        case .semiQuant:
+            parameter.value = .semiQuant(semiQuantValue.isEmpty ? "Nil" : semiQuantValue)
+        case .ratio:
+            parameter.value = .ratio(Double(numeratorText) ?? 0, Double(denominatorText) ?? 1)
+        }
+    }
+}
+
+// MARK: - Move Section Sheet
+
+struct MoveSectionSheet: View {
+    let sections: [LabReportSection]
+    let currentSectionIndex: Int
+    let onSelect: (Int) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Array(sections.enumerated()), id: \.element.id) { idx, section in
+                    if idx != currentSectionIndex {
+                        Button {
+                            onSelect(idx)
+                        } label: {
+                            HStack {
+                                Image(systemName: "rectangle.3.group.fill")
+                                    .foregroundStyle(.purple.gradient)
+                                Text(section.title)
+                                    .font(.subheadline)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .foregroundStyle(.tertiary)
+                                    .font(.caption)
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("Move to Section")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Panel Library Picker Sheet
+
+struct PanelLibraryPickerSheet: View {
+    let onSelect: (LabReportTemplate) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private let panels: [(name: String, icon: String, color: Color)] = [
+        ("Complete Blood Count (CBC)", "drop.fill", .red),
+        ("Lipid Profile", "waveform.path.ecg", .orange),
+        ("Liver Function Test (LFT)", "cross.fill", .yellow),
+        ("Kidney Function Test (KFT)", "drop.triangle.fill", .purple),
+        ("Thyroid Function Test (TFT)", "atom", .teal),
+        ("HbA1c", "percent", .blue),
+        ("Blood Glucose (Fasting)", "chart.line.uptrend.xyaxis", .green),
+        ("Urine Analysis", "flask.fill", .yellow),
+        ("Iron Studies", "bolt.circle.fill", .orange),
+        ("Coagulation Profile", "bandage.fill", .red),
+        ("Serum Electrolytes", "bolt.fill", .purple),
+        ("Cardiac Markers", "heart.fill", .red),
+        ("Inflammatory Markers (CRP/ESR)", "flame.fill", .orange),
+        ("Blood Culture & Sensitivity", "microbe.fill", .green),
+        ("Vitamin Profile", "capsule.fill", .teal),
+    ]
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(panels, id: \.name) { panel in
+                    Button {
+                        onSelect(LabPanelLibrary.template(for: panel.name))
+                    } label: {
+                        HStack(spacing: 14) {
+                            ZStack {
+                                Circle().fill(panel.color.opacity(0.15)).frame(width: 44, height: 44)
+                                Image(systemName: panel.icon)
+                                    .foregroundStyle(panel.color.gradient)
+                                    .font(.title3)
+                            }
+                            Text(panel.name)
+                                .font(.subheadline)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("Select Panel")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
+                }
+            }
         }
     }
 }

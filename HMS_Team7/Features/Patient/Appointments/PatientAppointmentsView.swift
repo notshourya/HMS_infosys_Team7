@@ -193,7 +193,7 @@ struct PatientAppointmentsView: View {
                     Image(systemName: "clock")
                         .font(.caption2)
                         .accessibilityHidden(true)
-                    Text(appointment.scheduledAt.mediumDateString)
+                    Text(appointment.timeSlot)
                         .font(.caption)
                 }
                 .foregroundStyle(.secondary)

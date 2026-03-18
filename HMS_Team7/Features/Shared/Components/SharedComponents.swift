@@ -457,6 +457,19 @@ extension View {
             .padding(20)
             .glassEffect(in: .rect(cornerRadius: cornerRadius))
     }
+
+    /// Lightweight glass style for inline form text fields.
+    /// Replaces `.textFieldStyle(.roundedBorder)` with the app's glassmorphism look.
+    func glassField(cornerRadius: CGFloat = 12) -> some View {
+        self
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+            )
+    }
 }
 
 // MARK: - Calendar Header View

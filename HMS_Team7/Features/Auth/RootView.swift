@@ -61,6 +61,7 @@ struct RootView: View {
                 .transition(.opacity)
             }
         }
+        .animation(.spring(response: 0.5, dampingFraction: 0.85), value: auth.pendingInviteToken != nil)
         .animation(.spring(response: 0.5, dampingFraction: 0.85), value: auth.isAuthenticated)
         .animation(.spring(response: 0.5, dampingFraction: 0.85), value: auth.isSigningOut)
         .animation(.spring(response: 0.5, dampingFraction: 0.85), value: auth.isAuthenticating)

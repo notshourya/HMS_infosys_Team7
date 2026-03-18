@@ -726,14 +726,11 @@ struct LabTestBookingView: View {
             return
         }
 
-        // 2. Fallback: parse from encryptedStructuredData JSON
-        let structuredData = prescription.encryptedStructuredData
-        guard !structuredData.isEmpty,
-              let json = try? JSONSerialization.jsonObject(with: structuredData) as? [String: Any],
-              let tests = json["labTests"] as? [[String: Any]] else { return }
+        // 2. Fallback: use structured labTests from prescription
+        guard !prescription.labTests.isEmpty else { return }
 
-        testItems = tests.map { test in
-            let name = test["name"] as? String ?? "Unknown Test"
+        testItems = prescription.labTests.map { test in
+            let name = test.testName
             return BookableTest(
                 id: UUID(), prescriptionItemId: UUID(),
                 testName: name, estimatedTurnaround: testTurnaround(for: name),
@@ -801,9 +798,13 @@ struct LabTestBookingView: View {
                 )
                 lastTransactionId = result.transactionId
 
-                // 3. Add to dataStore with paid status
+                // 3. Save to Supabase and add to dataStore with paid status
                 var bookedTest = labTest
                 bookedTest.paymentStatus = PaymentStatus.paid
+                if let token = auth.currentAccessToken,
+                   let saved = try? await LabResultService.shared.saveLabTest(bookedTest, accessToken: token) {
+                    bookedTest = saved
+                }
                 dataStore.labTests.append(bookedTest)
 
             } catch {

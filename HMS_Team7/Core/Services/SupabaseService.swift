@@ -605,6 +605,7 @@ struct SupabaseConfig {
     }()
 
     static let anonKey: String = infoValue("SUPABASE_ANON_KEY") ?? ""
+    static let geminiApiKey: String = infoValue("GEMINI_API_KEY") ?? ""
     static let oauthRedirectURL: URL? = {
         guard let redirect = infoValue("SUPABASE_OAUTH_REDIRECT_URL") else { return nil }
         return URL(string: redirect)

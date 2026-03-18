@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import QuickLook
 
 struct PatientLabTestsView: View {
     @EnvironmentObject var dataStore: HMSDataStore
@@ -102,6 +103,13 @@ struct PatientLabTestsView: View {
                     .padding(.horizontal, 20)
                 }
                 .animateOnAppear(delay: 0)
+            }
+
+            // MARK: - Consent Request Banner
+            if !dataStore.labResultAccessRequests.isEmpty {
+                LabResultConsentBanner(requests: dataStore.labResultAccessRequests)
+                    .padding(.horizontal, 20)
+                    .animateOnAppear(delay: 0.02)
             }
 
             // MARK: - Filters
@@ -211,8 +219,9 @@ struct PatientLabTestsView: View {
             .navigationTitle("Select Prescription")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { showPrescriptionPicker = false }
+                        .foregroundStyle(.red)
                 }
             }
         }
@@ -364,14 +373,27 @@ struct PatientLabTestsView: View {
 
 struct LabTestDetailSheet: View {
     @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var cryptoService: CryptoService
     @EnvironmentObject var pdfExportService: PDFExportService
     @Environment(\.dismiss) private var dismiss
 
     let test: HMSLabTest
+
     @State private var showCancelConfirmation = false
     @State private var showRescheduleSheet = false
     @State private var rescheduleDate = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
     @State private var rescheduleTimeSlot = ""
+
+    // Decrypted template state
+    @State private var decryptedTemplate: LabReportTemplate?
+    @State private var isDecrypting = false
+    @State private var decryptError: String?
+    @State private var hasLoggedView = false
+
+    // PDF QuickLook
+    @State private var pdfPreviewURL: URL?
+    @State private var isLoadingPDF = false
 
     private let timeSlots = [
         "8:00 AM", "8:30 AM", "9:00 AM", "9:30 AM",
@@ -398,14 +420,11 @@ struct LabTestDetailSheet: View {
                                 .foregroundStyle(statusColor(test.status).gradient)
                         }
                         .accessibilityHidden(true)
-
-                        Text(test.testName)
-                            .font(.title2.bold())
+                        Text(test.testName).font(.title2.bold())
                         Text(statusText(test.status))
                             .font(.subheadline.bold())
                             .foregroundStyle(statusColor(test.status))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, 12).padding(.vertical, 4)
                             .background(Capsule().fill(statusColor(test.status).opacity(0.15)))
                     }
                     .frame(maxWidth: .infinity)
@@ -417,17 +436,10 @@ struct LabTestDetailSheet: View {
                     // Prescribing Doctor
                     if let doctor {
                         HStack(spacing: 14) {
-                            ProfileAvatarView(
-                                initials: doctor.initials,
-                                size: 48,
-                                color: .teal
-                            )
+                            ProfileAvatarView(initials: doctor.initials, size: 48, color: .teal)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Prescribed by")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text("Dr. \(doctor.name)")
-                                    .font(.headline)
+                                Text("Prescribed by").font(.caption).foregroundStyle(.secondary)
+                                Text("Dr. \(doctor.name)").font(.headline)
                             }
                             Spacer()
                         }
@@ -441,11 +453,14 @@ struct LabTestDetailSheet: View {
                     VStack(alignment: .leading, spacing: 4) {
                         SectionHeader(title: "Test Details", icon: "list.bullet.clipboard")
                             .padding(.horizontal, 20)
-
                         VStack(spacing: 0) {
                             sheetDetailRow(icon: "calendar", label: "Scheduled", value: test.scheduledDate.mediumDateString)
                             Divider().padding(.leading, 52)
-                            sheetDetailRow(icon: test.collectionType == .home ? "house.fill" : "building.2.fill", label: "Collection", value: test.collectionType == .home ? "Home Collection" : "Lab Visit")
+                            sheetDetailRow(
+                                icon: test.collectionType == .home ? "house.fill" : "building.2.fill",
+                                label: "Collection",
+                                value: test.collectionType == .home ? "Home Collection" : "Lab Visit"
+                            )
                             Divider().padding(.leading, 52)
                             sheetDetailRow(icon: "paperplane.fill", label: "Send to Doctor", value: test.sendToDoctor ? "Yes" : "No")
                             Divider().padding(.leading, 52)
@@ -462,47 +477,37 @@ struct LabTestDetailSheet: View {
 
                     // Results Section
                     if test.status == .delivered || test.status == .resultsReady {
-                        VStack(alignment: .leading, spacing: 4) {
-                            SectionHeader(title: "Results", icon: "chart.bar.doc.horizontal")
-                                .padding(.horizontal, 20)
-
-                            // E2EE info
-                            VStack(spacing: 10) {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "lock.shield.fill")
-                                        .foregroundStyle(.green)
-                                        .accessibilityHidden(true)
-                                    Text("End-to-End Encrypted")
-                                        .font(.subheadline.bold())
-                                }
-                                Text("Results are encrypted with your personal key. Only you and your authorized doctor can view them.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-
-                                Divider()
-
-                                // Placeholder for actual result values
-                                HStack(spacing: 8) {
-                                    Image(systemName: "info.circle.fill")
-                                        .foregroundStyle(.blue)
-                                        .accessibilityHidden(true)
-                                    Text("Full result data is decrypted on-device. Structured data and PDF will be shown when decryption modules are active.")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(16)
-                            .glassCard()
-                            .padding(.horizontal, 20)
-                        }
-                        .animateOnAppear(delay: 0.15)
+                        resultsSection
+                            .animateOnAppear(delay: 0.15)
                     }
 
                     // Actions
                     VStack(spacing: 12) {
                         if test.status == .delivered || test.status == .resultsReady {
+                            // View PDF button (if encrypted PDF exists)
+                            let result = dataStore.labResults.first { $0.labTestId == test.id }
+                            if result?.pdfStoragePath != nil {
+                                Button {
+                                    Task { await loadPDF() }
+                                } label: {
+                                    HStack {
+                                        if isLoadingPDF {
+                                            ProgressView().tint(.white)
+                                        } else {
+                                            Image(systemName: "doc.fill")
+                                        }
+                                        Text("View PDF")
+                                            .font(.headline.weight(.semibold))
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .controlSize(.large)
+                                .buttonStyle(.glassProminent)
+                                .tint(Color.blue.gradient)
+                                .disabled(isLoadingPDF)
+                            }
+
+                            // Export Results
                             Button {
                                 Task {
                                     let doctor = dataStore.doctor(for: test.prescribingDoctorId)
@@ -521,8 +526,7 @@ struct LabTestDetailSheet: View {
                             } label: {
                                 HStack {
                                     Image(systemName: "square.and.arrow.up")
-                                    Text("Export Results")
-                                        .font(.headline.weight(.semibold))
+                                    Text("Export Results").font(.headline.weight(.semibold))
                                 }
                                 .frame(maxWidth: .infinity)
                             }
@@ -539,8 +543,7 @@ struct LabTestDetailSheet: View {
                             } label: {
                                 HStack {
                                     Image(systemName: "calendar.badge.clock")
-                                    Text("Reschedule")
-                                        .font(.headline.weight(.semibold))
+                                    Text("Reschedule").font(.headline.weight(.semibold))
                                 }
                                 .frame(maxWidth: .infinity)
                             }
@@ -553,8 +556,7 @@ struct LabTestDetailSheet: View {
                             } label: {
                                 HStack {
                                     Image(systemName: "xmark.circle")
-                                    Text("Cancel Booking")
-                                        .font(.headline.weight(.semibold))
+                                    Text("Cancel Booking").font(.headline.weight(.semibold))
                                 }
                                 .frame(maxWidth: .infinity)
                             }
@@ -586,18 +588,175 @@ struct LabTestDetailSheet: View {
                             dataStore.labTests[idx].updatedAt = Date()
                         }
                         HapticService.success()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                            dismiss()
-                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { dismiss() }
                     }
                 }
             } message: {
                 Text("This will cancel your \(test.testName) booking. You can book again at any time.")
             }
-            .sheet(isPresented: $showRescheduleSheet) {
-                rescheduleSheet
+            .sheet(isPresented: $showRescheduleSheet) { rescheduleSheet }
+            .quickLookPreview($pdfPreviewURL)
+            .task {
+                // Decrypt result on first appearance (if results ready)
+                if (test.status == .delivered || test.status == .resultsReady) && decryptedTemplate == nil {
+                    await decryptResult()
+                }
             }
         }
+    }
+
+    // MARK: - Results Section
+
+    @ViewBuilder
+    private var resultsSection: some View {
+        let result = dataStore.labResults.first { $0.labTestId == test.id }
+
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeader(title: "Results", icon: "chart.bar.doc.horizontal")
+                .padding(.horizontal, 20)
+
+            if isDecrypting {
+                HStack(spacing: 10) {
+                    ProgressView().scaleEffect(0.8)
+                    Text("Decrypting results…").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(16)
+                .glassCard()
+                .padding(.horizontal, 20)
+            } else if let template = decryptedTemplate {
+                // E2EE decrypted template display
+                ForEach(template.sections) { section in
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(section.title)
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 12)
+                            .padding(.bottom, 4)
+
+                        ForEach(Array(section.parameters.enumerated()), id: \.element.id) { idx, param in
+                            HStack(spacing: 12) {
+                                Image(systemName: param.flag.icon)
+                                    .foregroundStyle(param.flag.color.gradient)
+                                    .frame(width: 20)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(param.name).font(.subheadline.bold())
+                                    if let range = param.referenceRange {
+                                        Text("Ref: \(range)").font(.caption2).foregroundStyle(.tertiary)
+                                    }
+                                }
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 1) {
+                                    HStack(spacing: 3) {
+                                        Text(param.value.displayString)
+                                            .font(.subheadline.bold().monospacedDigit())
+                                            .foregroundStyle(param.flag.color)
+                                        if let unit = param.unit, !unit.isEmpty {
+                                            Text(unit).font(.caption2).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    if param.flag != .normal {
+                                        Text(param.flag.displayName)
+                                            .font(.caption2.bold())
+                                            .foregroundStyle(param.flag.color)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            if idx < section.parameters.count - 1 {
+                                Divider().padding(.leading, 48)
+                            }
+                        }
+                        .padding(.bottom, 8)
+                    }
+                    .glassCard()
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+                }
+
+                // Summary stats
+                HStack(spacing: 12) {
+                    DashboardStatPill(icon: "list.number", label: "Parameters",
+                                      value: "\(template.parameterCount)", color: .purple)
+                    DashboardStatPill(icon: "exclamationmark.triangle.fill", label: "Abnormal",
+                                      value: "\(template.abnormalCount)",
+                                      color: template.abnormalCount > 0 ? .orange : .green)
+                }
+                .padding(.horizontal, 20)
+
+                if let labName = decryptedTemplate?.labName {
+                    HStack(spacing: 6) {
+                        Image(systemName: "building.2.fill").font(.caption).foregroundStyle(.secondary)
+                        Text("Lab: \(labName)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 20)
+                }
+
+                // E2EE badge
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.shield.fill").font(.caption).foregroundStyle(.green)
+                    Text("Decrypted on-device — end-to-end encrypted")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 20)
+
+            } else if let decryptError {
+                // Fallback to legacy plain result
+                if let result, let parameters = result.resultSummary, !parameters.isEmpty {
+                    legacyResultsView(parameters: parameters)
+                } else {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Text(decryptError).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(16)
+                    .glassCard()
+                    .padding(.horizontal, 20)
+                }
+            } else if let result, let parameters = result.resultSummary, !parameters.isEmpty {
+                legacyResultsView(parameters: parameters)
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().scaleEffect(0.8)
+                    Text("Result data loading…").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(16)
+                .glassCard()
+                .padding(.horizontal, 20)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func legacyResultsView(parameters: [LabResultParameter]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(parameters.enumerated()), id: \.offset) { idx, param in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(param.testParameter).font(.subheadline.bold())
+                        if let range = param.referenceRange {
+                            Text("Ref: \(range)").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Text(param.value + (param.unit.map { " \($0)" } ?? ""))
+                            .font(.subheadline.bold())
+                            .foregroundStyle(legacyFlagColor(param.flag))
+                        if let flag = param.flag, flag != .normal {
+                            Image(systemName: flag == .high || flag == .critical ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(legacyFlagColor(param.flag))
+                        }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                if idx < parameters.count - 1 { Divider().padding(.leading, 16) }
+            }
+        }
+        .glassCard()
+        .padding(.horizontal, 20)
     }
 
     // MARK: - Reschedule Sheet
@@ -606,21 +765,16 @@ struct LabTestDetailSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
-                    // Date picker
                     VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "New Date", icon: "calendar")
-                            .padding(.horizontal, 20)
+                        SectionHeader(title: "New Date", icon: "calendar").padding(.horizontal, 20)
                         DatePicker("", selection: $rescheduleDate, in: Date()..., displayedComponents: .date)
                             .datePickerStyle(.graphical)
                             .tint(accentColor)
                             .padding(.horizontal, 20)
                     }
 
-                    // Time slots
                     VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "New Time Slot", icon: "clock.fill")
-                            .padding(.horizontal, 20)
-
+                        SectionHeader(title: "New Time Slot", icon: "clock.fill").padding(.horizontal, 20)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
                             ForEach(timeSlots, id: \.self) { slot in
                                 Button {
@@ -647,7 +801,6 @@ struct LabTestDetailSheet: View {
                         .padding(.horizontal, 20)
                     }
 
-                    // Confirm button
                     Button {
                         if let idx = dataStore.labTests.firstIndex(where: { $0.id == test.id }) {
                             withAnimation(.spring(response: 0.3)) {
@@ -658,14 +811,11 @@ struct LabTestDetailSheet: View {
                             HapticService.success()
                         }
                         showRescheduleSheet = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                            dismiss()
-                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { dismiss() }
                     } label: {
                         HStack {
                             Image(systemName: "checkmark.circle.fill")
-                            Text("Confirm Reschedule")
-                                .font(.headline.weight(.semibold))
+                            Text("Confirm Reschedule").font(.headline.weight(.semibold))
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -683,12 +833,15 @@ struct LabTestDetailSheet: View {
             .navigationTitle("Reschedule \(test.testName)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { showRescheduleSheet = false }
+                        .foregroundStyle(.red)
                 }
             }
         }
     }
+
+    // MARK: - Helpers
 
     @ViewBuilder
     private func sheetDetailRow(icon: String, label: String, value: String) -> some View {
@@ -697,47 +850,380 @@ struct LabTestDetailSheet: View {
                 .foregroundStyle(Color.blue.gradient)
                 .frame(width: 28)
                 .accessibilityHidden(true)
-            Text(label)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            Text(label).font(.subheadline).foregroundStyle(.secondary)
             Spacer()
-            Text(value)
-                .font(.subheadline.bold())
+            Text(value).font(.subheadline.bold())
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 16).padding(.vertical, 12)
     }
 
     private func statusColor(_ status: LabTestStatus) -> Color {
         switch status {
-        case .booked: .blue
-        case .sampleCollected: .orange
-        case .processing: .purple
-        case .resultsReady: .green
-        case .delivered: .teal
-        case .deleted: .gray
+        case .booked: .blue; case .sampleCollected: .orange; case .processing: .purple
+        case .resultsReady: .green; case .delivered: .teal; case .deleted: .gray
         }
     }
 
     private func statusIcon(_ status: LabTestStatus) -> String {
         switch status {
-        case .booked: "clock.fill"
-        case .sampleCollected: "testtube.2"
-        case .processing: "gearshape.2.fill"
-        case .resultsReady: "checkmark.seal.fill"
-        case .delivered: "checkmark.circle.fill"
-        case .deleted: "trash.fill"
+        case .booked: "clock.fill"; case .sampleCollected: "testtube.2"; case .processing: "gearshape.2.fill"
+        case .resultsReady: "checkmark.seal.fill"; case .delivered: "checkmark.circle.fill"; case .deleted: "trash.fill"
         }
     }
 
     private func statusText(_ status: LabTestStatus) -> String {
         switch status {
-        case .booked: "Booked"
-        case .sampleCollected: "Sample Collected"
-        case .processing: "Processing"
-        case .resultsReady: "Results Ready"
-        case .delivered: "Delivered"
-        case .deleted: "Deleted"
+        case .booked: "Booked"; case .sampleCollected: "Sample Collected"; case .processing: "Processing"
+        case .resultsReady: "Results Ready"; case .delivered: "Delivered"; case .deleted: "Deleted"
+        }
+    }
+
+    private func legacyFlagColor(_ flag: LabResultFlag?) -> Color {
+        switch flag {
+        case .high, .critical: .red; case .low: .orange; case .normal, nil: .primary
+        }
+    }
+
+    // MARK: - Decryption
+
+    @MainActor
+    private func decryptResult() async {
+        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+              result.isEncrypted,
+              let ciphertextBase64 = result.resultCiphertext,
+              let ciphertextData = Data(base64Encoded: ciphertextBase64),
+              let userId = auth.currentUserId,
+              let accessToken = auth.currentAccessToken
+        else { return }
+
+        // Determine which key column to use
+        let keyString: String?
+        if userId == result.patientId {
+            keyString = result.patientKey
+        } else if userId == result.prescribingDoctorId {
+            keyString = result.doctorKey
+        } else {
+            keyString = result.labKey
+        }
+
+        guard let keyStr = keyString,
+              let wrap = LabEncryptionHelper.decodeKeyWrap(keyStr)
+        else {
+            decryptError = "No decryption key available for your account."
+            return
+        }
+
+        isDecrypting = true
+        do {
+            // Decrypt on main actor (CryptoService is @MainActor)
+            let decryptedData = try cryptoService.decryptFromRecipientWrap(
+                ciphertext: ciphertextData,
+                encryptedKeys: [userId: wrap],
+                ourUserId: userId
+            )
+
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let template = try decoder.decode(LabReportTemplate.self, from: decryptedData)
+            decryptedTemplate = template
+            isDecrypting = false
+
+            // Log patient_viewed audit event (once)
+            if !hasLoggedView {
+                hasLoggedView = true
+                try? await LabResultService.shared.logAuditEvent(
+                    labResultId: result.id,
+                    labTestId: test.id,
+                    patientId: result.patientId,
+                    actorId: userId,
+                    eventType: .patientViewed,
+                    accessToken: accessToken
+                )
+
+                // Delete lab key after patient's first view
+                if !result.labKeyDeleted {
+                    try? await LabResultService.shared.deleteLabKey(
+                        labResultId: result.id,
+                        accessToken: accessToken
+                    )
+                    // Update local state
+                    if let idx = dataStore.labResults.firstIndex(where: { $0.id == result.id }) {
+                        dataStore.labResults[idx].labKeyDeletedAt = Date()
+                        dataStore.labResults[idx].labKey = nil
+                    }
+                }
+
+                // Mark as delivered
+                if test.status == .resultsReady {
+                    if let idx = dataStore.labTests.firstIndex(where: { $0.id == test.id }) {
+                        dataStore.labTests[idx].status = .delivered
+                    }
+                    try? await LabResultService.shared.updateLabTestStatus(
+                        labTestId: test.id,
+                        status: .delivered,
+                        accessToken: accessToken
+                    )
+                }
+            }
+        } catch {
+            isDecrypting = false
+            decryptError = "Could not decrypt: \(error.localizedDescription)"
+        }
+    }
+
+    @MainActor
+    private func loadPDF() async {
+        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+              let storagePath = result.pdfStoragePath,
+              let accessToken = auth.currentAccessToken,
+              let userId = auth.currentUserId
+        else { return }
+
+        isLoadingPDF = true
+        do {
+            let encryptedData = try await LabResultService.shared.downloadFromStorage(
+                path: storagePath, accessToken: accessToken
+            )
+
+            // Determine key
+            let keyString: String?
+            if userId == result.patientId { keyString = result.patientKey }
+            else if userId == result.prescribingDoctorId { keyString = result.doctorKey }
+            else { keyString = result.labKey }
+
+            guard let keyStr = keyString,
+                  let wrap = LabEncryptionHelper.decodeKeyWrap(keyStr)
+            else {
+                isLoadingPDF = false
+                return
+            }
+
+            let pdfData = try cryptoService.decryptFromRecipientWrap(
+                ciphertext: encryptedData,
+                encryptedKeys: [userId: wrap],
+                ourUserId: userId
+            )
+
+            // Write to temp file for QuickLook
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(test.id).pdf")
+            try pdfData.write(to: tmpURL)
+            pdfPreviewURL = tmpURL
+            isLoadingPDF = false
+
+            // Log doctor_viewed if doctor
+            if userId == result.prescribingDoctorId {
+                try? await LabResultService.shared.logAuditEvent(
+                    labResultId: result.id,
+                    labTestId: test.id,
+                    patientId: result.patientId,
+                    actorId: userId,
+                    eventType: .doctorViewed,
+                    accessToken: accessToken
+                )
+            }
+        } catch {
+            isLoadingPDF = false
+        }
+    }
+}
+
+// MARK: - Lab Result Consent Banner
+
+struct LabResultConsentBanner: View {
+    @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
+
+    let requests: [LabResultAccessRequest]
+    @State private var showConsentSheet = false
+
+    var body: some View {
+        Button { showConsentSheet = true } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Color.orange.opacity(0.15))
+                        .frame(width: 40, height: 40)
+                    Image(systemName: "person.badge.key.fill")
+                        .foregroundStyle(.orange)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(requests.count) Lab Result Access Request\(requests.count > 1 ? "s" : "")")
+                        .font(.subheadline.bold())
+                    Text("Doctor\(requests.count > 1 ? "s are" : " is") requesting access to your results")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .background {
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color.orange.opacity(0.08))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.orange.opacity(0.3), lineWidth: 1))
+            }
+        }
+        .buttonStyle(.plain)
+        .sheet(isPresented: $showConsentSheet) {
+            LabResultConsentSheet(requests: requests)
+        }
+    }
+}
+
+// MARK: - Consent Decision Sheet
+
+struct LabResultConsentSheet: View {
+    @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
+    @Environment(\.dismiss) private var dismiss
+
+    let requests: [LabResultAccessRequest]
+    @State private var processing: UUID? = nil
+    @State private var errorMessage: String? = nil
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    // Header
+                    VStack(spacing: 8) {
+                        Image(systemName: "person.badge.key.fill")
+                            .font(.system(size: 48))
+                            .foregroundStyle(.orange.gradient)
+                        Text("Lab Result Access Requests")
+                            .font(.title3.bold())
+                        Text("By default, only you can see your lab results. Approve to share a result with your doctor.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 30)
+                    }
+                    .padding(.top, 20)
+                    .animateOnAppear(delay: 0)
+
+                    if let err = errorMessage {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 20)
+                    }
+
+                    ForEach(requests) { request in
+                        consentCard(request)
+                            .padding(.horizontal, 20)
+                    }
+
+                    Spacer(minLength: 40)
+                }
+            }
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .navigationTitle("Consent Requests")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func consentCard(_ request: LabResultAccessRequest) -> some View {
+        let doctor = dataStore.doctor(for: request.doctorId)
+        let test = dataStore.labTests.first { $0.id == request.labTestId }
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                ProfileAvatarView(initials: doctor?.initials ?? "?", size: 44, color: .teal)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Dr. \(doctor?.name ?? "Unknown Doctor")")
+                        .font(.headline)
+                    Text("Requesting: \(test?.testName ?? "Lab Result")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(request.requestedAt.relativeDateString)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer()
+            }
+
+            if let reason = request.reason, !reason.isEmpty {
+                Text("Reason: \(reason)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(.secondarySystemBackground)))
+            }
+
+            HStack(spacing: 12) {
+                Button {
+                    respond(to: request, approved: false)
+                } label: {
+                    HStack {
+                        if processing == request.id {
+                            ProgressView().tint(.red)
+                        } else {
+                            Image(systemName: "xmark")
+                        }
+                        Text("Deny")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .controlSize(.regular)
+                .buttonStyle(.glass)
+                .tint(.red)
+                .disabled(processing != nil)
+
+                Button {
+                    respond(to: request, approved: true)
+                } label: {
+                    HStack {
+                        if processing == request.id {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "checkmark")
+                        }
+                        Text("Approve")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .controlSize(.regular)
+                .buttonStyle(.glassProminent)
+                .tint(.green)
+                .disabled(processing != nil)
+            }
+        }
+        .padding(16)
+        .glassCard()
+    }
+
+    private func respond(to request: LabResultAccessRequest, approved: Bool) {
+        guard let token = auth.currentAccessToken else { return }
+        processing = request.id
+        errorMessage = nil
+        Task {
+            do {
+                try await LabResultService.shared.respondToAccessRequest(
+                    requestId: request.id,
+                    approved: approved,
+                    accessToken: token
+                )
+                await MainActor.run {
+                    dataStore.labResultAccessRequests.removeAll { $0.id == request.id }
+                    processing = nil
+                    if dataStore.labResultAccessRequests.isEmpty { dismiss() }
+                }
+            } catch {
+                await MainActor.run {
+                    processing = nil
+                    errorMessage = error.localizedDescription
+                }
+            }
         }
     }
 }

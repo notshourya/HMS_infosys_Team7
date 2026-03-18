@@ -256,7 +256,7 @@ struct PatientDashboardView: View {
                 Text(dataStore.doctor(for: appointment.doctorId)?.fullName ?? "Doctor")
                     .font(.headline)
                     .foregroundStyle(.primary)
-                Text(appointment.scheduledAt.timeString)
+                Text(appointment.timeSlot)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -279,7 +279,7 @@ struct PatientDashboardView: View {
         .padding(16)
         .glassCard()
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Appointment with \(dataStore.doctor(for: appointment.doctorId)?.fullName ?? "Doctor") at \(appointment.scheduledAt.timeString). Status: \(appointment.status.displayName)")
+        .accessibilityLabel("Appointment with \(dataStore.doctor(for: appointment.doctorId)?.fullName ?? "Doctor") at \(appointment.timeSlot). Status: \(appointment.status.displayName)")
     }
 
     // MARK: - Expandable Adherence Widget
@@ -766,9 +766,8 @@ struct AppointmentDetailSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: 16) {
                     doctorHeaderSection
-                    statusBadgeSection
                     if showCancelledBanner { cancelledBannerSection }
                     detailsSection
                     dataSharingSection
@@ -778,9 +777,11 @@ struct AppointmentDetailSheet: View {
                     actionsSection
                     Spacer(minLength: 40)
                 }
+                .padding(.top, 16)
             }
             .background {
-                Color(.systemGroupedBackground).ignoresSafeArea()
+                RadialGradient(colors: [Color.teal.opacity(0.10), Color(.systemGroupedBackground)], center: .top, startRadius: 10, endRadius: 900)
+                    .ignoresSafeArea()
             }
             .navigationTitle("Appointment Details")
             .navigationBarTitleDisplayMode(.inline)
@@ -813,35 +814,43 @@ struct AppointmentDetailSheet: View {
 
     @ViewBuilder
     private var doctorHeaderSection: some View {
-        if let doctor = dataStore.doctor(for: appointment.doctorId) {
-            VStack(spacing: 12) {
-                ProfileAvatarView(initials: doctor.initials, size: 64, color: .teal)
-                Text("Dr. \(doctor.name)")
-                    .font(.title2.bold())
-                Text(doctor.designation)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        let doctor = dataStore.doctor(for: appointment.doctorId)
+        let dept = dataStore.department(for: appointment.departmentId)
+
+        HStack(spacing: 14) {
+            ProfileAvatarView(initials: doctor?.initials ?? "?", size: 52, color: .teal)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Dr. \(doctor?.name ?? "Doctor")")
+                    .font(.headline)
+                if let designation = doctor?.designation, !designation.isEmpty {
+                    Text(designation)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if let dept {
+                    Text(dept.name)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 10)
-        }
-    }
 
-    // MARK: - Status Badge
+            Spacer()
 
-    private var statusBadgeSection: some View {
-        HStack(spacing: 8) {
-            Image(systemName: appointment.status.icon)
-                .font(.caption)
-            Text(appointment.status.displayName)
-                .font(.caption.bold())
+            // Status badge
+            HStack(spacing: 5) {
+                Image(systemName: appointment.status.icon)
+                    .font(.caption2)
+                Text(appointment.status.displayName)
+                    .font(.caption2.bold())
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .foregroundStyle(statusColor)
+            .background(Capsule().fill(statusColor.opacity(0.12)))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .foregroundStyle(statusColor)
-        .background {
-            Capsule().fill(statusColor.opacity(0.12))
-        }
+        .padding(16)
+        .glassCard()
+        .padding(.horizontal, 20)
     }
 
     // MARK: - Cancelled Banner
@@ -868,15 +877,18 @@ struct AppointmentDetailSheet: View {
     private var detailsSection: some View {
         VStack(spacing: 12) {
             detailRow(icon: "calendar", label: "Date", value: appointment.scheduledDate.mediumDateString)
-            detailRow(icon: "clock", label: "Time", value: appointment.scheduledAt.timeString)
-            detailRow(icon: "clock.badge", label: "Duration", value: "\(appointment.durationMinutes ?? 30) min")
+            detailRow(icon: "clock", label: "Time", value: appointment.timeSlot)
             if let dept = dataStore.department(for: appointment.departmentId) {
                 detailRow(icon: "building.2", label: "Department", value: dept.name)
             }
-            if let reason = appointment.reasonText, !reason.isEmpty {
-                detailRow(icon: "note.text", label: "Reason", value: reason)
+            if appointment.isFollowUp {
+                detailRow(icon: "arrow.uturn.backward.circle", label: "Type", value: "Follow-Up")
             }
-            if appointment.status == .cancelled, let reason = appointment.declineReason, !reason.isEmpty {
+            if let reason = appointment.followUpReason, !reason.isEmpty {
+                detailRow(icon: "note.text", label: "Follow-Up Reason", value: reason)
+            }
+            if [.cancelled, .declined].contains(appointment.status),
+               let reason = appointment.declineReason, !reason.isEmpty {
                 detailRow(icon: "xmark.circle", label: "Cancel Reason", value: reason)
             }
         }

@@ -282,6 +282,7 @@ private struct AddDepartmentSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
                 }
             }
         }

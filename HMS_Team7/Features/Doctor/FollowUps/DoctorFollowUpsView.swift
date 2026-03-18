@@ -547,8 +547,9 @@ struct ScheduleFollowUpSheet: View {
             .navigationTitle("Schedule Follow-Up")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button(isSaved ? "Done" : "Cancel") { dismiss() }
+                        .foregroundStyle(isSaved ? .blue : .red)
                 }
             }
         }

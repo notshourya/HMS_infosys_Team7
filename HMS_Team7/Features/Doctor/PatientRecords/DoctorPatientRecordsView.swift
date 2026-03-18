@@ -9,8 +9,12 @@ import SwiftUI
 
 struct DoctorPatientRecordsView: View {
     @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
 
     let patient: HMSPatient
+    @State private var requestingAccessForTest: UUID? = nil
+    @State private var accessRequestReason: String = ""
+    @State private var showAccessRequestSheet: HMSLabTest? = nil
 
     @State private var selectedTab: RecordTab = .overview
     private let accentColor: Color = .teal
@@ -103,6 +107,9 @@ struct DoctorPatientRecordsView: View {
         }
         .navigationTitle("Patient Record")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $showAccessRequestSheet) { test in
+            LabResultAccessRequestSheet(test: test, patient: patient)
+        }
     }
 
     // MARK: - Overview
@@ -247,39 +254,89 @@ struct DoctorPatientRecordsView: View {
             SectionHeader(title: "Shared Lab Results", icon: "testtube.2")
                 .padding(.horizontal, 20)
 
-            let tests = dataStore.labTestsForPatient(patient.id).filter { $0.sendToDoctor }
+            let tests = dataStore.labTestsForPatient(patient.id)
+                .filter { $0.prescribingDoctorId == auth.currentUserId }
+                .sorted { $0.scheduledDate > $1.scheduledDate }
 
             if tests.isEmpty {
                 EmptyStateView(
                     icon: "testtube.2",
-                    title: "No Shared Results",
-                    message: "The patient hasn't shared any lab results with you yet."
+                    title: "No Lab Tests",
+                    message: "No lab tests have been ordered for this patient yet."
                 )
             } else {
                 ForEach(tests) { test in
-                    HStack(spacing: 12) {
-                        Image(systemName: labTestIcon(test.status))
-                            .font(.title3)
-                            .foregroundStyle(labTestColor(test.status).gradient)
-                            .frame(width: 36)
+                    let result = dataStore.labResults.first { $0.labTestId == test.id }
+                    let myRequests = dataStore.labResultAccessRequests.filter {
+                        $0.labTestId == test.id && $0.doctorId == (auth.currentUserId ?? UUID())
+                    }
+                    let isApproved = myRequests.contains { $0.status == .approved }
+                    let isPending  = myRequests.contains { $0.status == .pending }
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(test.testName)
-                                .font(.headline)
-                            Text(test.scheduledDate.mediumDateString)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 12) {
+                            Image(systemName: labTestIcon(test.status))
+                                .font(.title3)
+                                .foregroundStyle(labTestColor(test.status).gradient)
+                                .frame(width: 36)
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(test.testName)
+                                    .font(.headline)
+                                Text(test.scheduledDate.mediumDateString)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Spacer()
+
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(test.status.rawValue.replacingOccurrences(of: "_", with: " ").capitalized)
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(labTestColor(test.status))
+                                Text(test.collectionType == .home ? "Home" : "Lab")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
 
-                        Spacer()
-
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(test.status.rawValue.replacingOccurrences(of: "_", with: " ").capitalized)
-                                .font(.caption2.bold())
-                                .foregroundStyle(labTestColor(test.status))
-                            Text(test.collectionType == .home ? "Home" : "Lab")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                        // Result access section
+                        if result != nil {
+                            Divider()
+                            if isApproved {
+                                // Show summary
+                                if let params = result?.resultSummary, !params.isEmpty {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.caption)
+                                        Text("\(params.count) parameters — \(params.filter { $0.flag == .high || $0.flag == .low || $0.flag == .critical }.count) abnormal")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            } else if isPending {
+                                HStack(spacing: 6) {
+                                    ProgressView().scaleEffect(0.7)
+                                    Text("Access request pending patient approval")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            } else {
+                                // Can request access
+                                Button {
+                                    showAccessRequestSheet = test
+                                } label: {
+                                    HStack {
+                                        Image(systemName: "person.badge.key.fill")
+                                        Text("Request Result Access")
+                                            .font(.caption.bold())
+                                    }
+                                    .foregroundStyle(.orange)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(Color.orange.opacity(0.12)))
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                     .padding(14)
@@ -426,6 +483,120 @@ struct DoctorPatientRecordsView: View {
         case .resultsReady: .green
         case .delivered: .teal
         case .deleted: .gray
+        }
+    }
+}
+
+// MARK: - Lab Result Access Request Sheet
+
+struct LabResultAccessRequestSheet: View {
+    @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
+    @Environment(\.dismiss) private var dismiss
+
+    let test: HMSLabTest
+    let patient: HMSPatient
+    @State private var reason: String = ""
+    @State private var isSubmitting = false
+    @State private var errorMessage: String? = nil
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                VStack(spacing: 12) {
+                    Image(systemName: "person.badge.key.fill")
+                        .font(.system(size: 48))
+                        .foregroundStyle(.orange.gradient)
+                    Text("Request Result Access")
+                        .font(.title2.bold())
+                    Text("Send a request to \(patient.name) for access to their \(test.testName) result.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 30)
+                }
+                .padding(.top, 20)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Reason (optional)")
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+                    TextField("e.g. Needed for treatment planning", text: $reason, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .lineLimit(2...4)
+                }
+                .padding(.horizontal, 20)
+
+                if let err = errorMessage {
+                    Text(err).font(.caption).foregroundStyle(.red).padding(.horizontal, 20)
+                }
+
+                Button {
+                    submitRequest()
+                } label: {
+                    HStack {
+                        if isSubmitting { ProgressView().tint(.white) }
+                        else { Image(systemName: "paperplane.fill") }
+                        Text("Send Request")
+                            .font(.headline.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .controlSize(.large)
+                .buttonStyle(.glassProminent)
+                .tint(Color.orange.gradient)
+                .padding(.horizontal, 20)
+                .disabled(isSubmitting)
+
+                Spacer()
+            }
+            .navigationTitle("Access Request")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+    }
+
+    private func submitRequest() {
+        guard let token = auth.currentAccessToken,
+              let doctorId = auth.currentUserId else { return }
+        isSubmitting = true
+        errorMessage = nil
+
+        Task {
+            do {
+                // Find the lab result for this test
+                let result = try await LabResultService.shared.fetchLabResult(
+                    labTestId: test.id, accessToken: token
+                )
+                guard let result else {
+                    await MainActor.run { isSubmitting = false; errorMessage = "No result found for this test yet." }
+                    return
+                }
+
+                let req = try await LabResultService.shared.requestAccess(
+                    labResultId: result.id,
+                    labTestId: test.id,
+                    patientId: test.patientId,
+                    doctorId: doctorId,
+                    reason: reason.isEmpty ? nil : reason,
+                    accessToken: token
+                )
+                await MainActor.run {
+                    dataStore.labResultAccessRequests.append(req)
+                    isSubmitting = false
+                    dismiss()
+                }
+            } catch {
+                await MainActor.run {
+                    isSubmitting = false
+                    errorMessage = error.localizedDescription
+                }
+            }
         }
     }
 }

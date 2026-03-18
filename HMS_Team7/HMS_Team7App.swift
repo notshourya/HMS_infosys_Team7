@@ -53,6 +53,8 @@ struct HMS_Team7App: App {
     // Phase 6 — Polish & Intents
     @StateObject private var pdfExportService = PDFExportService()
 
+    @State private var deepLinkError: String? = nil
+
     /// Shared mock database instance
     private static let sharedDatabase: MockDatabaseService = MockDatabaseService()
 
@@ -98,6 +100,14 @@ struct HMS_Team7App: App {
                 }
                 .onOpenURL { url in
                     handleIncomingURL(url)
+                }
+                .alert("Invite Link Error", isPresented: Binding(
+                    get: { deepLinkError != nil },
+                    set: { if !$0 { deepLinkError = nil } }
+                )) {
+                    Button("OK") { deepLinkError = nil }
+                } message: {
+                    Text(deepLinkError ?? "")
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .active {
@@ -160,11 +170,34 @@ struct HMS_Team7App: App {
             return
         }
 
-        // PKCE flow: exchange the one-time code for an access token
+        // token_hash flow: custom email template embeds the hash directly in the
+        // deep link (hms-team7://auth/reset?token_hash=…&type=invite).
+        // This is the recommended approach for mobile apps — avoids the PKCE redirect.
+        if let tokenHash = params["token_hash"], !tokenHash.isEmpty {
+            let otpType = params["type"] ?? "invite"
+            Task {
+                do {
+                    let token = try await SupabaseAuthService.shared.verifyTokenHash(tokenHash, type: otpType)
+                    await MainActor.run { auth.pendingInviteToken = token }
+                } catch {
+                    print("[DeepLink] token_hash verification failed: \(error.localizedDescription)")
+                    await MainActor.run { deepLinkError = "Invite link verification failed: \(error.localizedDescription). Please ask your admin to resend the invitation." }
+                }
+            }
+            return
+        }
+
+        // PKCE flow fallback: exchange the one-time code for an access token.
+        // This requires the client to have stored a code_verifier — only works for
+        // client-initiated flows, not server-sent invite emails.
         if let code = params["code"], !code.isEmpty {
             Task {
-                if let token = try? await SupabaseAuthService.shared.exchangePKCECode(code) {
-                    auth.pendingInviteToken = token
+                do {
+                    let token = try await SupabaseAuthService.shared.exchangePKCECode(code)
+                    await MainActor.run { auth.pendingInviteToken = token }
+                } catch {
+                    print("[DeepLink] PKCE code exchange failed: \(error.localizedDescription)")
+                    await MainActor.run { deepLinkError = "Invite link exchange failed: \(error.localizedDescription). Please ask your admin to resend the invitation." }
                 }
             }
         }
@@ -185,12 +218,22 @@ struct HMS_Team7App: App {
                     accessToken: accessToken,
                     doctorId: userId
                 )
+                try await dataStore.refreshDoctorPrescriptionsData(
+                    accessToken: accessToken,
+                    doctorId: userId
+                )
             case .patient:
                 try await dataStore.refreshPatientBookingData(
                     accessToken: accessToken,
                     patientId: userId
                 )
-            case .admin, .labStaff, .pharmacyStaff:
+                try await dataStore.refreshPatientPrescriptionsAndLabData(
+                    accessToken: accessToken,
+                    patientId: userId
+                )
+            case .labStaff:
+                try await dataStore.refreshLabStaffData(accessToken: accessToken)
+            case .admin, .pharmacyStaff:
                 break
             }
         } catch {

@@ -224,6 +224,123 @@ enum LabTestStatus: String, Codable {
     case deleted
 }
 
+/// Extended flag for lab report parameters (richer than LabResultFlag)
+enum LabParamFlag: String, Codable, CaseIterable, Sendable {
+    case normal
+    case borderlineLow  = "borderline_low"
+    case low
+    case borderlineHigh = "borderline_high"
+    case high
+    case critical
+    case positive
+    case negative
+    case reactive
+    case nonReactive    = "non_reactive"
+
+    var displayName: String {
+        switch self {
+        case .normal:          "Normal"
+        case .borderlineLow:   "Borderline Low"
+        case .low:             "Low"
+        case .borderlineHigh:  "Borderline High"
+        case .high:            "High"
+        case .critical:        "Critical"
+        case .positive:        "Positive"
+        case .negative:        "Negative"
+        case .reactive:        "Reactive"
+        case .nonReactive:     "Non-Reactive"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .normal, .negative, .nonReactive: .green
+        case .borderlineLow, .borderlineHigh:  .yellow
+        case .low:                             .orange
+        case .high:                            .orange
+        case .critical:                        .red
+        case .positive, .reactive:             .red
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .normal, .negative, .nonReactive: "checkmark.circle.fill"
+        case .borderlineLow:                    "arrow.down.circle"
+        case .low:                              "arrow.down.circle.fill"
+        case .borderlineHigh:                   "arrow.up.circle"
+        case .high:                             "arrow.up.circle.fill"
+        case .critical:                         "exclamationmark.triangle.fill"
+        case .positive, .reactive:              "exclamationmark.circle.fill"
+        }
+    }
+
+    var isAbnormal: Bool {
+        switch self {
+        case .normal, .negative, .nonReactive: false
+        default: true
+        }
+    }
+
+    /// Bridge to legacy LabResultFlag
+    var asLabResultFlag: LabResultFlag {
+        switch self {
+        case .high, .borderlineHigh: .high
+        case .low, .borderlineLow:   .low
+        case .critical:              .critical
+        case .positive, .reactive:   .high
+        default:                     .normal
+        }
+    }
+}
+
+/// Audit event types for lab result access log
+enum LabAuditEventType: String, Codable, Sendable {
+    case uploaded
+    case patientViewed   = "patient_viewed"
+    case doctorViewed    = "doctor_viewed"
+    case keyDeleted      = "key_deleted"
+    case accessRequested = "access_requested"
+    case accessApproved  = "access_approved"
+    case accessDenied    = "access_denied"
+
+    var displayName: String {
+        switch self {
+        case .uploaded:         "Result Uploaded"
+        case .patientViewed:    "Viewed by Patient"
+        case .doctorViewed:     "Viewed by Doctor"
+        case .keyDeleted:       "Lab Access Revoked"
+        case .accessRequested:  "Access Requested"
+        case .accessApproved:   "Access Approved"
+        case .accessDenied:     "Access Denied"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .uploaded:         "icloud.and.arrow.up.fill"
+        case .patientViewed:    "eye.fill"
+        case .doctorViewed:     "stethoscope"
+        case .keyDeleted:       "lock.slash.fill"
+        case .accessRequested:  "person.badge.key.fill"
+        case .accessApproved:   "checkmark.shield.fill"
+        case .accessDenied:     "xmark.shield.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .uploaded:         .purple
+        case .patientViewed:    .blue
+        case .doctorViewed:     .teal
+        case .keyDeleted:       .red
+        case .accessRequested:  .orange
+        case .accessApproved:   .green
+        case .accessDenied:     .red
+        }
+    }
+}
+
 // MARK: - Reminders & Calendar
 
 enum ReminderType: String, Codable {
@@ -317,6 +434,11 @@ enum NotificationType: String, Codable {
     case followUpMarked         = "follow_up_marked"
     case slotRequestReviewed    = "slot_request_reviewed"
     case slotAutoCancelled      = "slot_auto_cancelled"
+    // Lab result notifications
+    case labResultReady         = "lab_result_ready"
+    case labResultAccessRequest = "lab_result_access_request"
+    case labResultAccessGranted = "lab_result_access_granted"
+    case labResultAccessDenied  = "lab_result_access_denied"
 
     var icon: String {
         switch self {
@@ -327,6 +449,10 @@ enum NotificationType: String, Codable {
         case .followUpMarked:         "arrow.uturn.backward.circle.fill"
         case .slotRequestReviewed:    "checkmark.seal.fill"
         case .slotAutoCancelled:      "exclamationmark.triangle.fill"
+        case .labResultReady:         "testtube.2"
+        case .labResultAccessRequest: "person.badge.key.fill"
+        case .labResultAccessGranted: "checkmark.shield.fill"
+        case .labResultAccessDenied:  "xmark.shield.fill"
         }
     }
 
@@ -339,6 +465,10 @@ enum NotificationType: String, Codable {
         case .followUpMarked:         .orange
         case .slotRequestReviewed:    .teal
         case .slotAutoCancelled:      .red
+        case .labResultReady:         .teal
+        case .labResultAccessRequest: .orange
+        case .labResultAccessGranted: .green
+        case .labResultAccessDenied:  .red
         }
     }
 }

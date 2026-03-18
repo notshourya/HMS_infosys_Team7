@@ -984,6 +984,7 @@ struct TemplateBuilderSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
                 }
             }
             .sheet(isPresented: $showAddSlot) {
@@ -1050,6 +1051,7 @@ struct TemplateBuilderSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { showAddSlot = false }
+                        .foregroundStyle(.red)
                 }
             }
         }

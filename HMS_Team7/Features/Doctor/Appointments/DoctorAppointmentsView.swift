@@ -348,52 +348,6 @@ struct DoctorAppointmentDetailSheet: View {
                     }
 
                     // Actions
-                    if canRequestReschedule {
-                        VStack(spacing: 12) {
-                            Button {
-                                rescheduleRequestReason = ""
-                                showRescheduleRequestAlert = true
-                            } label: {
-                                HStack {
-                                    if isSendingRescheduleRequest {
-                                        ProgressView().tint(.orange)
-                                    } else {
-                                        Image(systemName: "arrow.triangle.2.circlepath")
-                                    }
-                                    Text(isSendingRescheduleRequest ? "Sending Request..." : "Request Reschedule")
-                                        .font(.headline.weight(.semibold))
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
-                            .controlSize(.large)
-                            .buttonStyle(.glass)
-                            .tint(Color.orange.gradient)
-                            .disabled(isSaving || isMarkingFollowUp || isSendingRescheduleRequest)
-                        }
-                        .padding(.horizontal, 20)
-                    }
-
-                    if canCancelAppointment {
-                        VStack(spacing: 12) {
-                            Button {
-                                cancelReason = ""
-                                showCancelAlert = true
-                            } label: {
-                                HStack {
-                                    Image(systemName: "calendar.badge.minus")
-                                    Text("Cancel Appointment")
-                                        .font(.headline.weight(.semibold))
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
-                            .controlSize(.large)
-                            .buttonStyle(.glass)
-                            .tint(Color.red.gradient)
-                            .disabled(isSaving || isMarkingFollowUp || isSendingRescheduleRequest)
-                        }
-                        .padding(.horizontal, 20)
-                    }
-
                     if appointment.status == .confirmed || appointment.status == .inProgress {
                         VStack(spacing: 12) {
                             Button {
@@ -409,34 +363,44 @@ struct DoctorAppointmentDetailSheet: View {
                             .controlSize(.large)
                             .buttonStyle(.glassProminent)
                             .tint(Color.green.gradient)
-                            .disabled(isMarkingFollowUp)
+                        }
+                        .padding(.horizontal, 20)
+                    }
 
+                    // Approve / Decline for pending
+                    if appointment.status == .pending {
+                        VStack(spacing: 12) {
                             Button {
-                                followUpReasonInput = ""
-                                showMarkFollowUpAlert = true
+                                Task {
+                                    await updateAppointment(status: .confirmed)
+                                }
                             } label: {
                                 HStack {
-                                    if isMarkingFollowUp {
-                                        ProgressView().tint(.purple)
-                                    } else {
-                                        Image(systemName: "arrow.uturn.backward.circle.fill")
-                                    }
-                                    Text(isMarkingFollowUp ? "Marking…" : "Mark Follow-Up Required")
+                                    Image(systemName: "checkmark.circle.fill")
+                                    Text("Approve Appointment")
+                                        .font(.headline.weight(.semibold))
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .controlSize(.large)
+                            .buttonStyle(.glassProminent)
+                            .tint(Color.green.gradient)
+                            .disabled(isSaving)
+
+                            Button {
+                                showDeclineReason = true
+                            } label: {
+                                HStack {
+                                    Image(systemName: "xmark.circle.fill")
+                                    Text("Decline Appointment")
                                         .font(.headline.weight(.semibold))
                                 }
                                 .frame(maxWidth: .infinity)
                             }
                             .controlSize(.large)
                             .buttonStyle(.glass)
-                            .tint(Color.purple.gradient)
-                            .disabled(isMarkingFollowUp)
-
-                            if let err = actionError ?? markFollowUpError {
-                                Text(err)
-                                    .font(.caption)
-                                    .foregroundStyle(.red)
-                                    .multilineTextAlignment(.center)
-                            }
+                            .tint(Color.red.gradient)
+                            .disabled(isSaving)
                         }
                         .padding(.horizontal, 20)
                     }
@@ -464,60 +428,20 @@ struct DoctorAppointmentDetailSheet: View {
             .sheet(isPresented: $showConsultationCompletion) {
                 ConsultationCompletionView(appointment: appointment)
             }
-            .alert("Mark Follow-Up Required", isPresented: $showMarkFollowUpAlert) {
-                TextField("Reason (optional)", text: $followUpReasonInput)
-                Button("Mark Follow-Up") {
-                    Task { await markFollowUp() }
-                }
-                Button("Cancel", role: .cancel) { }
-            } message: {
-                Text("The patient will be notified to book a follow-up appointment.")
-            }
-            .alert("Cancel Appointment", isPresented: $showCancelAlert) {
-                TextField("Reason (optional)", text: $cancelReason)
-                Button("Cancel Appointment", role: .destructive) {
+            .alert("Decline Reason", isPresented: $showDeclineReason) {
+                TextField("Reason (optional)", text: $declineReason)
+                Button("Decline", role: .destructive) {
                     Task {
                         await updateAppointment(
-                            status: .cancelled,
-                            reason: cancelReason.isEmpty ? "Cancelled by doctor" : cancelReason
+                            status: .declined,
+                            reason: declineReason.isEmpty ? "Declined by doctor" : declineReason
                         )
                     }
                 }
                 Button("Cancel", role: .cancel) { }
             } message: {
-                Text("The patient will be notified that this appointment was cancelled.")
+                Text("Provide an optional reason for declining this appointment.")
             }
-            .alert("Request Reschedule", isPresented: $showRescheduleRequestAlert) {
-                TextField("Reason (optional)", text: $rescheduleRequestReason)
-                Button("Send Request") {
-                    Task { await requestReschedule() }
-                }
-                Button("Cancel", role: .cancel) { }
-            } message: {
-                Text("The patient will receive a notification asking them to reschedule this appointment.")
-            }
-        }
-    }
-
-    private var canRequestReschedule: Bool {
-        switch appointment.status {
-        case .confirmed, .inProgress, .followUpPending, .rescheduled:
-            return true
-        case .completed, .cancelled, .declined:
-            return false
-        case .pending:
-            return true
-        }
-    }
-
-    private var canCancelAppointment: Bool {
-        switch appointment.status {
-        case .confirmed, .followUpPending, .rescheduled:
-            return true
-        case .pending:
-            return true
-        case .inProgress, .completed, .cancelled, .declined:
-            return false
         }
     }
 
@@ -537,53 +461,6 @@ struct DoctorAppointmentDetailSheet: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-    }
-
-    @MainActor
-    private func markFollowUp() async {
-        guard let accessToken = auth.currentAccessToken,
-              let doctorId = auth.currentUserId,
-              let baseURL = SupabaseConfig.url else { return }
-
-        isMarkingFollowUp = true
-        actionError = nil
-        markFollowUpError = nil
-
-        let rpcURL = baseURL
-            .appendingPathComponent("rest").appendingPathComponent("v1")
-            .appendingPathComponent("rpc").appendingPathComponent("mark_follow_up")
-        var payload: [String: Any] = [
-            "p_appointment_id": appointment.id.uuidString.lowercased()
-        ]
-        if !followUpReasonInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            payload["p_reason"] = followUpReasonInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        var req = URLRequest(url: rpcURL)
-        req.httpMethod = "POST"
-        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
-        req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
-
-        do {
-            let (data, response) = try await URLSession.shared.data(for: req)
-            if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
-                try? await dataStore.refreshDoctorAppointmentsData(accessToken: accessToken, doctorId: doctorId)
-                isMarkingFollowUp = false
-                HapticService.success()
-                dismiss()
-            } else {
-                isMarkingFollowUp = false
-                let msg = String(data: data, encoding: .utf8) ?? ""
-                markFollowUpError = msg.isEmpty ? "Failed to mark follow-up. Please try again." : "Error: \(msg)"
-                HapticService.error()
-            }
-        } catch {
-            isMarkingFollowUp = false
-            markFollowUpError = "Network error. Please try again."
-            HapticService.error()
-        }
     }
 
     @MainActor

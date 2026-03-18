@@ -346,6 +346,7 @@ struct NewPrescriptionSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
                 }
             }
             .sheet(isPresented: $showScanner) {

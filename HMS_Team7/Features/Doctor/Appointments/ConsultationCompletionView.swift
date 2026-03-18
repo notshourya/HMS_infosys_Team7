@@ -21,12 +21,19 @@ struct ConsultationCompletionView: View {
     let appointment: HMSAppointment
 
     @State private var prescriptionAction: PrescriptionAction? = nil
-    @State private var completionAction: CompletionAction? = nil
+    @State private var outcomeAction: OutcomeAction? = nil
     @State private var followUpReason: String = ""
     @State private var showPrescriptionUpload = false
     @State private var prescriptionUploaded = false
+    @State private var prescriptionDraft: PrescriptionDraft? = nil
     @State private var isSaving = false
     @State private var savedSuccessfully = false
+    @State private var saveError: String? = nil
+
+    enum OutcomeAction {
+        case complete
+        case followUp
+    }
 
     private let accentColor: Color = .teal
 
@@ -49,98 +56,83 @@ struct ConsultationCompletionView: View {
         }
     }
 
-    enum CompletionAction: String, CaseIterable {
-        case complete = "Complete"
-        case followUp = "Follow-Up Required"
-
-        var icon: String {
-            switch self {
-            case .complete: "checkmark.seal.fill"
-            case .followUp: "arrow.uturn.backward.circle.fill"
-            }
-        }
-
-        var description: String {
-            switch self {
-            case .complete: "Mark consultation as completed. Patient and Admin will be notified."
-            case .followUp: "Schedule a follow-up. Record a reason (e.g., awaiting lab results)."
-            }
-        }
-    }
-
     private var canSave: Bool {
         guard prescriptionAction != nil else { return false }
         if prescriptionAction == .upload && !prescriptionUploaded { return false }
-        guard completionAction != nil else { return false }
-        if completionAction == .followUp && followUpReason.trimmingCharacters(in: .whitespaces).isEmpty { return false }
+        guard outcomeAction != nil else { return false }
+        if outcomeAction == .followUp && followUpReason.trimmingCharacters(in: .whitespaces).isEmpty { return false }
         return true
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 24) {
-                    // Patient + appointment banner
+                VStack(spacing: 20) {
                     appointmentBanner
                         .animateOnAppear(delay: 0)
 
-                    // Step 1: Prescription action
                     prescriptionSection
                         .animateOnAppear(delay: 0.05)
 
-                    // Step 2: Completion action
-                    completionSection
+                    outcomeSection
                         .animateOnAppear(delay: 0.1)
 
-                    // Follow-up reason
-                    if completionAction == .followUp {
-                        followUpSection
+                    if outcomeAction == .followUp {
+                        followUpReasonField
                             .animateOnAppear(delay: 0.15)
                     }
 
-                    // Save
                     if savedSuccessfully {
                         successBanner
                             .animateOnAppear(delay: 0)
                     } else {
                         saveButton
-                            .animateOnAppear(delay: 0.2)
+                            .animateOnAppear(delay: 0.1)
                     }
 
                     Spacer(minLength: 40)
                 }
-                .padding(.top, 10)
+                .padding(.top, 16)
             }
             .background {
                 RadialGradient(
-                    colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
+                    colors: [accentColor.opacity(0.10), Color(.systemGroupedBackground)],
                     center: .top,
                     startRadius: 10,
-                    endRadius: 1000
+                    endRadius: 900
                 )
                 .ignoresSafeArea()
             }
             .navigationTitle("Complete Consultation")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(savedSuccessfully ? "Done" : "Cancel") {
-                        dismiss()
-                    }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
                 }
             }
             .sheet(isPresented: $showPrescriptionUpload, onDismiss: {
-                // Check if a prescription was added for this appointment
-                if dataStore.prescriptions.contains(where: { $0.appointmentId == appointment.id }) {
+                if prescriptionDraft != nil {
                     prescriptionUploaded = true
                 }
             }) {
                 if let patient = dataStore.patient(for: appointment.patientId) {
                     PrescriptionUploadView(
                         patient: patient,
-                        appointment: appointment
+                        appointment: appointment,
+                        onDraftReady: { draft in
+                            prescriptionDraft = draft
+                        }
                     )
                 }
+            }
+            .alert("Could Not Complete", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("OK") { saveError = nil }
+            } message: {
+                Text(saveError ?? "")
             }
         }
     }
@@ -152,190 +144,159 @@ struct ConsultationCompletionView: View {
         let dept = dataStore.department(for: appointment.departmentId)
 
         return HStack(spacing: 14) {
-            ProfileAvatarView(
-                initials: patient?.initials ?? "?",
-                size: 52,
-                color: .blue
-            )
-            VStack(alignment: .leading, spacing: 4) {
+            ProfileAvatarView(initials: patient?.initials ?? "?", size: 48, color: .blue)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(patient?.fullName ?? "Patient")
                     .font(.headline)
-                if let dept {
-                    Text(dept.name)
+                HStack(spacing: 6) {
+                    if let dept {
+                        Text(dept.name)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("·")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    Text("\(appointment.scheduledDate.mediumDateString) · \(appointment.timeSlot)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                HStack(spacing: 4) {
-                    Image(systemName: "clock")
-                        .font(.caption2)
-                    Text("\(appointment.scheduledDate.mediumDateString) • \(appointment.timeSlot)")
-                        .font(.caption)
-                }
-                .foregroundStyle(.secondary)
             }
             Spacer()
-            Image(systemName: appointment.status.icon)
-                .font(.title3)
-                .foregroundStyle(accentColor.gradient)
         }
         .padding(16)
         .glassCard()
         .padding(.horizontal, 20)
     }
 
-    // MARK: - Step 1: Prescription
+    // MARK: - Prescription Section
 
     private var prescriptionSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                SectionHeader(title: "Step 1: Prescription", icon: "doc.text.fill")
-                Spacer()
-                if prescriptionAction != nil {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Prescription", icon: "doc.text.fill")
+                .padding(.horizontal, 20)
+
+            VStack(spacing: 0) {
+                optionRow(
+                    icon: "doc.text.fill",
+                    iconColor: accentColor,
+                    title: "Upload Prescription",
+                    isSelected: prescriptionAction == .upload,
+                    showDivider: true
+                ) {
+                    prescriptionAction = .upload
+                    showPrescriptionUpload = true
+                }
+
+                optionRow(
+                    icon: "hand.raised.fill",
+                    iconColor: .orange,
+                    title: "No Prescription Needed",
+                    isSelected: prescriptionAction == .noPrescription,
+                    showDivider: false
+                ) {
+                    prescriptionAction = .noPrescription
+                    prescriptionUploaded = false
                 }
             }
+            .glassCard()
             .padding(.horizontal, 20)
 
-            ForEach(PrescriptionAction.allCases, id: \.self) { action in
-                Button {
-                    withAnimation(.spring(response: 0.3)) {
-                        prescriptionAction = action
-                        if action == .noPrescription {
-                            prescriptionUploaded = false
-                        }
-                        if action == .upload {
-                            showPrescriptionUpload = true
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: action.icon)
-                            .font(.title2)
-                            .foregroundStyle(prescriptionAction == action ? accentColor.gradient : Color.gray.gradient)
-                            .frame(width: 36)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(action.rawValue)
-                                .font(.subheadline.bold())
-                            Text(action.description)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        if prescriptionAction == action {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(accentColor.gradient)
-                        } else {
-                            Image(systemName: "circle")
-                                .foregroundStyle(.quaternary)
-                        }
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(14)
-                    .glassCard()
-                    .padding(.horizontal, 20)
-                }
-            }
-
-            // Upload status
             if prescriptionAction == .upload {
                 HStack(spacing: 8) {
                     Image(systemName: prescriptionUploaded ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                         .foregroundStyle(prescriptionUploaded ? .green : .orange)
-                    Text(prescriptionUploaded ? "Prescription uploaded successfully" : "Prescription not yet uploaded — tap \"Upload Prescription\" above")
+                        .font(.caption)
+                    Text(prescriptionUploaded ? "Uploaded successfully" : "Not yet uploaded")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
                     if prescriptionUploaded {
-                        Button("Re-upload") {
-                            showPrescriptionUpload = true
-                        }
-                        .font(.caption.bold())
-                        .foregroundStyle(accentColor)
+                        Button("Re-upload") { showPrescriptionUpload = true }
+                            .font(.caption.bold())
+                            .foregroundStyle(accentColor)
                     }
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 26)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
     }
 
-    // MARK: - Step 2: Completion
+    // MARK: - Outcome Section
 
-    private var completionSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                SectionHeader(title: "Step 2: Appointment Status", icon: "flag.fill")
-                Spacer()
-                if completionAction != nil {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+    private var outcomeSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Appointment Outcome", icon: "flag.fill")
+                .padding(.horizontal, 20)
+
+            VStack(spacing: 0) {
+                optionRow(
+                    icon: "checkmark.seal.fill",
+                    iconColor: .green,
+                    title: "Complete",
+                    isSelected: outcomeAction == .complete,
+                    showDivider: true
+                ) {
+                    withAnimation(.spring(response: 0.3)) { outcomeAction = .complete }
+                }
+
+                optionRow(
+                    icon: "arrow.uturn.backward.circle.fill",
+                    iconColor: .purple,
+                    title: "Follow-Up Required",
+                    isSelected: outcomeAction == .followUp,
+                    showDivider: false
+                ) {
+                    withAnimation(.spring(response: 0.3)) { outcomeAction = .followUp }
                 }
             }
+            .glassCard()
             .padding(.horizontal, 20)
-
-            ForEach(CompletionAction.allCases, id: \.self) { action in
-                Button {
-                    withAnimation(.spring(response: 0.3)) {
-                        completionAction = action
-                    }
-                } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: action.icon)
-                            .font(.title2)
-                            .foregroundStyle(completionAction == action ?
-                                (action == .complete ? Color.green : Color.purple).gradient :
-                                    Color.gray.gradient)
-                            .frame(width: 36)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(action.rawValue)
-                                .font(.subheadline.bold())
-                            Text(action.description)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        if completionAction == action {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle((action == .complete ? Color.green : Color.purple).gradient)
-                        } else {
-                            Image(systemName: "circle")
-                                .foregroundStyle(.quaternary)
-                        }
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(14)
-                    .glassCard()
-                    .padding(.horizontal, 20)
-                }
-            }
         }
     }
 
-    // MARK: - Follow-Up Reason
+    // MARK: - Follow-Up Reason Field
 
-    private var followUpSection: some View {
+    private var followUpReasonField: some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionHeader(title: "Follow-Up Reason", icon: "text.quote")
                 .padding(.horizontal, 20)
-
-            TextField("e.g., Awaiting lab results, medication review in 2 weeks...", text: $followUpReason, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(3...6)
+            TextField("e.g., Awaiting lab results, review in 2 weeks…", text: $followUpReason, axis: .vertical)
+                .glassField()
+                .lineLimit(2...5)
                 .padding(.horizontal, 20)
-
-            Text("Patient will be notified and prompted to book a follow-up appointment.")
+            Text("Patient will be notified to book a follow-up appointment.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 26)
         }
         .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    @ViewBuilder
+    private func optionRow(icon: String, iconColor: Color, title: String, isSelected: Bool, showDivider: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.title3)
+                    .foregroundStyle(isSelected ? iconColor.gradient : Color.gray.opacity(0.5).gradient)
+                    .frame(width: 28)
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                Spacer()
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isSelected ? iconColor.gradient : Color.gray.opacity(0.3).gradient)
+                    .font(.body)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+        }
+        .buttonStyle(.plain)
+        if showDivider {
+            Divider().padding(.leading, 58)
+        }
     }
 
     // MARK: - Save Button
@@ -349,16 +310,16 @@ struct ConsultationCompletionView: View {
                     if isSaving {
                         ProgressView().tint(.white)
                     } else {
-                        Image(systemName: completionAction == .followUp ? "arrow.uturn.backward.circle.fill" : "checkmark.seal.fill")
+                        Image(systemName: "checkmark.seal.fill")
                     }
-                    Text(isSaving ? "Saving..." : (completionAction == .followUp ? "Mark Follow-Up Required" : "Complete Appointment"))
+                    Text(isSaving ? "Saving…" : outcomeAction == .followUp ? "Mark Follow-Up Required" : "Complete Appointment")
                         .font(.headline.weight(.semibold))
                 }
                 .frame(maxWidth: .infinity)
             }
             .controlSize(.large)
             .buttonStyle(.glassProminent)
-            .tint(completionAction == .followUp ? Color.purple.gradient : Color.green.gradient)
+            .tint(outcomeAction == .followUp ? Color.purple.gradient : Color.green.gradient)
             .disabled(!canSave || isSaving)
             .padding(.horizontal, 20)
 
@@ -372,27 +333,28 @@ struct ConsultationCompletionView: View {
     }
 
     private var missingStepMessage: String {
-        if prescriptionAction == nil { return "Please complete Step 1 — choose a prescription action" }
+        if prescriptionAction == nil { return "Choose a prescription option above" }
         if prescriptionAction == .upload && !prescriptionUploaded { return "Please upload the prescription first" }
-        if completionAction == nil { return "Please complete Step 2 — choose an appointment outcome" }
-        if completionAction == .followUp && followUpReason.trimmingCharacters(in: .whitespaces).isEmpty { return "Please enter a follow-up reason" }
+        if outcomeAction == nil { return "Choose an appointment outcome above" }
+        if outcomeAction == .followUp && followUpReason.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter a reason for the follow-up" }
         return ""
     }
 
     // MARK: - Success Banner
 
     private var successBanner: some View {
-        VStack(spacing: 16) {
-            Image(systemName: completionAction == .followUp ? "arrow.uturn.backward.circle.fill" : "checkmark.seal.fill")
+        let isFollowUp = outcomeAction == .followUp
+        return VStack(spacing: 16) {
+            Image(systemName: isFollowUp ? "arrow.uturn.backward.circle.fill" : "checkmark.seal.fill")
                 .font(.system(size: 56))
-                .foregroundStyle(completionAction == .followUp ? Color.purple.gradient : Color.green.gradient)
+                .foregroundStyle(isFollowUp ? Color.purple.gradient : Color.green.gradient)
                 .symbolEffect(.bounce)
 
-            Text(completionAction == .followUp ? "Follow-Up Scheduled" : "Appointment Completed!")
+            Text(isFollowUp ? "Follow-Up Scheduled" : "Appointment Completed!")
                 .font(.title3.bold())
 
-            Text(completionAction == .followUp
-                 ? "Patient has been notified and prompted to schedule a follow-up."
+            Text(isFollowUp
+                 ? "Patient has been notified and prompted to book a follow-up."
                  : "Patient and Admin have been notified. The consultation is complete.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -405,28 +367,66 @@ struct ConsultationCompletionView: View {
     // MARK: - Save Logic
 
     private func saveCompletion() {
+        guard let token = auth.currentAccessToken else { return }
         isSaving = true
+        saveError = nil
         Task {
-            try? await Task.sleep(for: .seconds(0.8))
-
-            await MainActor.run {
-                if let idx = dataStore.appointments.firstIndex(where: { $0.id == appointment.id }) {
-                    switch completionAction {
-                    case .complete:
-                        dataStore.appointments[idx].status = .completed
-                        dataStore.appointments[idx].updatedAt = Date()
-                    case .followUp:
-                        dataStore.appointments[idx].status = .followUpPending
-                        dataStore.appointments[idx].followUpReason = followUpReason
-                        dataStore.appointments[idx].updatedAt = Date()
-                    case .none:
-                        break
+            do {
+                // 1. Save prescription draft first (if doctor uploaded one)
+                if let draft = prescriptionDraft {
+                    let saved = try await PrescriptionService.shared.savePrescription(
+                        appointmentId:        draft.appointmentId,
+                        doctorId:             draft.doctorId,
+                        patientId:            draft.patientId,
+                        diagnosis:            draft.diagnosis,
+                        doctorNotes:          draft.doctorNotes,
+                        validUntil:           draft.validUntil,
+                        version:              draft.version,
+                        parentPrescriptionId: draft.parentPrescriptionId,
+                        medications:          draft.medications,
+                        labTests:             draft.labTests,
+                        scanPath:             draft.scanPath,
+                        scanKey:              draft.scanKey,
+                        accessToken:          token
+                    )
+                    await MainActor.run {
+                        dataStore.prescriptions.insert(saved, at: 0)
                     }
                 }
 
-                isSaving = false
-                withAnimation(.spring(response: 0.4)) {
-                    savedSuccessfully = true
+                // 2. Mark appointment as completed or follow-up pending
+                let isFollowUp = outcomeAction == .followUp
+                let reasonArg = isFollowUp ? followUpReason.trimmingCharacters(in: .whitespaces) : nil
+                let statusString = isFollowUp ? "follow_up_pending" : "completed"
+
+                try await SupabaseAppointmentService.shared.updateAppointmentStatus(
+                    accessToken: token,
+                    appointmentId: appointment.id,
+                    status: statusString,
+                    reason: reasonArg
+                )
+
+                await MainActor.run {
+                    if let idx = dataStore.appointments.firstIndex(where: { $0.id == appointment.id }) {
+                        dataStore.appointments[idx].status = isFollowUp ? .followUpPending : .completed
+                        dataStore.appointments[idx].followUpReason = reasonArg
+                        dataStore.appointments[idx].updatedAt = Date()
+                    }
+                    isSaving = false
+                    withAnimation(.spring(response: 0.4)) {
+                        savedSuccessfully = true
+                    }
+                }
+
+                // Auto-dismiss after success animation
+                try? await Task.sleep(nanoseconds: 1_800_000_000)
+                await MainActor.run { dismiss() }
+
+            } catch {
+                print("[ConsultationCompletion] Save failed: \(error)")
+                await MainActor.run {
+                    isSaving = false
+                    saveError = error.localizedDescription
                 }
             }
         }

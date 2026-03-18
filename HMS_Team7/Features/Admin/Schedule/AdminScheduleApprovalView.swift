@@ -752,6 +752,7 @@ struct MinHoursEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
                 }
             }
         }
@@ -949,6 +950,7 @@ struct TemplateReviewSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
                 }
                 if vm.isSaving {
                     ToolbarItem(placement: .topBarTrailing) {

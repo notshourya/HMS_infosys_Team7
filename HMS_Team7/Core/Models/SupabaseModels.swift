@@ -223,18 +223,147 @@ struct MedicalRecord: Codable, Identifiable, Sendable {
 
 struct HMSPrescription: Codable, Identifiable, Sendable {
     let id: UUID
-    var appointmentId: UUID
+    var appointmentId: UUID?
     var doctorId: UUID
     var patientId: UUID
-    var version: Int
-    var parentPrescriptionId: UUID?
-    var encryptedPdfPath: String
-    var encryptedStructuredData: Data
-    var encryptedKeys: [String: Data]
+    var diagnosis: String?
+    var doctorNotes: String?
     var validUntil: Date
     var status: PrescriptionStatus
+    var version: Int
+    var parentPrescriptionId: UUID?
     var createdAt: Date
     var updatedAt: Date
+
+    // Nested — populated via PostgREST ?select=*,prescription_medications(*),prescription_lab_tests(*)
+    var medications: [PrescriptionMedication]
+    var labTests: [PrescriptionLabTest]
+
+    // Scan (optional encrypted image/PDF)
+    var scanPath: String?    // Storage object path: {userId}/{prescriptionId}.enc
+    var scanKey: String?     // Base64 AES-256-GCM symmetric key (row protected by RLS)
+
+    var isExpired: Bool { validUntil < Date() || status == .expired || status == .superseded }
+    var isActive: Bool { !isExpired }
+    var hasScan: Bool { scanPath != nil }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case appointmentId       = "appointment_id"
+        case doctorId            = "doctor_id"
+        case patientId           = "patient_id"
+        case diagnosis
+        case doctorNotes         = "doctor_notes"
+        case validUntil          = "valid_until"
+        case status
+        case version
+        case parentPrescriptionId = "parent_prescription_id"
+        case createdAt           = "created_at"
+        case updatedAt           = "updated_at"
+        case medications         = "prescription_medications"
+        case labTests            = "prescription_lab_tests"
+        case scanPath            = "scan_path"
+        case scanKey             = "scan_key"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id                    = try c.decode(UUID.self, forKey: .id)
+        appointmentId         = try c.decodeIfPresent(UUID.self, forKey: .appointmentId)
+        doctorId              = try c.decode(UUID.self, forKey: .doctorId)
+        patientId             = try c.decode(UUID.self, forKey: .patientId)
+        diagnosis             = try c.decodeIfPresent(String.self, forKey: .diagnosis)
+        doctorNotes           = try c.decodeIfPresent(String.self, forKey: .doctorNotes)
+        validUntil            = try c.decode(Date.self, forKey: .validUntil)
+        let rawStatus         = try c.decode(String.self, forKey: .status)
+        status                = PrescriptionStatus(rawValue: rawStatus) ?? .active
+        version               = try c.decode(Int.self, forKey: .version)
+        parentPrescriptionId  = try c.decodeIfPresent(UUID.self, forKey: .parentPrescriptionId)
+        createdAt             = try c.decode(Date.self, forKey: .createdAt)
+        updatedAt             = try c.decode(Date.self, forKey: .updatedAt)
+        medications           = try c.decodeIfPresent([PrescriptionMedication].self, forKey: .medications) ?? []
+        labTests              = try c.decodeIfPresent([PrescriptionLabTest].self, forKey: .labTests) ?? []
+        scanPath              = try c.decodeIfPresent(String.self, forKey: .scanPath)
+        scanKey               = try c.decodeIfPresent(String.self, forKey: .scanKey)
+    }
+
+    init(id: UUID = UUID(), appointmentId: UUID? = nil, doctorId: UUID, patientId: UUID,
+         diagnosis: String? = nil, doctorNotes: String? = nil,
+         validUntil: Date, status: PrescriptionStatus = .active,
+         version: Int = 1, parentPrescriptionId: UUID? = nil,
+         createdAt: Date = Date(), updatedAt: Date = Date(),
+         medications: [PrescriptionMedication] = [], labTests: [PrescriptionLabTest] = [],
+         scanPath: String? = nil, scanKey: String? = nil) {
+        self.id = id; self.appointmentId = appointmentId; self.doctorId = doctorId
+        self.patientId = patientId; self.diagnosis = diagnosis; self.doctorNotes = doctorNotes
+        self.validUntil = validUntil; self.status = status; self.version = version
+        self.parentPrescriptionId = parentPrescriptionId; self.createdAt = createdAt
+        self.updatedAt = updatedAt; self.medications = medications; self.labTests = labTests
+        self.scanPath = scanPath; self.scanKey = scanKey
+    }
+}
+
+// MARK: - Prescription Medication
+
+struct PrescriptionMedication: Codable, Identifiable, Sendable {
+    let id: UUID
+    var prescriptionId: UUID
+    var medicationName: String
+    var dosage: String
+    var frequency: String
+    var frequencyPerDay: Int?
+    var durationDays: Int?
+    var totalQuantity: Int?
+    var instructions: String?
+    var createdAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case prescriptionId  = "prescription_id"
+        case medicationName  = "medication_name"
+        case dosage, frequency
+        case frequencyPerDay = "frequency_per_day"
+        case durationDays    = "duration_days"
+        case totalQuantity   = "total_quantity"
+        case instructions
+        case createdAt       = "created_at"
+    }
+
+    init(id: UUID = UUID(), prescriptionId: UUID, medicationName: String,
+         dosage: String, frequency: String, frequencyPerDay: Int? = nil,
+         durationDays: Int? = nil, totalQuantity: Int? = nil,
+         instructions: String? = nil, createdAt: Date = Date()) {
+        self.id = id; self.prescriptionId = prescriptionId
+        self.medicationName = medicationName; self.dosage = dosage
+        self.frequency = frequency; self.frequencyPerDay = frequencyPerDay
+        self.durationDays = durationDays
+        self.totalQuantity = totalQuantity ?? (frequencyPerDay.flatMap { f in durationDays.map { f * $0 } })
+        self.instructions = instructions; self.createdAt = createdAt
+    }
+}
+
+// MARK: - Prescription Lab Test
+
+struct PrescriptionLabTest: Codable, Identifiable, Sendable {
+    let id: UUID
+    var prescriptionId: UUID
+    var testName: String
+    var instructions: String?
+    var createdAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case prescriptionId = "prescription_id"
+        case testName       = "test_name"
+        case instructions
+        case createdAt      = "created_at"
+    }
+
+    init(id: UUID = UUID(), prescriptionId: UUID, testName: String,
+         instructions: String? = nil, createdAt: Date = Date()) {
+        self.id = id; self.prescriptionId = prescriptionId
+        self.testName = testName; self.instructions = instructions; self.createdAt = createdAt
+    }
 }
 
 // MARK: - Medication Order
@@ -270,6 +399,68 @@ struct HMSLabTest: Codable, Identifiable, Sendable {
     var paymentStatus: PaymentStatus
     var createdAt: Date
     var updatedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case patientId            = "patient_id"
+        case prescriptionId       = "prescription_id"
+        case prescriptionItemId   = "prescription_item_id"
+        case prescribingDoctorId  = "prescribing_doctor_id"
+        case testName             = "test_name"
+        case collectionType       = "collection_type"
+        case scheduledDate        = "scheduled_date"
+        case timeSlot             = "time_slot"
+        case homeAddress          = "home_address"
+        case sendToDoctor         = "send_to_doctor"
+        case estimatedTurnaround  = "estimated_turnaround"
+        case status
+        case paymentStatus        = "payment_status"
+        case createdAt            = "created_at"
+        case updatedAt            = "updated_at"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id                  = try c.decode(UUID.self, forKey: .id)
+        patientId           = try c.decode(UUID.self, forKey: .patientId)
+        prescriptionId      = try c.decodeIfPresent(UUID.self, forKey: .prescriptionId) ?? UUID()
+        prescriptionItemId  = try c.decodeIfPresent(UUID.self, forKey: .prescriptionItemId)
+        prescribingDoctorId = try c.decodeIfPresent(UUID.self, forKey: .prescribingDoctorId) ?? UUID()
+        testName            = try c.decode(String.self, forKey: .testName)
+        let rawType         = try c.decode(String.self, forKey: .collectionType)
+        collectionType      = CollectionType(rawValue: rawType) ?? .lab
+        scheduledDate       = try c.decode(Date.self, forKey: .scheduledDate)
+        timeSlot            = try c.decodeIfPresent(String.self, forKey: .timeSlot)
+        homeAddress         = try c.decodeIfPresent(String.self, forKey: .homeAddress)
+        sendToDoctor        = try c.decodeIfPresent(Bool.self, forKey: .sendToDoctor) ?? false
+        estimatedTurnaround = try c.decodeIfPresent(String.self, forKey: .estimatedTurnaround)
+        let rawStatus       = try c.decode(String.self, forKey: .status)
+        status              = LabTestStatus(rawValue: rawStatus) ?? .booked
+        let rawPayment      = try c.decode(String.self, forKey: .paymentStatus)
+        paymentStatus       = PaymentStatus(rawValue: rawPayment) ?? .pending
+        createdAt           = try c.decode(Date.self, forKey: .createdAt)
+        updatedAt           = try c.decode(Date.self, forKey: .updatedAt)
+    }
+
+    init(id: UUID = UUID(), patientId: UUID, prescriptionId: UUID,
+         prescriptionItemId: UUID? = nil, prescribingDoctorId: UUID,
+         testName: String, collectionType: CollectionType,
+         scheduledDate: Date, timeSlot: String? = nil,
+         homeAddress: String? = nil, sendToDoctor: Bool = false,
+         estimatedTurnaround: String? = nil,
+         status: LabTestStatus = .booked, paymentStatus: PaymentStatus = .pending,
+         createdAt: Date = Date(), updatedAt: Date = Date()) {
+        self.id = id; self.patientId = patientId
+        self.prescriptionId = prescriptionId
+        self.prescriptionItemId = prescriptionItemId
+        self.prescribingDoctorId = prescribingDoctorId
+        self.testName = testName; self.collectionType = collectionType
+        self.scheduledDate = scheduledDate; self.timeSlot = timeSlot
+        self.homeAddress = homeAddress; self.sendToDoctor = sendToDoctor
+        self.estimatedTurnaround = estimatedTurnaround
+        self.status = status; self.paymentStatus = paymentStatus
+        self.createdAt = createdAt; self.updatedAt = updatedAt
+    }
 }
 
 // MARK: - Lab Result
@@ -286,6 +477,293 @@ struct LabResult: Codable, Identifiable, Sendable {
     var labKeyDeletedAt: Date?
     var createdAt: Date
     var updatedAt: Date
+}
+
+// MARK: - Lab Result (structured + E2EE)
+
+struct HMSLabResult: Codable, Identifiable, Sendable {
+    let id: UUID
+    var labTestId: UUID
+    var patientId: UUID
+    var prescribingDoctorId: UUID?
+
+    // Legacy plain JSONB (pre-encryption results)
+    var resultSummary: [LabResultParameter]?
+
+    // E2EE fields
+    var resultCiphertext: String?     // base64 AES-256-GCM ciphertext of LabReportTemplate JSON
+    var patientKey: String?           // JSON-encoded RecipientKeyWrap, base64
+    var doctorKey: String?            // JSON-encoded RecipientKeyWrap, base64 (nil if not sent to doctor)
+    var labKey: String?               // JSON-encoded RecipientKeyWrap, base64 (nil after deletion)
+    var labKeyDeletedAt: Date?        // When lab staff access was revoked
+    var pdfStoragePath: String?       // Path in lab-results Storage bucket
+
+    var pdfPath: String?              // Legacy
+    var deliveredToPatientAt: Date?
+    var deliveredToDoctorAt: Date?
+    var createdAt: Date
+
+    var isEncrypted: Bool { resultCiphertext != nil }
+    var labKeyDeleted: Bool { labKeyDeletedAt != nil }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case labTestId             = "lab_test_id"
+        case patientId             = "patient_id"
+        case prescribingDoctorId   = "prescribing_doctor_id"
+        case resultSummary         = "result_summary"
+        case resultCiphertext      = "result_ciphertext"
+        case patientKey            = "patient_key"
+        case doctorKey             = "doctor_key"
+        case labKey                = "lab_key"
+        case labKeyDeletedAt       = "lab_key_deleted_at"
+        case pdfStoragePath        = "pdf_storage_path"
+        case pdfPath               = "pdf_path"
+        case deliveredToPatientAt  = "delivered_to_patient_at"
+        case deliveredToDoctorAt   = "delivered_to_doctor_at"
+        case createdAt             = "created_at"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id                   = try c.decode(UUID.self, forKey: .id)
+        labTestId            = try c.decode(UUID.self, forKey: .labTestId)
+        patientId            = try c.decode(UUID.self, forKey: .patientId)
+        prescribingDoctorId  = try c.decodeIfPresent(UUID.self, forKey: .prescribingDoctorId)
+        resultSummary        = try c.decodeIfPresent([LabResultParameter].self, forKey: .resultSummary)
+        resultCiphertext     = try c.decodeIfPresent(String.self, forKey: .resultCiphertext)
+        patientKey           = try c.decodeIfPresent(String.self, forKey: .patientKey)
+        doctorKey            = try c.decodeIfPresent(String.self, forKey: .doctorKey)
+        labKey               = try c.decodeIfPresent(String.self, forKey: .labKey)
+        labKeyDeletedAt      = try c.decodeIfPresent(Date.self, forKey: .labKeyDeletedAt)
+        pdfStoragePath       = try c.decodeIfPresent(String.self, forKey: .pdfStoragePath)
+        pdfPath              = try c.decodeIfPresent(String.self, forKey: .pdfPath)
+        deliveredToPatientAt = try c.decodeIfPresent(Date.self, forKey: .deliveredToPatientAt)
+        deliveredToDoctorAt  = try c.decodeIfPresent(Date.self, forKey: .deliveredToDoctorAt)
+        createdAt            = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+    }
+}
+
+struct LabResultParameter: Codable, Sendable {
+    var testParameter: String
+    var value: String
+    var unit: String?
+    var referenceRange: String?
+    var flag: LabResultFlag?
+
+    enum CodingKeys: String, CodingKey {
+        case testParameter  = "test_parameter"
+        case value, unit
+        case referenceRange = "reference_range"
+        case flag
+    }
+}
+
+enum LabResultFlag: String, Codable, Sendable {
+    case normal, high, low, critical
+}
+
+// MARK: - Lab Report Template (E2EE structured result)
+
+struct LabReportTemplate: Codable, Identifiable, Sendable {
+    var id: UUID = UUID()
+    var panelName: String
+    var labName: String?
+    var reportedBy: String?
+    var collectedAt: Date?
+    var reportedAt: Date
+    var labNotes: String?
+    var sections: [LabReportSection]
+
+    var allParameters: [LabReportParameter] {
+        sections.flatMap(\.parameters)
+    }
+    var abnormalCount: Int {
+        allParameters.filter(\.flag.isAbnormal).count
+    }
+    var parameterCount: Int { allParameters.count }
+}
+
+struct LabReportSection: Codable, Identifiable, Sendable {
+    var id: UUID = UUID()
+    var title: String
+    var parameters: [LabReportParameter]
+}
+
+struct LabReportParameter: Codable, Identifiable, Sendable {
+    var id: UUID = UUID()
+    var name: String
+    var value: LabParamValue
+    var unit: String?
+    var referenceRange: String?
+    var flag: LabParamFlag
+    var method: String?
+    var note: String?
+}
+
+// MARK: - Lab Parameter Value (union type)
+
+enum LabParamValue: Codable, Equatable, Sendable {
+    case numeric(Double)
+    case text(String)
+    case semiQuant(String)     // "+", "++", "+++", "Trace", "None"
+    case ratio(Double, Double)
+
+    var displayString: String {
+        switch self {
+        case .numeric(let v):
+            return v.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(v)) : String(format: "%.2f", v)
+        case .text(let s):
+            return s
+        case .semiQuant(let s):
+            return s
+        case .ratio(let n, let d):
+            let ns = n.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(n)) : String(format: "%.1f", n)
+            let ds = d.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(d)) : String(format: "%.1f", d)
+            return "\(ns):\(ds)"
+        }
+    }
+
+    var numericValue: Double? {
+        if case .numeric(let v) = self { return v }
+        return nil
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type, numericValue, textValue, numerator, denominator
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .numeric(let v):
+            try c.encode("numeric", forKey: .type)
+            try c.encode(v, forKey: .numericValue)
+        case .text(let s):
+            try c.encode("text", forKey: .type)
+            try c.encode(s, forKey: .textValue)
+        case .semiQuant(let s):
+            try c.encode("semiquant", forKey: .type)
+            try c.encode(s, forKey: .textValue)
+        case .ratio(let n, let d):
+            try c.encode("ratio", forKey: .type)
+            try c.encode(n, forKey: .numerator)
+            try c.encode(d, forKey: .denominator)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = (try? c.decode(String.self, forKey: .type)) ?? "text"
+        switch type {
+        case "numeric":
+            let v = try c.decode(Double.self, forKey: .numericValue)
+            self = .numeric(v)
+        case "semiquant":
+            let s = (try? c.decode(String.self, forKey: .textValue)) ?? ""
+            self = .semiQuant(s)
+        case "ratio":
+            let n = try c.decode(Double.self, forKey: .numerator)
+            let d = try c.decode(Double.self, forKey: .denominator)
+            self = .ratio(n, d)
+        default:
+            let s = (try? c.decode(String.self, forKey: .textValue)) ?? ""
+            self = .text(s)
+        }
+    }
+}
+
+// MARK: - Lab Result Audit Entry
+
+struct LabResultAuditEntry: Codable, Identifiable, Sendable {
+    let id: UUID
+    var labResultId: UUID?
+    var labTestId: UUID?
+    var patientId: UUID
+    var actorId: UUID
+    var eventType: LabAuditEventType
+    var metadata: [String: String]?
+    var createdAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case labResultId = "lab_result_id"
+        case labTestId   = "lab_test_id"
+        case patientId   = "patient_id"
+        case actorId     = "actor_id"
+        case eventType   = "event_type"
+        case metadata
+        case createdAt   = "created_at"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id           = try c.decode(UUID.self, forKey: .id)
+        labResultId  = try c.decodeIfPresent(UUID.self, forKey: .labResultId)
+        labTestId    = try c.decodeIfPresent(UUID.self, forKey: .labTestId)
+        patientId    = try c.decode(UUID.self, forKey: .patientId)
+        actorId      = try c.decode(UUID.self, forKey: .actorId)
+        let rawType  = try c.decode(String.self, forKey: .eventType)
+        eventType    = LabAuditEventType(rawValue: rawType) ?? .uploaded
+        metadata     = try c.decodeIfPresent([String: String].self, forKey: .metadata)
+        createdAt    = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+    }
+}
+
+// MARK: - Lab Result Access Request
+
+struct LabResultAccessRequest: Codable, Identifiable, Sendable {
+    let id: UUID
+    var labResultId: UUID
+    var labTestId: UUID
+    var patientId: UUID
+    var doctorId: UUID
+    var reason: String?
+    var status: LabResultAccessStatus
+    var requestedAt: Date
+    var respondedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case labResultId  = "lab_result_id"
+        case labTestId    = "lab_test_id"
+        case patientId    = "patient_id"
+        case doctorId     = "doctor_id"
+        case reason, status
+        case requestedAt  = "requested_at"
+        case respondedAt  = "responded_at"
+    }
+}
+
+enum LabResultAccessStatus: String, Codable, Sendable {
+    case pending, approved, denied, cancelled
+}
+
+// MARK: - Medical History Entry
+
+struct MedicalHistoryEntry: Codable, Identifiable, Sendable {
+    let id: UUID
+    var patientId: UUID
+    var eventType: String       // "lab_result" | "prescription" | "procedure" | "diagnosis"
+    var title: String
+    var summary: String?
+    var eventDate: Date
+    var orderingDoctorId: UUID?
+    var prescriptionId: UUID?
+    var labResultId: UUID?
+    var createdAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case patientId        = "patient_id"
+        case eventType        = "event_type"
+        case title, summary
+        case eventDate        = "event_date"
+        case orderingDoctorId = "ordering_doctor_id"
+        case prescriptionId   = "prescription_id"
+        case labResultId      = "lab_result_id"
+        case createdAt        = "created_at"
+    }
 }
 
 // MARK: - Inventory

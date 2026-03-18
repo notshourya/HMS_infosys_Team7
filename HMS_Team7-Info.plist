@@ -16,10 +16,46 @@
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>HMSAuth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>hms-team7</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>GEMINI_API_KEY</key>
+	<string>$(GEMINI_API_KEY)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>HMS adds your appointments and medication schedules to your calendar so you never miss them.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>HMS uses the camera to scan prescriptions and medical documents using on-device OCR.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>HMS reads your health data to display health metrics on your dashboard. All data stays on-device.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>HMS may write medication reminders and appointment events to your health records.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>HMS accesses your photo library to let you select prescription images for OCR scanning.</string>
+	<key>SUPABASE_ANON_KEY</key>
+	<string>$(SUPABASE_ANON_KEY)</string>
+	<key>SUPABASE_OAUTH_REDIRECT_URL</key>
+	<string>$(SUPABASE_OAUTH_REDIRECT_URL)</string>
+	<key>SUPABASE_URL</key>
+	<string>$(SUPABASE_URL)</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+		<key>UISceneConfigurations</key>
+		<dict/>
+	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchScreen</key>
@@ -37,39 +73,5 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>HMS adds your appointments and medication schedules to your calendar so you never miss them.</string>
-	<key>NSCameraUsageDescription</key>
-	<string>HMS uses the camera to scan prescriptions and medical documents using on-device OCR.</string>
-	<key>NSHealthShareUsageDescription</key>
-	<string>HMS reads your health data to display health metrics on your dashboard. All data stays on-device.</string>
-	<key>NSHealthUpdateUsageDescription</key>
-	<string>HMS may write medication reminders and appointment events to your health records.</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>HMS accesses your photo library to let you select prescription images for OCR scanning.</string>
-	<key>SUPABASE_URL</key>
-	<string>$(SUPABASE_URL)</string>
-	<key>SUPABASE_ANON_KEY</key>
-	<string>$(SUPABASE_ANON_KEY)</string>
-	<key>SUPABASE_OAUTH_REDIRECT_URL</key>
-	<string>$(SUPABASE_OAUTH_REDIRECT_URL)</string>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>HMSAuth</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>hms-team7</string>
-			</array>
-		</dict>
-	</array>
-	<key>UIApplicationSceneManifest</key>
-	<dict>
-		<key>UIApplicationSupportsMultipleScenes</key>
-		<true/>
-		<key>UISceneConfigurations</key>
-		<dict/>
-	</dict>
 </dict>
 </plist>

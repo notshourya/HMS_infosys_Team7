@@ -89,11 +89,22 @@ class PDFExportService: ObservableObject {
         var structuredLabTests: [[String: Any]] = []
         var doctorNotes: String = ""
 
-        if !prescription.encryptedStructuredData.isEmpty,
-           let json = try? JSONSerialization.jsonObject(with: prescription.encryptedStructuredData) as? [String: Any] {
-            doctorNotes = json["doctorNotes"] as? String ?? ""
-            structuredMeds = json["medications"] as? [[String: Any]] ?? []
-            structuredLabTests = json["labTests"] as? [[String: Any]] ?? []
+        doctorNotes = prescription.doctorNotes ?? ""
+        structuredMeds = prescription.medications.map { med in
+            var d: [String: Any] = [
+                "name": med.medicationName,
+                "dosage": med.dosage,
+                "frequency": med.frequency,
+            ]
+            if let v = med.durationDays    { d["durationDays"] = v }
+            if let v = med.totalQuantity   { d["quantity"] = v }
+            if let v = med.instructions    { d["instructions"] = v }
+            return d
+        }
+        structuredLabTests = prescription.labTests.map { test in
+            var d: [String: Any] = ["name": test.testName]
+            if let v = test.instructions { d["instructions"] = v }
+            return d
         }
 
         let doctorName = doctor?.fullName ?? "Doctor"

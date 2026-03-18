@@ -900,6 +900,7 @@ private struct EditDepartmentSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -1280,6 +1281,7 @@ private struct AddDepartmentSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -1392,6 +1394,7 @@ struct AddStaffSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
                 }
             }
         }
@@ -1632,7 +1635,7 @@ struct CSVUploadSheet: View {
                 RadialGradient(colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)], center: .top, startRadius: 10, endRadius: 1000).ignoresSafeArea()
             }
             .navigationTitle("CSV Upload").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() }.foregroundStyle(.red) } }
             .fileImporter(isPresented: $showFilePicker, allowedContentTypes: [.commaSeparatedText]) { handleFilePick($0) }
         }
     }
@@ -1924,7 +1927,7 @@ struct EditStaffSheet: View {
                 RadialGradient(colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)], center: .top, startRadius: 10, endRadius: 1000).ignoresSafeArea()
             }
             .navigationTitle("Edit Staff").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() }.foregroundStyle(.red) } }
         }
     }
 

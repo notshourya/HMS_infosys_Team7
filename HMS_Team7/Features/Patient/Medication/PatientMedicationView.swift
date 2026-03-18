@@ -187,8 +187,9 @@ struct PatientMedicationView: View {
             .navigationTitle("Select Prescription")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { showPrescriptionPicker = false }
+                        .foregroundStyle(.red)
                 }
             }
         }

@@ -911,6 +911,40 @@ actor SupabaseAuthService {
         return decoded.access_token
     }
 
+    /// Verifies an invite/recovery token_hash (from a custom email template deep link).
+    /// Returns the access_token for the newly verified session.
+    /// Use this instead of PKCE exchange for server-initiated invite flows where no
+    /// code_verifier exists on the client.
+    func verifyTokenHash(_ tokenHash: String, type: String = "invite") async throws -> String {
+        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+            throw SupabaseAuthClientError.notConfigured
+        }
+        let endpoint = baseURL
+            .appendingPathComponent("auth")
+            .appendingPathComponent("v1")
+            .appendingPathComponent("verify")
+
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        request.httpBody = try JSONEncoder().encode(["type": type, "token_hash": tokenHash])
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw SupabaseAuthClientError.invalidResponse
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = (try? JSONDecoder().decode(SupabaseErrorResponse.self, from: data).errorDescription)
+                ?? "Token verification failed (HTTP \(http.statusCode))"
+            throw SupabaseAuthClientError.network(msg)
+        }
+
+        struct VerifyResp: Decodable { let access_token: String }
+        let decoded = try JSONDecoder().decode(VerifyResp.self, from: data)
+        return decoded.access_token
+    }
+
     /// Updates the authenticated user's password. Used by the invite deep-link handler.
     func updatePassword(accessToken: String, newPassword: String) async throws {
         guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {

@@ -698,18 +698,15 @@ struct MedicationPurchaseView: View {
             return
         }
 
-        // 2. Fallback: parse from encryptedStructuredData JSON
-        let structuredData = prescription.encryptedStructuredData
-        guard !structuredData.isEmpty,
-              let json = try? JSONSerialization.jsonObject(with: structuredData) as? [String: Any],
-              let meds = json["medications"] as? [[String: Any]] else { return }
+        // 2. Fallback: use structured medications from prescription
+        guard !prescription.medications.isEmpty else { return }
 
-        prescriptionItems = meds.map { med in
-            let name = med["name"] as? String ?? "Unknown"
-            let dosage = med["dosage"] as? String ?? ""
-            let frequency = med["frequency"] as? String ?? ""
-            let durationDays = med["durationDays"] as? Int ?? 0
-            let quantity = med["quantity"] as? Int ?? 0
+        prescriptionItems = prescription.medications.map { med in
+            let name = med.medicationName
+            let dosage = med.dosage
+            let frequency = med.frequency
+            let durationDays = med.durationDays ?? 0
+            let quantity = med.totalQuantity ?? 0
             let freqPerDay = parseFrequencyPerDay(frequency)
 
             let alreadyOrdered = dataStore.medicationOrders

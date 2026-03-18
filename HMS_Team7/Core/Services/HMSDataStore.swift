@@ -36,6 +36,9 @@ class HMSDataStore: ObservableObject {
 
     // MARK: - Lab Tests
     @Published var labTests: [HMSLabTest] = []
+    @Published var labResults: [HMSLabResult] = []
+    @Published var labResultAccessRequests: [LabResultAccessRequest] = []
+    @Published var medicalHistory: [MedicalHistoryEntry] = []
 
     // MARK: - Medication Orders
     @Published var medicationOrders: [MedicationOrder] = []
@@ -475,6 +478,56 @@ class HMSDataStore: ObservableObject {
         medicalProfile.dataSourceLog.append(entry)
     }
 
+    // MARK: - Prescription & Lab Sync
+
+    func refreshPatientPrescriptionsAndLabData(accessToken: String, patientId: UUID) async throws {
+        async let rxFetch          = PrescriptionService.shared.fetchPrescriptions(patientId: patientId, accessToken: accessToken)
+        async let labTestFetch     = LabResultService.shared.fetchLabTests(patientId: patientId, accessToken: accessToken)
+        async let labResultFetch   = LabResultService.shared.fetchLabResults(patientId: patientId, accessToken: accessToken)
+        async let accessReqFetch   = LabResultService.shared.fetchAccessRequests(patientId: patientId, accessToken: accessToken)
+
+        let (rxList, labTestList, labResultList, accessReqList) = try await (
+            rxFetch, labTestFetch, labResultFetch, accessReqFetch
+        )
+
+        Task { await PrescriptionService.shared.expireIfNeeded(rxList, accessToken: accessToken) }
+        self.prescriptions            = rxList
+        self.labTests                 = labTestList
+        self.labResults               = labResultList
+        self.labResultAccessRequests  = accessReqList
+    }
+
+    func refreshDoctorPrescriptionsData(accessToken: String, doctorId: UUID) async throws {
+        let rxList = try await PrescriptionService.shared.fetchPrescriptions(doctorId: doctorId, accessToken: accessToken)
+        self.prescriptions = rxList
+    }
+
+    func refreshLabStaffData(accessToken: String) async throws {
+        async let labTestFetch  = LabResultService.shared.fetchAllLabTests(accessToken: accessToken)
+        async let deptFetch     = supabaseAppointments.fetchDepartments(accessToken: accessToken)
+        async let docFetch      = supabaseAppointments.fetchDoctors(accessToken: accessToken)
+
+        let (labTestList, depts, docs) = try await (labTestFetch, deptFetch, docFetch)
+
+        self.labTests    = labTestList
+        self.departments = mergeDepartmentKeywords(existing: self.departments, incoming: depts)
+        self.doctors     = docs
+
+        let patientIds = Array(Set(labTestList.map(\.patientId)))
+        if !patientIds.isEmpty {
+            let pts = try await supabaseAppointments.fetchPatients(accessToken: accessToken, patientIds: patientIds)
+            self.patients = mergePatients(existing: self.patients, incoming: pts)
+        }
+    }
+
+    func updateLabTestStatusRemote(accessToken: String, labTestId: UUID, status: LabTestStatus) async {
+        try? await LabResultService.shared.updateLabTestStatus(
+            labTestId: labTestId,
+            status: status,
+            accessToken: accessToken
+        )
+    }
+
     // MARK: - Supabase Appointment Sync
 
     func refreshPatientBookingData(accessToken: String, patientId: UUID) async throws {
@@ -801,6 +854,9 @@ class HMSDataStore: ObservableObject {
         inventory = []
         prescriptions = []
         labTests = []
+        labResults = []
+        labResultAccessRequests = []
+        medicalHistory = []
         medicationOrders = []
         billingRecords = []
         consentGrants = []

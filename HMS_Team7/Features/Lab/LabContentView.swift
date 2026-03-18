@@ -14,23 +14,25 @@ struct LabContentView: View {
     @State private var selectedTab: LabTab = .dashboard
 
     enum LabTab: String {
-        case dashboard, orders, results, settings
+        case dashboard, orders, results, auditLog, settings
 
         var title: String {
             switch self {
             case .dashboard: "Dashboard"
-            case .orders: "Orders"
-            case .results: "Results"
-            case .settings: "Settings"
+            case .orders:    "Orders"
+            case .results:   "Results"
+            case .auditLog:  "Audit Log"
+            case .settings:  "Settings"
             }
         }
 
         var icon: String {
             switch self {
             case .dashboard: "testtube.2"
-            case .orders: "list.clipboard.fill"
-            case .results: "doc.text.fill"
-            case .settings: "gearshape.fill"
+            case .orders:    "list.clipboard.fill"
+            case .results:   "doc.text.fill"
+            case .auditLog:  "list.bullet.clipboard.fill"
+            case .settings:  "gearshape.fill"
             }
         }
     }
@@ -47,6 +49,10 @@ struct LabContentView: View {
 
             Tab(LabTab.results.title, systemImage: LabTab.results.icon, value: .results) {
                 LabResultsView()
+            }
+
+            Tab(LabTab.auditLog.title, systemImage: LabTab.auditLog.icon, value: .auditLog) {
+                LabAuditLogView()
             }
 
             Tab(LabTab.settings.title, systemImage: LabTab.settings.icon, value: .settings) {
@@ -149,6 +155,7 @@ struct LabDashboardView: View {
 
 struct LabOrdersView: View {
     @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
 
     @State private var selectedFilter: LabOrderFilter = .all
     private let accentColor: Color = .purple
@@ -349,6 +356,15 @@ struct LabOrdersView: View {
             if let idx = dataStore.labTests.firstIndex(where: { $0.id == test.id }) {
                 dataStore.labTests[idx].status = newStatus
                 dataStore.labTests[idx].updatedAt = Date()
+            }
+        }
+        if let token = auth.currentAccessToken {
+            Task {
+                await dataStore.updateLabTestStatusRemote(
+                    accessToken: token,
+                    labTestId: test.id,
+                    status: newStatus
+                )
             }
         }
     }
