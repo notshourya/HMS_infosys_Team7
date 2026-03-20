@@ -221,7 +221,7 @@ struct ShowLatestReportIntent: AppIntent {
 
         let latestLab = await MainActor.run {
             store.labTests
-                .filter { $0.status == .delivered || $0.status == .resultsReady }
+                .filter { $0.status == .completed }
                 .sorted { $0.scheduledDate > $1.scheduledDate }
                 .first
         }

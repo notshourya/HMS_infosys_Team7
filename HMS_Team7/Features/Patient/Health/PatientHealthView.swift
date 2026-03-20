@@ -262,7 +262,7 @@ struct PatientHealthView: View {
         let pid = dataStore.currentPatient.id
         let activeRx = dataStore.activePrescriptions.filter { $0.patientId == pid }.count
         let pendingTests = dataStore.labTests
-            .filter { $0.patientId == pid && $0.status != .delivered && $0.status != .deleted }
+            .filter { $0.patientId == pid && $0.status != .completed && $0.status != .deleted }
             .count
         let activeOrders = dataStore.medicationOrders
             .filter { $0.patientId == pid && ($0.orderStatus == .placed || $0.orderStatus == .processing) }
@@ -543,7 +543,7 @@ struct PatientHealthView: View {
                     let pid = dataStore.currentPatient.id
                     let activeRx = dataStore.activePrescriptions.filter { $0.patientId == pid }.count
                     let pendingTests = dataStore.labTests
-                        .filter { $0.patientId == pid && $0.status != .delivered && $0.status != .deleted }.count
+                        .filter { $0.patientId == pid && $0.status != .completed && $0.status != .deleted }.count
 
                     VStack(spacing: 12) {
                         Image(systemName: "heart.text.clipboard.fill")
@@ -636,7 +636,7 @@ struct PatientHealthView: View {
         let pid = dataStore.currentPatient.id
         let activeRx = dataStore.activePrescriptions.filter { $0.patientId == pid }.count
         let pendingTests = dataStore.labTests
-            .filter { $0.patientId == pid && $0.status != .delivered && $0.status != .deleted }.count
+            .filter { $0.patientId == pid && $0.status != .completed && $0.status != .deleted }.count
 
         return """
         Health Report — \(Date().formatted(date: .long, time: .omitted))
@@ -744,11 +744,10 @@ struct PatientHealthView: View {
 
     private func labStatusColor(_ status: LabTestStatus) -> Color {
         switch status {
-        case .booked: .blue
-        case .sampleCollected: .orange
+        case .pending: .blue
         case .processing: .purple
-        case .resultsReady: .teal
-        case .delivered: .green
+        case .completed: .green
+        case .cancelled: .red
         case .deleted: .gray
         }
     }

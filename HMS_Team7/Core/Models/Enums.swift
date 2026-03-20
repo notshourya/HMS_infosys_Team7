@@ -216,12 +216,81 @@ enum CollectionType: String, Codable {
 }
 
 enum LabTestStatus: String, Codable {
-    case booked
-    case sampleCollected = "sample_collected"
+    case pending
     case processing
-    case resultsReady = "results_ready"
-    case delivered
+    case completed
+    case cancelled
     case deleted
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+
+        switch rawValue {
+        case "pending", "booked":
+            self = .pending
+        case "processing", "sample_collected", "accepted":
+            self = .processing
+        case "completed", "results_ready", "delivered":
+            self = .completed
+        case "cancelled":
+            self = .cancelled
+        case "deleted":
+            self = .deleted
+        default:
+            self = .pending
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+enum LabTestUrgency: String, Codable, CaseIterable {
+    case normal
+    case high
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+
+        switch rawValue {
+        case "high", "urgent", "stat":
+            self = .high
+        case "normal", "routine":
+            self = .normal
+        default:
+            self = .normal
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    var displayName: String {
+        switch self {
+        case .normal: "Normal"
+        case .high: "High"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .normal: .blue
+        case .high: .red
+        }
+    }
+
+    var weight: Int {
+        switch self {
+        case .high: 100
+        case .normal: 0
+        }
+    }
 }
 
 /// Extended flag for lab report parameters (richer than LabResultFlag)

@@ -920,7 +920,7 @@ struct LabResultUploadView: View {
 
             // 7. Update local store
             if let idx = dataStore.labTests.firstIndex(where: { $0.id == labTest.id }) {
-                dataStore.labTests[idx].status = .resultsReady
+                dataStore.labTests[idx].status = .completed
             }
             dataStore.labResults.removeAll { $0.labTestId == labTest.id }
             dataStore.labResults.insert(result, at: 0)

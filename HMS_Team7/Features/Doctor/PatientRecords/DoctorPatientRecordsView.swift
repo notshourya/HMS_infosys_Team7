@@ -466,22 +466,20 @@ struct DoctorPatientRecordsView: View {
 
     private func labTestIcon(_ status: LabTestStatus) -> String {
         switch status {
-        case .booked: "clock.fill"
-        case .sampleCollected: "testtube.2"
+        case .pending: "clock.fill"
         case .processing: "gearshape.2.fill"
-        case .resultsReady: "checkmark.seal.fill"
-        case .delivered: "checkmark.circle.fill"
+        case .completed: "checkmark.circle.fill"
+        case .cancelled: "xmark.circle.fill"
         case .deleted: "trash.fill"
         }
     }
 
     private func labTestColor(_ status: LabTestStatus) -> Color {
         switch status {
-        case .booked: .blue
-        case .sampleCollected: .orange
+        case .pending: .blue
         case .processing: .purple
-        case .resultsReady: .green
-        case .delivered: .teal
+        case .completed: .green
+        case .cancelled: .red
         case .deleted: .gray
         }
     }

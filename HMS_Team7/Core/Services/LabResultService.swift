@@ -28,53 +28,67 @@ actor LabResultService {
     static let shared = LabResultService()
     private init() {}
 
-    // MARK: - Fetch Lab Tests
+    // MARK: - Fetch Lab Test Requests
+
+    private let labTestRequestSelect =
+        "id,patient_id,prescription_id,prescription_item_id,prescribing_doctor_id:requested_by_doctor_id,test_name,urgency,status,accepted_by_lab_staff_id,accepted_at,created_at,updated_at"
 
     func fetchLabTests(patientId: UUID, accessToken: String) async throws -> [HMSLabTest] {
         let url = try restURL(
-            table: "lab_tests",
-            query: "select=*&patient_id=eq.\(patientId)&status=neq.deleted&order=scheduled_date.desc"
+            table: "lab_test_requests",
+            query: "select=\(labTestRequestSelect)&patient_id=eq.\(patientId)&status=neq.deleted&order=created_at.desc"
         )
         return try await get(url: url, accessToken: accessToken)
     }
 
     func fetchAllLabTests(accessToken: String) async throws -> [HMSLabTest] {
         let url = try restURL(
-            table: "lab_tests",
-            query: "select=*&status=neq.deleted&order=scheduled_date.desc"
+            table: "lab_test_requests",
+            query: "select=\(labTestRequestSelect)&status=neq.deleted&order=created_at.desc"
         )
         return try await get(url: url, accessToken: accessToken)
     }
 
-    func updateLabTestStatus(labTestId: UUID, status: LabTestStatus, accessToken: String) async throws {
-        let patchURL = try restURL(table: "lab_tests", query: "id=eq.\(labTestId)")
-        try await patch(url: patchURL, body: [
+    func updateLabTestStatus(
+        labTestId: UUID,
+        status: LabTestStatus,
+        accessToken: String,
+        acceptedByLabStaffId: UUID? = nil,
+        acceptedAt: Date? = nil
+    ) async throws {
+        let patchURL = try restURL(table: "lab_test_requests", query: "id=eq.\(labTestId)")
+        var body: [String: Any] = [
             "status": status.rawValue,
             "updated_at": iso8601(Date())
-        ], accessToken: accessToken)
+        ]
+
+        if let acceptedByLabStaffId {
+            body["accepted_by_lab_staff_id"] = acceptedByLabStaffId.uuidString
+        }
+        if let acceptedAt {
+            body["accepted_at"] = iso8601(acceptedAt)
+        }
+
+        try await patch(url: patchURL, body: body, accessToken: accessToken)
     }
 
-    // MARK: - Save Lab Test (patient books)
+    // MARK: - Save Lab Test Request
 
     func saveLabTest(_ labTest: HMSLabTest, accessToken: String) async throws -> HMSLabTest {
         var body: [String: Any] = [
             "id":                   labTest.id.uuidString,
             "patient_id":           labTest.patientId.uuidString,
             "test_name":            labTest.testName,
-            "collection_type":      labTest.collectionType.rawValue,
-            "scheduled_date":       iso8601(labTest.scheduledDate),
-            "send_to_doctor":       labTest.sendToDoctor,
+            "requested_by_doctor_id": labTest.prescribingDoctorId.uuidString,
             "status":               labTest.status.rawValue,
-            "payment_status":       labTest.paymentStatus.rawValue,
+            "urgency":              labTest.urgency.rawValue,
         ]
         body["prescription_id"]       = labTest.prescriptionId.uuidString
-        body["prescribing_doctor_id"] = labTest.prescribingDoctorId.uuidString
         if let v = labTest.prescriptionItemId { body["prescription_item_id"]  = v.uuidString }
-        if let v = labTest.timeSlot           { body["time_slot"]             = v }
-        if let v = labTest.homeAddress        { body["home_address"]          = v }
-        if let v = labTest.estimatedTurnaround { body["estimated_turnaround"] = v }
+        if let v = labTest.acceptedByLabStaffId { body["accepted_by_lab_staff_id"] = v.uuidString }
+        if let v = labTest.acceptedAt { body["accepted_at"] = iso8601(v) }
 
-        let url = try restURL(table: "lab_tests", query: "select=*")
+        let url = try restURL(table: "lab_test_requests", query: "select=\(labTestRequestSelect)")
         let rows = try await post(url: url, body: body, accessToken: accessToken)
         guard let row = rows.first else { throw LabResultServiceError.saveFailed("No row returned") }
         return try decode(HMSLabTest.self, from: row)
@@ -112,9 +126,9 @@ actor LabResultService {
         let rows = try await post(url: url, body: body, accessToken: accessToken)
         guard let row = rows.first else { throw LabResultServiceError.saveFailed("No row returned") }
 
-        // Update lab_test status to results_ready
-        let statusURL = try restURL(table: "lab_tests", query: "id=eq.\(labTestId)")
-        try await patch(url: statusURL, body: ["status": "results_ready"], accessToken: accessToken)
+        // Update lab_test status to completed
+        let statusURL = try restURL(table: "lab_test_requests", query: "id=eq.\(labTestId)")
+        try await patch(url: statusURL, body: ["status": "completed"], accessToken: accessToken)
 
         // Auto-create medical history entry
         let resultId = (row["id"] as? String).flatMap(UUID.init) ?? UUID()
@@ -280,9 +294,9 @@ actor LabResultService {
         let rows = try await post(url: url, body: body, accessToken: accessToken)
         guard let row = rows.first else { throw LabResultServiceError.saveFailed("No row returned") }
 
-        // Update lab_test status to results_ready
-        let statusURL = try restURL(table: "lab_tests", query: "id=eq.\(labTestId)")
-        try await patch(url: statusURL, body: ["status": "results_ready"], accessToken: accessToken)
+        // Update lab_test status to completed
+        let statusURL = try restURL(table: "lab_test_requests", query: "id=eq.\(labTestId)")
+        try await patch(url: statusURL, body: ["status": "completed"], accessToken: accessToken)
 
         // Auto-create medical history entry
         let resultId = (row["id"] as? String).flatMap(UUID.init) ?? UUID()

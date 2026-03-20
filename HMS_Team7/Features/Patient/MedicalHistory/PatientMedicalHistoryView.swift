@@ -390,7 +390,7 @@ struct PatientMedicalHistoryView: View {
 
             VStack(alignment: .trailing, spacing: 4) {
                 let badgeText = labStatusText(test.status)
-                let badgeColor: Color = test.status == .delivered ? .green : (test.status == .resultsReady ? .blue : .orange)
+                let badgeColor: Color = test.status == .completed ? .green : (test.status == .processing ? .purple : .orange)
                 Text(badgeText)
                     .font(.caption2.bold())
                     .padding(.horizontal, 8)
@@ -413,11 +413,10 @@ struct PatientMedicalHistoryView: View {
 
     private func labStatusText(_ status: LabTestStatus) -> String {
         switch status {
-        case .booked: "Booked"
-        case .sampleCollected: "Sample Collected"
+        case .pending: "Pending"
         case .processing: "Processing"
-        case .resultsReady: "Results Ready"
-        case .delivered: "Delivered"
+        case .completed: "Completed"
+        case .cancelled: "Cancelled"
         case .deleted: "Deleted"
         }
     }
