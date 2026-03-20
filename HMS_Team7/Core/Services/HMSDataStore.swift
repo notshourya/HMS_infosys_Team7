@@ -97,8 +97,18 @@ class HMSDataStore: ObservableObject {
     }
 
     var upcomingLabTests: [HMSLabTest] {
-        labTests.filter { $0.status == .booked && $0.scheduledDate > Date() }
+        labTests.filter { $0.status == .pending && $0.scheduledDate > Date() }
             .sorted { $0.scheduledDate < $1.scheduledDate }
+    }
+    
+    var pendingLabTests: [HMSLabTest] {
+        labTests.filter { $0.status == .pending }
+            .sorted { (lhs, rhs) in
+                if lhs.urgency.weight != rhs.urgency.weight {
+                    return lhs.urgency.weight > rhs.urgency.weight
+                }
+                return lhs.scheduledDate < rhs.scheduledDate
+            }
     }
 
     var totalRevenue: Decimal {
@@ -129,6 +139,21 @@ class HMSDataStore: ObservableObject {
 
     func dutyNurse(for departmentId: UUID) -> HMSNurse? {
         nurses.first { $0.departmentId == departmentId && $0.isActive }
+    }
+    
+    func acceptLabTest(id: UUID) {
+        if let idx = labTests.firstIndex(where: { $0.id == id }) {
+            labTests[idx].status = .processing
+            labTests[idx].acceptedAt = Date()
+            labTests[idx].updatedAt = Date()
+        }
+    }
+    
+    func startProcessingLabTest(id: UUID) {
+        if let idx = labTests.firstIndex(where: { $0.id == id }) {
+            labTests[idx].status = .processing
+            labTests[idx].updatedAt = Date()
+        }
     }
 
     func appointmentsForDoctor(_ doctorId: UUID) -> [HMSAppointment] {

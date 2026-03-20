@@ -783,7 +783,7 @@ struct LabTestBookingView: View {
                 homeAddress: collectionType == .home ? homeAddress : nil,
                 sendToDoctor: sendToDoctor,
                 estimatedTurnaround: test.estimatedTurnaround,
-                status: .booked,
+                status: .pending,
                 paymentStatus: .pending,
                 createdAt: Date(),
                 updatedAt: Date()

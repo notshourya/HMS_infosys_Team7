@@ -367,7 +367,7 @@ actor MockDatabaseService: HMSDatabaseService {
 
     func fetchPendingLabTests() async throws -> [HMSLabTest] {
         await simulateLatency()
-        return labTests.filter { $0.status == .booked || $0.status == .sampleCollected || $0.status == .processing }
+        return labTests.filter { $0.status == .pending || $0.status == .processing }
     }
 
     func createLabTest(_ test: HMSLabTest) async throws {

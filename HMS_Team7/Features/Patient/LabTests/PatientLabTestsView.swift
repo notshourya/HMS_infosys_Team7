@@ -38,9 +38,9 @@ struct PatientLabTestsView: View {
         let all = dataStore.labTests.sorted { $0.scheduledDate > $1.scheduledDate }
         switch selectedFilter {
         case .all: return all
-        case .upcoming: return all.filter { $0.status == .booked }
-        case .processing: return all.filter { $0.status == .sampleCollected || $0.status == .processing }
-        case .completed: return all.filter { $0.status == .delivered || $0.status == .resultsReady }
+        case .upcoming: return all.filter { $0.status == .pending }
+        case .processing: return all.filter { $0.status == .processing }
+        case .completed: return all.filter { $0.status == .completed }
         }
     }
 
@@ -98,7 +98,7 @@ struct PatientLabTestsView: View {
                         DashboardStatPill(icon: "testtube.2", label: "Total Tests", value: "\(dataStore.labTests.count)", color: .purple)
                         DashboardStatPill(icon: "clock.fill", label: "Upcoming", value: "\(dataStore.upcomingLabTests.count)", color: .blue)
                         DashboardStatPill(icon: "gearshape.2.fill", label: "Processing", value: "\(dataStore.labTests.filter { $0.status == .processing }.count)", color: .orange)
-                        DashboardStatPill(icon: "checkmark.seal.fill", label: "Completed", value: "\(dataStore.labTests.filter { $0.status == .delivered }.count)", color: .green)
+                        DashboardStatPill(icon: "checkmark.seal.fill", label: "Completed", value: "\(dataStore.labTests.filter { $0.status == .completed }.count)", color: .green)
                     }
                     .padding(.horizontal, 20)
                 }
@@ -306,7 +306,7 @@ struct PatientLabTestsView: View {
             }
 
             // Extra status row for pending or completed
-            if test.status == .booked || test.status == .processing || test.status == .sampleCollected {
+            if test.status == .pending || test.status == .processing {
                 HStack(spacing: 6) {
                     Image(systemName: "clock.fill")
                         .font(.caption)
@@ -318,7 +318,7 @@ struct PatientLabTestsView: View {
                 }
             }
 
-            if test.status == .delivered || test.status == .resultsReady {
+            if test.status == .completed {
                 HStack(spacing: 6) {
                     Image(systemName: "doc.text.magnifyingglass")
                         .font(.caption)
@@ -337,33 +337,30 @@ struct PatientLabTestsView: View {
 
     private func statusColor(_ status: LabTestStatus) -> Color {
         switch status {
-        case .booked: .blue
-        case .sampleCollected: .orange
+        case .pending: .blue
         case .processing: .purple
-        case .resultsReady: .green
-        case .delivered: .teal
+        case .completed: .green
+        case .cancelled: .red
         case .deleted: .gray
         }
     }
 
     private func statusIcon(_ status: LabTestStatus) -> String {
         switch status {
-        case .booked: "clock.fill"
-        case .sampleCollected: "testtube.2"
+        case .pending: "clock.fill"
         case .processing: "gearshape.2.fill"
-        case .resultsReady: "checkmark.seal.fill"
-        case .delivered: "checkmark.circle.fill"
+        case .completed: "checkmark.circle.fill"
+        case .cancelled: "xmark.circle.fill"
         case .deleted: "trash.fill"
         }
     }
 
     private func statusText(_ status: LabTestStatus) -> String {
         switch status {
-        case .booked: "Booked"
-        case .sampleCollected: "Sample Collected"
+        case .pending: "Pending"
         case .processing: "Processing"
-        case .resultsReady: "Results Ready"
-        case .delivered: "Delivered"
+        case .completed: "Completed"
+        case .cancelled: "Cancelled"
         case .deleted: "Deleted"
         }
     }
@@ -465,7 +462,7 @@ struct LabTestDetailSheet: View {
                             sheetDetailRow(icon: "paperplane.fill", label: "Send to Doctor", value: test.sendToDoctor ? "Yes" : "No")
                             Divider().padding(.leading, 52)
                             sheetDetailRow(icon: "creditcard.fill", label: "Payment", value: test.paymentStatus.displayName)
-                            if test.status == .booked || test.status == .processing {
+                            if test.status == .pending || test.status == .processing {
                                 Divider().padding(.leading, 52)
                                 sheetDetailRow(icon: "clock.fill", label: "Turnaround", value: test.estimatedTurnaround ?? "2-3 days")
                             }
@@ -476,14 +473,14 @@ struct LabTestDetailSheet: View {
                     .animateOnAppear(delay: 0.1)
 
                     // Results Section
-                    if test.status == .delivered || test.status == .resultsReady {
+                    if test.status == .completed {
                         resultsSection
                             .animateOnAppear(delay: 0.15)
                     }
 
                     // Actions
                     VStack(spacing: 12) {
-                        if test.status == .delivered || test.status == .resultsReady {
+                        if test.status == .completed {
                             // View PDF button (if encrypted PDF exists)
                             let result = dataStore.labResults.first { $0.labTestId == test.id }
                             if result?.pdfStoragePath != nil {
@@ -535,7 +532,7 @@ struct LabTestDetailSheet: View {
                             .tint(Color.green.gradient)
                         }
 
-                        if test.status == .booked {
+                        if test.status == .pending {
                             Button {
                                 rescheduleDate = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
                                 rescheduleTimeSlot = test.timeSlot ?? ""
@@ -598,7 +595,7 @@ struct LabTestDetailSheet: View {
             .quickLookPreview($pdfPreviewURL)
             .task {
                 // Decrypt result on first appearance (if results ready)
-                if (test.status == .delivered || test.status == .resultsReady) && decryptedTemplate == nil {
+                if test.status == .completed && decryptedTemplate == nil {
                     await decryptResult()
                 }
             }
@@ -733,26 +730,53 @@ struct LabTestDetailSheet: View {
         VStack(spacing: 0) {
             ForEach(Array(parameters.enumerated()), id: \.offset) { idx, param in
                 HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(param.testParameter).font(.subheadline.bold())
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(param.testParameter)
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.primary)
+                        
+                        // Show reference range
                         if let range = param.referenceRange {
-                            Text("Ref: \(range)").font(.caption2).foregroundStyle(.secondary)
+                            Text("Standard Range: \(range)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
                         }
                     }
                     Spacer()
-                    HStack(spacing: 4) {
-                        Text(param.value + (param.unit.map { " \($0)" } ?? ""))
-                            .font(.subheadline.bold())
-                            .foregroundStyle(legacyFlagColor(param.flag))
+                    
+                    VStack(alignment: .trailing, spacing: 4) {
+                        HStack(spacing: 4) {
+                            Text(param.value)
+                                .font(.subheadline.bold().monospacedDigit())
+                            
+                            if let unit = param.unit, !unit.isEmpty {
+                                Text(unit)
+                                    .font(.caption2)
+                            }
+                        }
+                        .foregroundStyle(legacyFlagColor(param.flag))
+                        
+                        // Warning/Flag Indicator
                         if let flag = param.flag, flag != .normal {
-                            Image(systemName: flag == .high || flag == .critical ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(legacyFlagColor(param.flag))
+                            HStack(spacing: 4) {
+                                Image(systemName: flag == .high || flag == .critical ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
+                                Text(flag.rawValue.capitalized)
+                            }
+                            .font(.caption2.bold())
+                            .foregroundStyle(legacyFlagColor(param.flag))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(legacyFlagColor(param.flag).opacity(0.15))
+                            .clipShape(Capsule())
                         }
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                if idx < parameters.count - 1 { Divider().padding(.leading, 16) }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                
+                if idx < parameters.count - 1 {
+                    Divider().padding(.leading, 16)
+                }
             }
         }
         .glassCard()
@@ -859,22 +883,22 @@ struct LabTestDetailSheet: View {
 
     private func statusColor(_ status: LabTestStatus) -> Color {
         switch status {
-        case .booked: .blue; case .sampleCollected: .orange; case .processing: .purple
-        case .resultsReady: .green; case .delivered: .teal; case .deleted: .gray
+        case .pending: .blue; case .processing: .purple; case .completed: .green
+        case .cancelled: .red; case .deleted: .gray
         }
     }
 
     private func statusIcon(_ status: LabTestStatus) -> String {
         switch status {
-        case .booked: "clock.fill"; case .sampleCollected: "testtube.2"; case .processing: "gearshape.2.fill"
-        case .resultsReady: "checkmark.seal.fill"; case .delivered: "checkmark.circle.fill"; case .deleted: "trash.fill"
+        case .pending: "clock.fill"; case .processing: "gearshape.2.fill"; case .completed: "checkmark.circle.fill"
+        case .cancelled: "xmark.circle.fill"; case .deleted: "trash.fill"
         }
     }
 
     private func statusText(_ status: LabTestStatus) -> String {
         switch status {
-        case .booked: "Booked"; case .sampleCollected: "Sample Collected"; case .processing: "Processing"
-        case .resultsReady: "Results Ready"; case .delivered: "Delivered"; case .deleted: "Deleted"
+        case .pending: "Pending"; case .processing: "Processing"; case .completed: "Completed"
+        case .cancelled: "Cancelled"; case .deleted: "Deleted"
         }
     }
 
@@ -953,17 +977,7 @@ struct LabTestDetailSheet: View {
                     }
                 }
 
-                // Mark as delivered
-                if test.status == .resultsReady {
-                    if let idx = dataStore.labTests.firstIndex(where: { $0.id == test.id }) {
-                        dataStore.labTests[idx].status = .delivered
-                    }
-                    try? await LabResultService.shared.updateLabTestStatus(
-                        labTestId: test.id,
-                        status: .delivered,
-                        accessToken: accessToken
-                    )
-                }
+                // Status remains completed after patient view.
             }
         } catch {
             isDecrypting = false

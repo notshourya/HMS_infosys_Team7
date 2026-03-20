@@ -397,6 +397,9 @@ struct HMSLabTest: Codable, Identifiable, Sendable {
     var estimatedTurnaround: String?
     var status: LabTestStatus
     var paymentStatus: PaymentStatus
+    var urgency: LabTestUrgency
+    var acceptedByLabStaffId: UUID?
+    var acceptedAt: Date?
     var createdAt: Date
     var updatedAt: Date
 
@@ -415,6 +418,9 @@ struct HMSLabTest: Codable, Identifiable, Sendable {
         case estimatedTurnaround  = "estimated_turnaround"
         case status
         case paymentStatus        = "payment_status"
+        case urgency
+        case acceptedByLabStaffId = "accepted_by_lab_staff_id"
+        case acceptedAt           = "accepted_at"
         case createdAt            = "created_at"
         case updatedAt            = "updated_at"
     }
@@ -427,18 +433,21 @@ struct HMSLabTest: Codable, Identifiable, Sendable {
         prescriptionItemId  = try c.decodeIfPresent(UUID.self, forKey: .prescriptionItemId)
         prescribingDoctorId = try c.decodeIfPresent(UUID.self, forKey: .prescribingDoctorId) ?? UUID()
         testName            = try c.decode(String.self, forKey: .testName)
-        let rawType         = try c.decode(String.self, forKey: .collectionType)
+        let rawType         = try c.decodeIfPresent(String.self, forKey: .collectionType) ?? CollectionType.lab.rawValue
         collectionType      = CollectionType(rawValue: rawType) ?? .lab
-        scheduledDate       = try c.decode(Date.self, forKey: .scheduledDate)
+        let createdAtValue  = try c.decode(Date.self, forKey: .createdAt)
+        scheduledDate       = try c.decodeIfPresent(Date.self, forKey: .scheduledDate) ?? createdAtValue
         timeSlot            = try c.decodeIfPresent(String.self, forKey: .timeSlot)
         homeAddress         = try c.decodeIfPresent(String.self, forKey: .homeAddress)
         sendToDoctor        = try c.decodeIfPresent(Bool.self, forKey: .sendToDoctor) ?? false
         estimatedTurnaround = try c.decodeIfPresent(String.self, forKey: .estimatedTurnaround)
-        let rawStatus       = try c.decode(String.self, forKey: .status)
-        status              = LabTestStatus(rawValue: rawStatus) ?? .booked
-        let rawPayment      = try c.decode(String.self, forKey: .paymentStatus)
+        status              = try c.decodeIfPresent(LabTestStatus.self, forKey: .status) ?? .pending
+        let rawPayment      = try c.decodeIfPresent(String.self, forKey: .paymentStatus) ?? PaymentStatus.pending.rawValue
         paymentStatus       = PaymentStatus(rawValue: rawPayment) ?? .pending
-        createdAt           = try c.decode(Date.self, forKey: .createdAt)
+        urgency             = try c.decodeIfPresent(LabTestUrgency.self, forKey: .urgency) ?? .normal
+        acceptedByLabStaffId = try c.decodeIfPresent(UUID.self, forKey: .acceptedByLabStaffId)
+        acceptedAt          = try c.decodeIfPresent(Date.self, forKey: .acceptedAt)
+        createdAt           = createdAtValue
         updatedAt           = try c.decode(Date.self, forKey: .updatedAt)
     }
 
@@ -448,7 +457,10 @@ struct HMSLabTest: Codable, Identifiable, Sendable {
          scheduledDate: Date, timeSlot: String? = nil,
          homeAddress: String? = nil, sendToDoctor: Bool = false,
          estimatedTurnaround: String? = nil,
-         status: LabTestStatus = .booked, paymentStatus: PaymentStatus = .pending,
+         status: LabTestStatus = .pending, paymentStatus: PaymentStatus = .pending,
+         urgency: LabTestUrgency = .normal,
+         acceptedByLabStaffId: UUID? = nil,
+         acceptedAt: Date? = nil,
          createdAt: Date = Date(), updatedAt: Date = Date()) {
         self.id = id; self.patientId = patientId
         self.prescriptionId = prescriptionId
@@ -459,6 +471,9 @@ struct HMSLabTest: Codable, Identifiable, Sendable {
         self.homeAddress = homeAddress; self.sendToDoctor = sendToDoctor
         self.estimatedTurnaround = estimatedTurnaround
         self.status = status; self.paymentStatus = paymentStatus
+        self.urgency = urgency
+        self.acceptedByLabStaffId = acceptedByLabStaffId
+        self.acceptedAt = acceptedAt
         self.createdAt = createdAt; self.updatedAt = updatedAt
     }
 }

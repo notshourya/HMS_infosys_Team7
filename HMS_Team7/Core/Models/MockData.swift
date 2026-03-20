@@ -297,7 +297,7 @@ extension HMSLabTest {
                 homeAddress: nil,
                 sendToDoctor: true,
                 estimatedTurnaround: "2-3 days",
-                status: .booked,
+                status: .pending,
                 paymentStatus: .paid,
                 createdAt: now,
                 updatedAt: now
@@ -315,8 +315,9 @@ extension HMSLabTest {
                 homeAddress: "42 Oak Avenue, Apt 3B",
                 sendToDoctor: true,
                 estimatedTurnaround: "1-2 days",
-                status: .delivered,
+                status: .completed,
                 paymentStatus: .paid,
+                urgency: .high,
                 createdAt: Calendar.current.date(byAdding: .day, value: -7, to: now)!,
                 updatedAt: Calendar.current.date(byAdding: .day, value: -3, to: now)!
             ),
@@ -335,7 +336,27 @@ extension HMSLabTest {
                 estimatedTurnaround: "3-5 days",
                 status: .processing,
                 paymentStatus: .paid,
+                urgency: .normal,
                 createdAt: Calendar.current.date(byAdding: .day, value: -3, to: now)!,
+                updatedAt: now
+            ),
+            HMSLabTest(
+                id: UUID(),
+                patientId: patient.id,
+                prescriptionId: HMSPrescription.mockPrescriptionId2,
+                prescriptionItemId: nil,
+                prescribingDoctorId: doctors[2].id,
+                testName: "Troponin",
+                collectionType: .lab,
+                scheduledDate: now,
+                timeSlot: "Now",
+                homeAddress: nil,
+                sendToDoctor: true,
+                estimatedTurnaround: "1 hour",
+                status: .pending,
+                paymentStatus: .pending,
+                urgency: .high,
+                createdAt: Calendar.current.date(byAdding: .hour, value: -1, to: now)!,
                 updatedAt: now
             ),
         ]
