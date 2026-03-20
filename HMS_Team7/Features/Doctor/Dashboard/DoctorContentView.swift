@@ -44,12 +44,24 @@ struct DoctorContentView: View {
                 DoctorDashboardView(selectedTab: $selectedTab)
             }
 
-            Tab(DoctorTab.schedule.title, systemImage: DoctorTab.schedule.icon, value: .schedule) {
-                DoctorScheduleHubView()
+            Tab(
+                auth.userRole == .nurse ? "Beds" : DoctorTab.schedule.title,
+                systemImage: auth.userRole == .nurse ? "bed.double.fill" : DoctorTab.schedule.icon,
+                value: .schedule
+            ) {
+                if auth.userRole == .nurse {
+                    NurseBedsHubView()
+                } else {
+                    DoctorScheduleHubView()
+                }
             }
 
             Tab(DoctorTab.patients.title, systemImage: DoctorTab.patients.icon, value: .patients) {
-                DoctorPatientsHubView()
+                if auth.userRole == .nurse {
+                    NursePatientsHubView()
+                } else {
+                    DoctorPatientsHubView()
+                }
             }
 
             Tab(value: .search, role: .search) {
