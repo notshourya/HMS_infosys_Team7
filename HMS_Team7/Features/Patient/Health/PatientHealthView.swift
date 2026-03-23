@@ -26,6 +26,12 @@ struct PatientHealthView: View {
     @State private var showPrescriptionExport = false
     @State private var showShareReport = false
 
+    // Subview filters (managed here so they can live in the toolbar)
+    @State private var prescriptionFilter: PatientPrescriptionsView.PrescriptionFilter = .all
+    @State private var labFilter: PatientLabTestsView.LabFilter = .all
+    @State private var historyFilter: PatientMedicalHistoryView.HistoryFilter = .all
+    @State private var medTab: PatientMedicationView.MedTab = .orders
+
     private let accentColor: Color = .blue
 
     enum HealthSection: String, CaseIterable {
@@ -52,7 +58,6 @@ struct PatientHealthView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
-                    sectionSelector
                     sectionContent
                     Spacer(minLength: 40)
                 }
@@ -64,57 +69,30 @@ struct PatientHealthView: View {
             }
             .navigationTitle(selectedSection.rawValue)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Group {
-                    switch selectedSection {
-                    case .overview:
-                        EmptyView()
-                    case .prescriptions:
-                        Button {
-                            showPrescriptionExport = true
-                        } label: {
-                            Image(systemName: "square.and.arrow.up")
-                                .symbolRenderingMode(.hierarchical)
-                                .foregroundStyle(accentColor)
-                        }
-                    case .labTests:
-                        Button {
-                            showLabPrescriptionPicker = true
-                        } label: {
-                            Image(systemName: "testtube.2")
-                                .symbolRenderingMode(.hierarchical)
-                                .foregroundStyle(accentColor)
-                        }
-                    case .medication:
-                        Button {
-                            showMedPrescriptionPicker = true
-                        } label: {
-                            Image(systemName: "cart.badge.plus")
-                                .symbolRenderingMode(.hierarchical)
-                                .foregroundStyle(accentColor)
-                        }
-                    case .history:
-                        Menu {
+                // Leading: section picker
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        ForEach(HealthSection.allCases, id: \.self) { section in
                             Button {
-                                showScanSheet = true
+                                withAnimation(.spring(response: 0.3)) { selectedSection = section }
                             } label: {
-                                Label("Scan Document", systemImage: "doc.viewfinder")
+                                Label(section.rawValue, systemImage: section.icon)
                             }
-                        } label: {
-                            Image(systemName: "doc.viewfinder")
-                                .symbolRenderingMode(.hierarchical)
-                                .foregroundStyle(accentColor)
                         }
-                    case .progression:
-                        Button {
-                            showShareReport = true
-                        } label: {
-                            Image(systemName: "square.and.arrow.up")
-                                .symbolRenderingMode(.hierarchical)
-                                .foregroundStyle(accentColor)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: selectedSection.icon)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption2)
                         }
+                        .foregroundStyle(accentColor)
                     }
-                    }
+                }
+
+                // Trailing: section-specific filter + actions
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    sectionFilterMenu
+                    sectionActionButton
                 }
             }
             .sheet(item: $selectedPrescription) { rx in
@@ -137,38 +115,106 @@ struct PatientHealthView: View {
         }
     }
 
-    // MARK: - Section Selector
+    // MARK: - Section Filter Menu
 
-    private var sectionSelector: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(HealthSection.allCases, id: \.self) { section in
-                    Button {
-                        withAnimation(.spring(response: 0.3)) { selectedSection = section }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: section.icon)
-                                .font(.caption2)
-                            Text(section.rawValue)
-                                .font(.caption.bold())
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .foregroundStyle(selectedSection == section ? .white : .primary)
-                        .background {
-                            if selectedSection == section {
-                                Capsule().glassEffect(.clear.tint(accentColor), in: .capsule)
-                            } else {
-                                Capsule().glassEffect(in: .capsule)
-                            }
-                        }
+    @ViewBuilder
+    private var sectionFilterMenu: some View {
+        switch selectedSection {
+        case .overview:
+            EmptyView()
+        case .prescriptions:
+            Menu {
+                Picker("Filter", selection: $prescriptionFilter) {
+                    ForEach(PatientPrescriptionsView.PrescriptionFilter.allCases, id: \.self) { f in
+                        Text(f.rawValue).tag(f)
                     }
-                    .buttonStyle(.plain)
                 }
+            } label: {
+                Image(systemName: prescriptionFilter == .all
+                      ? "line.3.horizontal.decrease.circle"
+                      : "line.3.horizontal.decrease.circle.fill")
+                .foregroundStyle(prescriptionFilter == .all ? .secondary : accentColor)
             }
-            .padding(.horizontal, 20)
+        case .labTests:
+            Menu {
+                Picker("Filter", selection: $labFilter) {
+                    ForEach(PatientLabTestsView.LabFilter.allCases, id: \.self) { f in
+                        Text(f.rawValue).tag(f)
+                    }
+                }
+            } label: {
+                Image(systemName: labFilter == .all
+                      ? "line.3.horizontal.decrease.circle"
+                      : "line.3.horizontal.decrease.circle.fill")
+                .foregroundStyle(labFilter == .all ? .secondary : accentColor)
+            }
+        case .medication:
+            Menu {
+                Picker("Tab", selection: $medTab) {
+                    ForEach(PatientMedicationView.MedTab.allCases, id: \.self) { t in
+                        Text(t.rawValue).tag(t)
+                    }
+                }
+            } label: {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .foregroundStyle(accentColor)
+            }
+        case .history:
+            Menu {
+                Picker("Filter", selection: $historyFilter) {
+                    ForEach(PatientMedicalHistoryView.HistoryFilter.allCases, id: \.self) { f in
+                        Text(f.rawValue).tag(f)
+                    }
+                }
+            } label: {
+                Image(systemName: historyFilter == .all
+                      ? "line.3.horizontal.decrease.circle"
+                      : "line.3.horizontal.decrease.circle.fill")
+                .foregroundStyle(historyFilter == .all ? .secondary : accentColor)
+            }
+        case .progression:
+            EmptyView()
         }
-        .animateOnAppear(delay: 0)
+    }
+
+    // MARK: - Section Action Button
+
+    @ViewBuilder
+    private var sectionActionButton: some View {
+        switch selectedSection {
+        case .overview:
+            EmptyView()
+        case .prescriptions:
+            Button { showPrescriptionExport = true } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(accentColor)
+            }
+        case .labTests:
+            Button { showLabPrescriptionPicker = true } label: {
+                Image(systemName: "testtube.2")
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(accentColor)
+            }
+        case .medication:
+            Button { showMedPrescriptionPicker = true } label: {
+                Image(systemName: "cart.badge.plus")
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(accentColor)
+            }
+        case .history:
+            Button { showScanSheet = true } label: {
+                Image(systemName: "doc.viewfinder")
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(accentColor)
+            }
+        case .progression:
+            Button { showShareReport = true } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(accentColor)
+            }
+        }
     }
 
     // MARK: - Section Content
@@ -179,13 +225,13 @@ struct PatientHealthView: View {
         case .overview:
             overviewSection
         case .prescriptions:
-            PatientPrescriptionsView(embedded: true)
+            PatientPrescriptionsView(embedded: true, externalFilter: $prescriptionFilter)
         case .labTests:
-            PatientLabTestsView(embedded: true, externalShowPicker: $showLabPrescriptionPicker)
+            PatientLabTestsView(embedded: true, externalShowPicker: $showLabPrescriptionPicker, externalFilter: $labFilter)
         case .medication:
-            PatientMedicationView(embedded: true, externalShowPicker: $showMedPrescriptionPicker)
+            PatientMedicationView(embedded: true, externalShowPicker: $showMedPrescriptionPicker, externalTab: $medTab)
         case .history:
-            PatientMedicalHistoryView(embedded: true)
+            PatientMedicalHistoryView(embedded: true, externalFilter: $historyFilter)
         case .progression:
             PatientProgressionView(embedded: true)
         }
@@ -262,7 +308,7 @@ struct PatientHealthView: View {
         let pid = dataStore.currentPatient.id
         let activeRx = dataStore.activePrescriptions.filter { $0.patientId == pid }.count
         let pendingTests = dataStore.labTests
-            .filter { $0.patientId == pid && $0.status != .completed && $0.status != .deleted }
+            .filter { $0.patientId == pid && $0.status != .completed && $0.status != .cancelled }
             .count
         let activeOrders = dataStore.medicationOrders
             .filter { $0.patientId == pid && ($0.orderStatus == .placed || $0.orderStatus == .processing) }
@@ -543,7 +589,7 @@ struct PatientHealthView: View {
                     let pid = dataStore.currentPatient.id
                     let activeRx = dataStore.activePrescriptions.filter { $0.patientId == pid }.count
                     let pendingTests = dataStore.labTests
-                        .filter { $0.patientId == pid && $0.status != .completed && $0.status != .deleted }.count
+                        .filter { $0.patientId == pid && $0.status != .completed && $0.status != .cancelled }.count
 
                     VStack(spacing: 12) {
                         Image(systemName: "heart.text.clipboard.fill")
@@ -636,7 +682,7 @@ struct PatientHealthView: View {
         let pid = dataStore.currentPatient.id
         let activeRx = dataStore.activePrescriptions.filter { $0.patientId == pid }.count
         let pendingTests = dataStore.labTests
-            .filter { $0.patientId == pid && $0.status != .completed && $0.status != .deleted }.count
+            .filter { $0.patientId == pid && $0.status != .completed && $0.status != .cancelled }.count
 
         return """
         Health Report — \(Date().formatted(date: .long, time: .omitted))
@@ -748,7 +794,7 @@ struct PatientHealthView: View {
         case .processing: .purple
         case .completed: .green
         case .cancelled: .red
-        case .deleted: .gray
+        default: .gray
         }
     }
 

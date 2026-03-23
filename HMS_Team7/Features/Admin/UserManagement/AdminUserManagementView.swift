@@ -378,7 +378,7 @@ struct AdminUserManagementView: View {
     @State private var refreshTimer = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
     @State private var searchText = ""
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     private var filteredPatients: [AdminPatientStatisticsViewModel.PatientRow] {
         guard !searchText.isEmpty else { return vm.patients }

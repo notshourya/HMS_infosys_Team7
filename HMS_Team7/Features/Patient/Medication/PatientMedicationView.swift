@@ -18,16 +18,22 @@ struct PatientMedicationView: View {
     private let accentColor: Color = .blue
     var embedded: Bool = false
     @Binding var externalShowPicker: Bool
+    @Binding var externalTab: MedTab
 
-    init(embedded: Bool = false, externalShowPicker: Binding<Bool> = .constant(false)) {
+    init(embedded: Bool = false, externalShowPicker: Binding<Bool> = .constant(false), externalTab: Binding<MedTab> = .constant(.orders)) {
         self.embedded = embedded
         self._externalShowPicker = externalShowPicker
+        self._externalTab = externalTab
     }
 
     enum MedTab: String, CaseIterable {
         case orders = "Orders"
         case reminders = "Reminders"
         case adherence = "Adherence"
+    }
+
+    private var activeTab: MedTab {
+        embedded ? externalTab : selectedTab
     }
 
     var body: some View {
@@ -87,18 +93,20 @@ struct PatientMedicationView: View {
                 .animateOnAppear(delay: 0)
             }
 
-            // MARK: - Tabs
-            Picker("Tab", selection: $selectedTab.animation(.spring(response: 0.3))) {
-                ForEach(MedTab.allCases, id: \.self) { tab in
-                    Text(tab.rawValue).tag(tab)
+            if !embedded {
+                // MARK: - Tabs
+                Picker("Tab", selection: $selectedTab.animation(.spring(response: 0.3))) {
+                    ForEach(MedTab.allCases, id: \.self) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 20)
+                .animateOnAppear(delay: 0.05)
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 20)
-            .animateOnAppear(delay: 0.05)
 
                     // MARK: - Content
-                    switch selectedTab {
+                    switch activeTab {
                     case .orders:
                         ordersSection
                     case .reminders:

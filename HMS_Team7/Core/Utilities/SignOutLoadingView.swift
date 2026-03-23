@@ -13,8 +13,12 @@ struct SignOutLoadingView: View {
 
     @State private var hasAppeared = false
 
+    private var roleColor: Color {
+        Color.accent(for: auth.userRole ?? .patient)
+    }
+
     private let scene: SKScene = {
-        let s = ParticleScene(colors: [.gray, .secondary, .blue])
+        let s = ParticleScene(colors: [.teal, .cyan, .gray])
         s.scaleMode = .resizeFill
         s.backgroundColor = .clear
         return s
@@ -24,7 +28,7 @@ struct SignOutLoadingView: View {
         ZStack {
             // Background
             RadialGradient(
-                colors: [Color.hmsRed.opacity(0.10), Color(.systemGroupedBackground)],
+                colors: [roleColor.opacity(0.10), Color(.systemGroupedBackground)],
                 center: .center,
                 startRadius: 10,
                 endRadius: 600
@@ -39,7 +43,7 @@ struct SignOutLoadingView: View {
             VStack(spacing: 24) {
                 Image(systemName: "door.left.hand.open")
                     .font(.system(size: 56))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(roleColor.gradient)
                     .symbolEffect(.pulse, options: .repeating)
                     .opacity(hasAppeared ? 1 : 0)
                     .scaleEffect(hasAppeared ? 1 : 0.5)
@@ -57,7 +61,7 @@ struct SignOutLoadingView: View {
 
                 ProgressView()
                     .controlSize(.large)
-                    .tint(.secondary)
+                    .tint(roleColor)
                     .opacity(hasAppeared ? 1 : 0)
                     .animation(.easeOut(duration: 0.5).delay(0.3), value: hasAppeared)
             }

@@ -16,7 +16,7 @@ struct AdminDepartmentsView: View {
     @State private var isSyncing = false
     @State private var alertMessage: String?
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     private var isAlertPresented: Binding<Bool> {
         Binding(
@@ -200,7 +200,7 @@ private struct AddDepartmentSheet: View {
     @State private var departmentType: DepartmentType
 
     private let onSave: (DepartmentDraft) -> Void
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     init(defaultType: DepartmentType, onSave: @escaping (DepartmentDraft) -> Void) {
         _departmentType = State(initialValue: defaultType)
@@ -260,7 +260,7 @@ private struct AddDepartmentSheet: View {
                     }
                     .controlSize(.large)
                     .buttonStyle(.glassProminent)
-                    .tint(Color.red.gradient)
+                    .tint(Color.teal.gradient)
                     .padding(.horizontal, 20)
                     .disabled(!isValid)
 

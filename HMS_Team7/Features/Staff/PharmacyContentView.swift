@@ -54,7 +54,7 @@ struct PharmacyContentView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
-        .tint(.green)
+        .tint(.teal)
     }
 }
 
@@ -64,7 +64,7 @@ struct PharmacyDashboardView: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
 
-    private let accentColor: Color = .green
+    private let accentColor: Color = .teal
 
     var body: some View {
         NavigationStack {
@@ -183,7 +183,7 @@ struct PharmacyOrdersView: View {
     @EnvironmentObject var dataStore: HMSDataStore
 
     @State private var selectedFilter: PharmOrderFilter = .all
-    private let accentColor: Color = .green
+    private let accentColor: Color = .teal
 
     enum PharmOrderFilter: String, CaseIterable {
         case all = "All"
@@ -351,7 +351,7 @@ struct PharmacyOrdersView: View {
                                 .font(.caption.bold())
                         }
                         .buttonStyle(.bordered)
-                        .tint(.green)
+                        .tint(.teal)
                     } else if order.orderStatus == .ready {
                         Button {
                             updateOrderStatus(order, to: .dispensed)
@@ -402,7 +402,7 @@ struct PharmacyInventoryView: View {
     @State private var restockItem: InventoryItem?
     @State private var restockQuantity = ""
 
-    private let accentColor: Color = .green
+    private let accentColor: Color = .teal
 
     private var filteredInventory: [InventoryItem] {
         if searchText.isEmpty { return dataStore.inventory }
@@ -511,7 +511,7 @@ struct PharmacyInventoryView: View {
                 }
                 .padding(.top, 20)
 
-                FloatingTextField(icon: "number", placeholder: "Quantity to add", text: $restockQuantity, accentColor: .green)
+                FloatingTextField(icon: "number", placeholder: "Quantity to add", text: $restockQuantity, accentColor: .teal)
                     .padding(.horizontal, 20)
 
                 Button {
@@ -534,7 +534,7 @@ struct PharmacyInventoryView: View {
                 }
                 .controlSize(.large)
                 .buttonStyle(.glassProminent)
-                .tint(Color.green)
+                .tint(Color.teal)
                 .disabled(Int(restockQuantity) ?? 0 <= 0)
                 .padding(.horizontal, 20)
 
@@ -558,7 +558,7 @@ struct PharmacyInventoryView: View {
 struct PharmacySettingsView: View {
     @EnvironmentObject var auth: AuthService
     @State private var showSignOutConfirmation = false
-    private let accentColor: Color = .green
+    private let accentColor: Color = .teal
 
     var body: some View {
         NavigationStack {

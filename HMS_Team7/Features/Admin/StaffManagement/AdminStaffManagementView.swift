@@ -828,7 +828,7 @@ struct AdminStaffManagementView: View {
     @State private var showAddStaff = false
     @State private var showCSVUpload = false
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     private var filteredDepartments: [Department] {
         var list = vm.departments.filter { $0.departmentType == selectedType && $0.isActive }
@@ -867,7 +867,7 @@ struct AdminStaffManagementView: View {
                 VStack(spacing: 12) {
                     Picker("Type", selection: $selectedType) {
                         Text("Medical").tag(DepartmentType.medical)
-                        Text("Rest").tag(DepartmentType.staff)
+                        Text("Supporting").tag(DepartmentType.staff)
                     }
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 20)
@@ -1043,7 +1043,7 @@ struct DepartmentStaffView: View {
     @State private var searchText = ""
     @State private var showEditDepartment = false
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     private var allDeptStaff: [StaffRow] { vm.staff.filter { $0.departmentId == department.id } }
 
@@ -1131,7 +1131,7 @@ private struct EditDepartmentSheet: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     init(department: Department, vm: StaffManagementViewModel) {
         self.department = department
@@ -1161,7 +1161,7 @@ private struct EditDepartmentSheet: View {
                                 .foregroundStyle(.secondary)
                             Picker("Type", selection: $departmentType) {
                                 Text("Medical").tag(DepartmentType.medical)
-                                Text("Rest").tag(DepartmentType.staff)
+                                Text("Supporting").tag(DepartmentType.staff)
                             }
                             .pickerStyle(.segmented)
                         }
@@ -1316,7 +1316,7 @@ struct StaffDetailView: View {
         case schedule = "Schedule"
     }
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     private var staff: StaffRow? {
         vm.staff.first { $0.id == staffId }
@@ -1523,7 +1523,7 @@ private struct AddDepartmentSheet: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     init(defaultType: DepartmentType, vm: StaffManagementViewModel) {
         _departmentType = State(initialValue: defaultType)
@@ -1549,7 +1549,7 @@ private struct AddDepartmentSheet: View {
                                 .foregroundStyle(.secondary)
                             Picker("Type", selection: $departmentType) {
                                 Text("Medical").tag(DepartmentType.medical)
-                                Text("Rest").tag(DepartmentType.staff)
+                                Text("Supporting").tag(DepartmentType.staff)
                             }
                             .pickerStyle(.segmented)
                         }
@@ -1662,7 +1662,7 @@ struct AddStaffSheet: View {
     @State private var successEmailSent: Bool = false
     @State private var successInviteLink: String = ""
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
     private let staffRoles: [UserRole] = [.doctor, .nurse, .labStaff, .pharmacyStaff]
 
     // Auto-assigned department for non-doctor roles
@@ -1938,7 +1938,7 @@ struct CSVUploadSheet: View {
     @State private var isProvisioning = false
     @State private var result: BulkProvisionResult?
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     var body: some View {
         NavigationStack {
@@ -2147,7 +2147,7 @@ struct EditStaffSheet: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     init(vm: StaffManagementViewModel, member: StaffRow) {
         self.vm = vm

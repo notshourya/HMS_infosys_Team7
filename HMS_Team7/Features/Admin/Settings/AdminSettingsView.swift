@@ -12,7 +12,7 @@ struct AdminSettingsView: View {
 
     @State private var showSignOutConfirmation = false
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     var body: some View {
         NavigationStack {
@@ -39,7 +39,7 @@ struct AdminSettingsView: View {
                         SectionHeader(title: "System", icon: "server.rack")
                             .padding(.horizontal, 20)
                         VStack(spacing: 0) {
-                            SettingsRow(icon: "shield.checkered", title: "Security Policies", color: .red)
+                            SettingsRow(icon: "shield.checkered", title: "Security Policies", color: .teal)
                             Divider().padding(.leading, 52)
                             SettingsRow(icon: "doc.text.magnifyingglass", title: "Audit Logs", color: .orange)
                             Divider().padding(.leading, 52)

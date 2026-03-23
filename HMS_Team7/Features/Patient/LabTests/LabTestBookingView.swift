@@ -62,6 +62,7 @@ struct LabTestBookingView: View {
         let testName: String
         let estimatedTurnaround: String
         let price: Decimal
+        let urgency: LabTestUrgency
         var isSelected: Bool
         var isAlreadyBooked: Bool
     }
@@ -719,7 +720,8 @@ struct LabTestBookingView: View {
                 return BookableTest(
                     id: UUID(), prescriptionItemId: item.id,
                     testName: name, estimatedTurnaround: testTurnaround(for: name),
-                    price: testPrice(for: name), isSelected: false,
+                    price: testPrice(for: name), urgency: .normal,
+                    isSelected: false,
                     isAlreadyBooked: bookedTestNames.contains(name.lowercased())
                 )
             }
@@ -732,9 +734,10 @@ struct LabTestBookingView: View {
         testItems = prescription.labTests.map { test in
             let name = test.testName
             return BookableTest(
-                id: UUID(), prescriptionItemId: UUID(),
+                id: UUID(), prescriptionItemId: test.id,
                 testName: name, estimatedTurnaround: testTurnaround(for: name),
-                price: testPrice(for: name), isSelected: false,
+                price: testPrice(for: name), urgency: test.urgency,
+                isSelected: false,
                 isAlreadyBooked: bookedTestNames.contains(name.lowercased())
             )
         }
@@ -770,6 +773,10 @@ struct LabTestBookingView: View {
 
         for test in selectedTests {
             // 1. Create lab test record
+            // Lab collection tests are auto-accepted — patient walks in and gives sample.
+            // Home collection stays pending until lab staff arrives to collect the sample.
+            let isLabCollection = collectionType == .lab
+            let now = Date()
             let labTest = HMSLabTest(
                 id: UUID(),
                 patientId: auth.currentUserId ?? UUID(),
@@ -783,10 +790,12 @@ struct LabTestBookingView: View {
                 homeAddress: collectionType == .home ? homeAddress : nil,
                 sendToDoctor: sendToDoctor,
                 estimatedTurnaround: test.estimatedTurnaround,
-                status: .pending,
+                status: isLabCollection ? .processing : .pending,
                 paymentStatus: .pending,
-                createdAt: Date(),
-                updatedAt: Date()
+                urgency: test.urgency,
+                acceptedAt: isLabCollection ? now : nil,
+                createdAt: now,
+                updatedAt: now
             )
 
             // 2. Process payment

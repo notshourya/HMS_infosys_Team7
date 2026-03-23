@@ -10,7 +10,7 @@ import SwiftUI
 struct AdminReportsView: View {
     @EnvironmentObject var dataStore: HMSDataStore
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     var body: some View {
         NavigationStack {

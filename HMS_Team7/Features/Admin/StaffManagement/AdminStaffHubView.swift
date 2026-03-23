@@ -289,7 +289,7 @@ struct AdminStaffHubView: View {
     @StateObject private var vm = AdminStaffHubViewModel()
     @State private var refreshTimer = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     var body: some View {
         NavigationStack {
@@ -437,7 +437,7 @@ private struct AdminStaffHubCard: View {
 struct AdminStaffAnalyticsView: View {
     @ObservedObject var vm: AdminStaffHubViewModel
 
-    private let accentColor: Color = .blue
+    private let accentColor: Color = .teal
 
     var body: some View {
         ScrollView {

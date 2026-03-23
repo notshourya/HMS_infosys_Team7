@@ -21,10 +21,12 @@ struct PatientLabTestsView: View {
     private let accentColor: Color = .blue
     var embedded: Bool = false
     @Binding var externalShowPicker: Bool
+    @Binding var externalFilter: LabFilter
 
-    init(embedded: Bool = false, externalShowPicker: Binding<Bool> = .constant(false)) {
+    init(embedded: Bool = false, externalShowPicker: Binding<Bool> = .constant(false), externalFilter: Binding<LabFilter> = .constant(.all)) {
         self.embedded = embedded
         self._externalShowPicker = externalShowPicker
+        self._externalFilter = externalFilter
     }
 
     enum LabFilter: String, CaseIterable {
@@ -34,9 +36,13 @@ struct PatientLabTestsView: View {
         case completed = "Completed"
     }
 
+    private var activeFilter: LabFilter {
+        embedded ? externalFilter : selectedFilter
+    }
+
     private var filteredTests: [HMSLabTest] {
         let all = dataStore.labTests.sorted { $0.scheduledDate > $1.scheduledDate }
-        switch selectedFilter {
+        switch activeFilter {
         case .all: return all
         case .upcoming: return all.filter { $0.status == .pending }
         case .processing: return all.filter { $0.status == .processing }
@@ -112,15 +118,17 @@ struct PatientLabTestsView: View {
                     .animateOnAppear(delay: 0.02)
             }
 
-            // MARK: - Filters
-            Picker("Filter", selection: $selectedFilter.animation(.spring(response: 0.3))) {
-                ForEach(LabFilter.allCases, id: \.self) { filter in
-                    Text(filter.rawValue).tag(filter)
+            if !embedded {
+                // MARK: - Filters
+                Picker("Filter", selection: $selectedFilter.animation(.spring(response: 0.3))) {
+                    ForEach(LabFilter.allCases, id: \.self) { filter in
+                        Text(filter.rawValue).tag(filter)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 20)
+                .animateOnAppear(delay: 0.05)
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 20)
-            .animateOnAppear(delay: 0.05)
 
                     // MARK: - Test List
                     if filteredTests.isEmpty {
@@ -341,7 +349,7 @@ struct PatientLabTestsView: View {
         case .processing: .purple
         case .completed: .green
         case .cancelled: .red
-        case .deleted: .gray
+        default: .gray
         }
     }
 
@@ -351,7 +359,7 @@ struct PatientLabTestsView: View {
         case .processing: "gearshape.2.fill"
         case .completed: "checkmark.circle.fill"
         case .cancelled: "xmark.circle.fill"
-        case .deleted: "trash.fill"
+        default: "questionmark.circle"
         }
     }
 
@@ -361,7 +369,7 @@ struct PatientLabTestsView: View {
         case .processing: "Processing"
         case .completed: "Completed"
         case .cancelled: "Cancelled"
-        case .deleted: "Deleted"
+        default: "Unknown"
         }
     }
 }
@@ -381,6 +389,9 @@ struct LabTestDetailSheet: View {
     @State private var showRescheduleSheet = false
     @State private var rescheduleDate = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
     @State private var rescheduleTimeSlot = ""
+    @State private var isCancelling = false
+    @State private var isRescheduling = false
+    @State private var actionError: String?
 
     // Decrypted template state
     @State private var decryptedTemplate: LabReportTemplate?
@@ -471,6 +482,14 @@ struct LabTestDetailSheet: View {
                         .padding(.horizontal, 20)
                     }
                     .animateOnAppear(delay: 0.1)
+
+                    // Home Collection Status (if home test and in-progress)
+                    if test.collectionType == .home,
+                       let hcs = test.homeCollectionStatus,
+                       test.status != .cancelled {
+                        homeCollectionStatusCard(current: hcs)
+                            .animateOnAppear(delay: 0.13)
+                    }
 
                     // Results Section
                     if test.status == .completed {
@@ -579,14 +598,7 @@ struct LabTestDetailSheet: View {
             }
             .confirmationDialog("Cancel this lab test booking?", isPresented: $showCancelConfirmation, titleVisibility: .visible) {
                 Button("Cancel Booking", role: .destructive) {
-                    if let idx = dataStore.labTests.firstIndex(where: { $0.id == test.id }) {
-                        withAnimation(.spring(response: 0.3)) {
-                            dataStore.labTests[idx].status = .deleted
-                            dataStore.labTests[idx].updatedAt = Date()
-                        }
-                        HapticService.success()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { dismiss() }
-                    }
+                    Task { await cancelTest() }
                 }
             } message: {
                 Text("This will cancel your \(test.testName) booking. You can book again at any time.")
@@ -826,27 +838,20 @@ struct LabTestDetailSheet: View {
                     }
 
                     Button {
-                        if let idx = dataStore.labTests.firstIndex(where: { $0.id == test.id }) {
-                            withAnimation(.spring(response: 0.3)) {
-                                dataStore.labTests[idx].scheduledDate = rescheduleDate
-                                dataStore.labTests[idx].timeSlot = rescheduleTimeSlot.isEmpty ? nil : rescheduleTimeSlot
-                                dataStore.labTests[idx].updatedAt = Date()
-                            }
-                            HapticService.success()
-                        }
-                        showRescheduleSheet = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { dismiss() }
+                        Task { await rescheduleTest() }
                     } label: {
                         HStack {
-                            Image(systemName: "checkmark.circle.fill")
-                            Text("Confirm Reschedule").font(.headline.weight(.semibold))
+                            if isRescheduling { ProgressView().tint(.white) }
+                            else { Image(systemName: "checkmark.circle.fill") }
+                            Text(isRescheduling ? "Rescheduling…" : "Confirm Reschedule")
+                                .font(.headline.weight(.semibold))
                         }
                         .frame(maxWidth: .infinity)
                     }
                     .controlSize(.large)
                     .buttonStyle(.glassProminent)
                     .tint(accentColor.gradient)
-                    .disabled(rescheduleTimeSlot.isEmpty)
+                    .disabled(rescheduleTimeSlot.isEmpty || isRescheduling)
                     .padding(.horizontal, 20)
 
                     Spacer(minLength: 40)
@@ -862,6 +867,60 @@ struct LabTestDetailSheet: View {
                         .foregroundStyle(.red)
                 }
             }
+        }
+    }
+
+    // MARK: - Home Collection Status Card
+
+    @ViewBuilder
+    private func homeCollectionStatusCard(current: HomeCollectionStatus) -> some View {
+        let steps = HomeCollectionStatus.allCases
+        let currentIdx = steps.firstIndex(of: current) ?? 0
+
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Collector Status", icon: "house.fill")
+                .padding(.horizontal, 20)
+
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { idx, step in
+                    let isDone    = idx < currentIdx
+                    let isCurrent = idx == currentIdx
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(spacing: 0) {
+                            ZStack {
+                                Circle()
+                                    .fill(isCurrent ? Color.orange : isDone ? Color.blue : Color.secondary.opacity(0.12))
+                                    .frame(width: 28, height: 28)
+                                Image(systemName: isDone ? "checkmark" : step.icon)
+                                    .font(.caption.bold())
+                                    .foregroundStyle(isDone || isCurrent ? .white : .secondary)
+                            }
+                            if idx < steps.count - 1 {
+                                Rectangle()
+                                    .fill(isDone ? Color.blue.opacity(0.4) : Color.secondary.opacity(0.12))
+                                    .frame(width: 2, height: 26)
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(step.displayName)
+                                .font(.subheadline)
+                                .fontWeight(isCurrent ? .semibold : .regular)
+                                .foregroundStyle(isCurrent ? .primary : isDone ? .secondary : .tertiary)
+                            if isCurrent {
+                                Text("Current")
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                        .padding(.top, 5)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+            .padding(.vertical, 12)
+            .glassCard()
+            .padding(.horizontal, 20)
         }
     }
 
@@ -884,21 +943,21 @@ struct LabTestDetailSheet: View {
     private func statusColor(_ status: LabTestStatus) -> Color {
         switch status {
         case .pending: .blue; case .processing: .purple; case .completed: .green
-        case .cancelled: .red; case .deleted: .gray
+        case .cancelled: .red; default: .gray
         }
     }
 
     private func statusIcon(_ status: LabTestStatus) -> String {
         switch status {
         case .pending: "clock.fill"; case .processing: "gearshape.2.fill"; case .completed: "checkmark.circle.fill"
-        case .cancelled: "xmark.circle.fill"; case .deleted: "trash.fill"
+        case .cancelled: "xmark.circle.fill"; default: "questionmark.circle"
         }
     }
 
     private func statusText(_ status: LabTestStatus) -> String {
         switch status {
         case .pending: "Pending"; case .processing: "Processing"; case .completed: "Completed"
-        case .cancelled: "Cancelled"; case .deleted: "Deleted"
+        case .cancelled: "Cancelled"; default: "Unknown"
         }
     }
 
@@ -906,6 +965,52 @@ struct LabTestDetailSheet: View {
         switch flag {
         case .high, .critical: .red; case .low: .orange; case .normal, nil: .primary
         }
+    }
+
+    // MARK: - Cancel / Reschedule
+
+    @MainActor
+    private func cancelTest() async {
+        guard let token = auth.currentAccessToken else { return }
+        isCancelling = true
+        do {
+            try await LabResultService.shared.cancelLabTest(labTestId: test.id, accessToken: token)
+            if let idx = dataStore.labTests.firstIndex(where: { $0.id == test.id }) {
+                dataStore.labTests[idx].status = .cancelled
+                dataStore.labTests[idx].updatedAt = Date()
+            }
+            HapticService.success()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { dismiss() }
+        } catch {
+            actionError = error.localizedDescription
+        }
+        isCancelling = false
+    }
+
+    @MainActor
+    private func rescheduleTest() async {
+        guard let token = auth.currentAccessToken else { return }
+        isRescheduling = true
+        do {
+            let slot = rescheduleTimeSlot.isEmpty ? nil : rescheduleTimeSlot
+            try await LabResultService.shared.rescheduleLabTest(
+                labTestId: test.id,
+                newDate: rescheduleDate,
+                newSlot: slot,
+                accessToken: token
+            )
+            if let idx = dataStore.labTests.firstIndex(where: { $0.id == test.id }) {
+                dataStore.labTests[idx].scheduledDate = rescheduleDate
+                dataStore.labTests[idx].timeSlot = slot
+                dataStore.labTests[idx].updatedAt = Date()
+            }
+            HapticService.success()
+            showRescheduleSheet = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { dismiss() }
+        } catch {
+            actionError = error.localizedDescription
+        }
+        isRescheduling = false
     }
 
     // MARK: - Decryption

@@ -118,6 +118,7 @@ actor PrescriptionService {
                     "prescription_id": prescriptionId.uuidString,
                     "test_name":       test.testName,
                     "instructions":    (test.instructions?.isEmpty == false ? test.instructions! : NSNull()) as Any,
+                    "urgency":         test.urgency.rawValue,
                 ]
             }
             let labsURL = try restURL(table: "prescription_lab_tests", query: nil)

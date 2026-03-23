@@ -19,122 +19,89 @@ struct PatientDashboardView: View {
     @State private var selectedAppointment: HMSAppointment?
     @State private var followUpToBook: HMSAppointment?
     @State private var expandedAdherence = false
+    @State private var showBookAppointment = false
 
     private let accentColor: Color = .blue
+
+    // MARK: - Computed
+
+    private var nextAppointment: HMSAppointment? {
+        dataStore.appointments
+            .filter { $0.scheduledDate >= Date() && [.pending, .confirmed].contains($0.status) }
+            .sorted { $0.scheduledDate < $1.scheduledDate }
+            .first
+    }
+
+    private var pendingFollowUps: [HMSAppointment] {
+        dataStore.appointments.filter { $0.status == .followUpPending }
+    }
+
+    private var completedLabTests: Int {
+        dataStore.labTests.filter { $0.status == .completed }.count
+    }
+
+    private var pendingLabTests: Int {
+        dataStore.labTests.filter { $0.status == .pending || $0.status == .processing }.count
+    }
+
+    private var activePrescriptions: Int {
+        dataStore.prescriptions.filter { $0.status == .active }.count
+    }
+
+    private var missedMeds: Int {
+        reminderService.adherenceRecords.filter { $0.status == .missed }.count
+    }
+
+    /// Items that need the patient's attention right now
+    private var actionItems: [(icon: String, text: String, color: Color)] {
+        var items: [(String, String, Color)] = []
+        if !pendingFollowUps.isEmpty {
+            items.append(("arrow.uturn.backward.circle.fill", "\(pendingFollowUps.count) follow-up\(pendingFollowUps.count == 1 ? "" : "s") to book", .purple))
+        }
+        if pendingLabTests > 0 {
+            items.append(("testtube.2", "\(pendingLabTests) lab test\(pendingLabTests == 1 ? "" : "s") in progress", .orange))
+        }
+        if missedMeds > 0 {
+            items.append(("pills.fill", "\(missedMeds) missed medication\(missedMeds == 1 ? "" : "s")", .red))
+        }
+        return items
+    }
+
+    // MARK: - Body
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 24) {
-                    // MARK: - Greeting Header
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Good \(greetingPeriod),")
-                            .font(.title2)
-                            .foregroundStyle(.secondary)
+                    // MARK: - Greeting
+                    greetingHeader
+                        .animateOnAppear(delay: 0)
 
-                        Text(auth.currentUserName)
-                            .font(.system(size: 32, weight: .bold, design: .rounded))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 10)
-                    .animateOnAppear(delay: 0)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Good \(greetingPeriod), \(auth.currentUserName)")
+                    // MARK: - Next Appointment
+                    nextAppointmentCard
+                        .animateOnAppear(delay: 0.08)
 
-                    // MARK: - Quick Stats
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            DashboardStatPill(
-                                icon: "stethoscope",
-                                label: "Appointments",
-                                value: "\(dataStore.upcomingAppointments.count)",
-                                color: .blue
-                            )
-                            DashboardStatPill(
-                                icon: "pills.fill",
-                                label: "Medications",
-                                value: "\(dataStore.medicationReminders.count)",
-                                color: .green
-                            )
-                            DashboardStatPill(
-                                icon: "heart.fill",
-                                label: "Vitals",
-                                value: "Normal",
-                                color: .pink
-                            )
-                            DashboardStatPill(
-                                icon: "testtube.2",
-                                label: "Lab Results",
-                                value: "2 new",
-                                color: .purple
-                            )
-                        }
-                        .padding(.horizontal, 20)
-                    }
-                    .animateOnAppear(delay: 0.1)
-
-                    // MARK: - Follow-Up Required Banner
-                    let followUpPending = dataStore.appointments.filter { $0.status == .followUpPending }
-                    if !followUpPending.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            SectionHeader(title: "Follow-Up Required", icon: "arrow.uturn.backward.circle.fill")
-                                .padding(.horizontal, 20)
-
-                            ForEach(followUpPending) { appt in
-                                followUpBannerCard(appt)
-                                    .padding(.horizontal, 20)
-                            }
-                        }
-                        .animateOnAppear(delay: 0.15)
+                    // MARK: - Action Items
+                    if !actionItems.isEmpty {
+                        actionItemsBanner
+                            .animateOnAppear(delay: 0.14)
                     }
 
-                    // MARK: - Today's Appointments (Clickable)
-                    if !dataStore.todayAppointments.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            SectionHeader(title: "Today's Appointments", icon: "calendar")
-                                .padding(.horizontal, 20)
-
-                            ForEach(dataStore.todayAppointments) { appointment in
-                                Button {
-                                    selectedAppointment = appointment
-                                } label: {
-                                    appointmentCard(appointment)
-                                }
-                                .buttonStyle(.plain)
-                                .padding(.horizontal, 20)
-                            }
-                        }
-                        .animateOnAppear(delay: 0.2)
+                    // MARK: - Medication Adherence
+                    if !dataStore.medicationReminders.isEmpty {
+                        adherenceWidget
+                            .padding(.horizontal, 20)
+                            .animateOnAppear(delay: 0.2)
                     }
 
-                    // MARK: - Medication Adherence Widget (Expandable)
-                    adherenceWidget
-                        .padding(.horizontal, 20)
-                        .animateOnAppear(delay: 0.3)
-
-                    // MARK: - Health Overview Card (Expandable)
+                    // MARK: - Health Vitals
                     healthOverviewCard
                         .padding(.horizontal, 20)
-                        .animateOnAppear(delay: 0.35)
+                        .animateOnAppear(delay: 0.26)
 
                     // MARK: - Quick Actions
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "Quick Actions", icon: "bolt.fill")
-                            .padding(.horizontal, 20)
-
-                        LazyVGrid(columns: [
-                            GridItem(.flexible(), spacing: 12),
-                            GridItem(.flexible(), spacing: 12)
-                        ], spacing: 12) {
-                            quickAction(icon: "plus.circle.fill", title: "Book Appointment", color: .blue)
-                            quickAction(icon: "doc.text.fill", title: "Medical Records", color: .teal)
-                            quickAction(icon: "pill.fill", title: "Prescriptions", color: .green)
-                            quickAction(icon: "testtube.2", title: "Lab Results", color: .purple)
-                        }
-                        .padding(.horizontal, 20)
-                    }
-                    .animateOnAppear(delay: 0.45)
+                    quickActionsSection
+                        .animateOnAppear(delay: 0.32)
 
                     Spacer(minLength: 40)
                 }
@@ -182,104 +149,150 @@ struct PatientDashboardView: View {
                     isReschedule: false
                 )
             }
+            .sheet(isPresented: $showBookAppointment) {
+                AppointmentBookingView()
+            }
         }
     }
 
-    // MARK: - Follow-Up Banner Card
+    // MARK: - Greeting Header
 
-    @ViewBuilder
-    private func followUpBannerCard(_ appointment: HMSAppointment) -> some View {
-        HStack(spacing: 14) {
-            Circle()
-                .fill(Color.purple.gradient)
-                .frame(width: 44, height: 44)
-                .overlay {
-                    Image(systemName: "arrow.uturn.backward.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(.white)
-                        .accessibilityHidden(true)
-                }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Follow-Up Required")
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                if let doctor = dataStore.doctor(for: appointment.doctorId) {
-                    Text("Dr. \(doctor.name)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if let reason = appointment.followUpReason {
-                    Text(reason)
-                        .font(.caption)
-                        .foregroundStyle(.purple)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer()
-
-            Button {
-                followUpToBook = appointment
-            } label: {
-                Text("Book Now")
-                    .font(.caption.bold())
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .foregroundStyle(.white)
-                    .background(Capsule().fill(Color.purple))
-            }
-            .buttonStyle(.plain)
+    private var greetingHeader: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Good \(greetingPeriod),")
+                .font(.title2)
+                .foregroundStyle(.secondary)
+            Text(auth.currentUserName)
+                .font(.system(size: 32, weight: .bold, design: .rounded))
         }
-        .padding(16)
-        .glassCard()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Follow-up required with \(dataStore.doctor(for: appointment.doctorId)?.fullName ?? "Doctor"). Tap Book Now to schedule.")
+        .accessibilityLabel("Good \(greetingPeriod), \(auth.currentUserName)")
     }
 
-    // MARK: - Subviews
+    // MARK: - Next Appointment Card
 
-    @ViewBuilder
-    private func appointmentCard(_ appointment: HMSAppointment) -> some View {
-        HStack(spacing: 14) {
-            Circle()
-                .fill(accentColor.gradient)
-                .frame(width: 44, height: 44)
-                .overlay {
-                    Image(systemName: "stethoscope")
-                        .font(.title3)
-                        .foregroundStyle(.white)
-                        .accessibilityHidden(true)
+    private var nextAppointmentCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Next Appointment", icon: "calendar")
+                .padding(.horizontal, 20)
+
+            if let appt = nextAppointment {
+                let doctor = dataStore.doctor(for: appt.doctorId)
+                let dept = dataStore.department(for: appt.departmentId)
+                Button {
+                    selectedAppointment = appt
+                } label: {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 14) {
+                            ProfileAvatarView(initials: doctor?.initials ?? "?", size: 48, color: .blue)
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Dr. \(doctor?.name ?? "Doctor")")
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                                if let dept {
+                                    Text(dept.name)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+
+                            Spacer()
+
+                            Text(appt.status.displayName)
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .foregroundStyle(appt.status == .confirmed ? .green : .blue)
+                                .background(Capsule().fill((appt.status == .confirmed ? Color.green : Color.blue).opacity(0.12)))
+                        }
+                        .padding(16)
+
+                        Divider().opacity(0.4).padding(.horizontal, 16)
+
+                        HStack(spacing: 20) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "calendar").font(.caption).foregroundStyle(.secondary)
+                                Text(appt.scheduledDate.mediumDateString).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            HStack(spacing: 6) {
+                                Image(systemName: "clock").font(.caption).foregroundStyle(.secondary)
+                                Text(appt.timeSlot).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                    }
+                    .glassCard()
                 }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(dataStore.doctor(for: appointment.doctorId)?.fullName ?? "Doctor")
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                Text(appointment.timeSlot)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .padding(.horizontal, 20)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Next appointment with Dr. \(doctor?.name ?? "Doctor") on \(appt.scheduledDate.mediumDateString) at \(appt.timeSlot)")
+            } else {
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.secondary.opacity(0.08))
+                            .frame(width: 48, height: 48)
+                        Image(systemName: "calendar.badge.checkmark")
+                            .font(.title3)
+                            .foregroundStyle(.secondary.opacity(0.5))
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("No Upcoming Appointments")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.secondary)
+                        Text("You're all clear for now")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    Spacer()
+                }
+                .padding(16)
+                .glassCard()
+                .padding(.horizontal, 20)
             }
-
-            Spacer()
-
-            Text(appointment.status.displayName)
-                .font(.caption.bold())
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background {
-                    Capsule()
-                        .glassEffect(in: .capsule)
-                }
-
-            Image(systemName: "chevron.right")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
         }
-        .padding(16)
-        .glassCard()
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Appointment with \(dataStore.doctor(for: appointment.doctorId)?.fullName ?? "Doctor") at \(appointment.timeSlot). Status: \(appointment.status.displayName)")
+    }
+
+    // MARK: - Action Items Banner
+
+    private var actionItemsBanner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Needs Attention", icon: "exclamationmark.circle.fill")
+                .padding(.horizontal, 20)
+
+            VStack(spacing: 0) {
+                ForEach(Array(actionItems.enumerated()), id: \.offset) { index, item in
+                    if index > 0 {
+                        Divider().padding(.horizontal, 16)
+                    }
+
+                    HStack(spacing: 12) {
+                        Image(systemName: item.icon)
+                            .font(.body)
+                            .foregroundStyle(item.color.gradient)
+                            .frame(width: 28)
+                        Text(item.text)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                }
+            }
+            .glassCard()
+            .padding(.horizontal, 20)
+        }
     }
 
     // MARK: - Expandable Adherence Widget
@@ -417,7 +430,6 @@ struct PatientDashboardView: View {
 
     private var healthOverviewCard: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // Header
             HStack {
                 Image(systemName: "heart.fill")
                     .foregroundStyle(.pink.gradient)
@@ -434,7 +446,6 @@ struct PatientDashboardView: View {
             }
 
             if !healthKitService.isAuthorized {
-                // Not connected yet
                 Button {
                     Task { await requestHealthKitAccess() }
                 } label: {
@@ -470,13 +481,16 @@ struct PatientDashboardView: View {
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    let columns = metrics.count == 1
+                        ? [GridItem(.flexible())]
+                        : [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+
+                    LazyVGrid(columns: columns, spacing: 10) {
                         ForEach(metrics) { entry in
                             metricCard(entry)
                         }
                     }
 
-                    // Legend
                     HStack(spacing: 12) {
                         ForEach([("In Range", Color.green), ("Borderline", Color.orange), ("Out of Range", Color.red)], id: \.0) { label, color in
                             HStack(spacing: 4) {
@@ -485,6 +499,17 @@ struct PatientDashboardView: View {
                             }
                         }
                         Spacer()
+                    }
+
+                    if metrics.count < 3 {
+                        HStack(spacing: 8) {
+                            Image(systemName: "applewatch")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text("Connect an Apple Watch to see heart rate, blood oxygen, sleep & more.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -512,10 +537,14 @@ struct PatientDashboardView: View {
                     .font(.title3.bold().monospacedDigit())
                     .foregroundStyle(.primary)
                     .contentTransition(.numericText())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                 Text(entry.unit)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
+            .fixedSize(horizontal: false, vertical: true)
             Text(entry.type.rawValue)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -527,10 +556,39 @@ struct PatientDashboardView: View {
         .accessibilityLabel("\(entry.type.rawValue): \(entry.displayValue) \(entry.unit)")
     }
 
+    // MARK: - Quick Actions
+
+    private var quickActionsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Quick Actions", icon: "bolt.fill")
+                .padding(.horizontal, 20)
+
+            LazyVGrid(columns: [
+                GridItem(.flexible(), spacing: 12),
+                GridItem(.flexible(), spacing: 12)
+            ], spacing: 12) {
+                quickAction(icon: "plus.circle.fill", title: "Book Appointment", color: .blue) {
+                    showBookAppointment = true
+                }
+                quickAction(icon: "doc.text.fill", title: "Prescriptions", color: .teal) {
+                    // Navigation handled by tab
+                }
+                quickAction(icon: "testtube.2", title: "Lab Tests", color: .purple) {
+                    // Navigation handled by tab
+                }
+                quickAction(icon: "heart.text.clipboard", title: "Medical Records", color: .green) {
+                    // Navigation handled by tab
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+
     @ViewBuilder
-    private func quickAction(icon: String, title: String, color: Color) -> some View {
+    private func quickAction(icon: String, title: String, color: Color, action: @escaping () -> Void) -> some View {
         Button {
             HapticService.selection()
+            action()
         } label: {
             VStack(spacing: 10) {
                 Image(systemName: icon)
@@ -566,7 +624,6 @@ struct PatientDashboardView: View {
         if granted {
             await healthKitService.fetchAllVitals()
         } else {
-            // Already denied — send user to Settings to manually enable
             if let url = URL(string: UIApplication.openSettingsURLString) {
                 await UIApplication.shared.open(url)
             }

@@ -1,110 +1,182 @@
 //
 //  LabContentView.swift
-//  HMS
+//  HMS_Team7
 //
-//  Hospital Management System — Lab Staff TabView Shell
+//  Hospital Management System — Lab Staff Interface
 //
 
 import SwiftUI
+import Combine
+
+// MARK: - Root Tab Shell
 
 struct LabContentView: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
 
-    @State private var selectedTab: LabTab = .dashboard
+    @StateObject private var notifService = NotificationService()
 
-    enum LabTab: String {
-        case dashboard, orders, auditLog, settings
+    @State private var selectedTab: LabTab = .queue
+    @State private var showProfile = false
 
-        var title: String {
-            switch self {
-            case .dashboard: "Dashboard"
-            case .orders:    "Orders"
-            case .auditLog:  "Audit Log"
-            case .settings:  "Settings"
-            }
-        }
-
-        var icon: String {
-            switch self {
-            case .dashboard: "testtube.2"
-            case .orders:    "list.clipboard.fill"
-            case .auditLog:  "list.bullet.clipboard.fill"
-            case .settings:  "gearshape.fill"
-            }
-        }
+    enum LabTab {
+        case queue, search, history
     }
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            Tab(LabTab.dashboard.title, systemImage: LabTab.dashboard.icon, value: .dashboard) {
-                LabDashboardView()
+            Tab("Queue", systemImage: "list.clipboard.fill", value: LabTab.queue) {
+                LabQueueView(showProfile: $showProfile)
             }
-
-            Tab(LabTab.orders.title, systemImage: LabTab.orders.icon, value: .orders) {
-                LabOrdersView()
+            Tab("Search", systemImage: "magnifyingglass", value: LabTab.search, role: .search) {
+                LabSearchView(showProfile: $showProfile)
             }
-
-            Tab(LabTab.auditLog.title, systemImage: LabTab.auditLog.icon, value: .auditLog) {
-                LabAuditLogView()
-            }
-
-            Tab(LabTab.settings.title, systemImage: LabTab.settings.icon, value: .settings) {
-                LabSettingsView()
+            Tab("History", systemImage: "clock.arrow.circlepath", value: LabTab.history) {
+                LabHistoryView(showProfile: $showProfile)
             }
         }
-        .tabViewStyle(.sidebarAdaptable)
-        .tint(.purple)
+        .tint(.teal)
+        .environmentObject(notifService)
+        .sheet(isPresented: $showProfile) {
+            LabProfileView()
+                .environmentObject(auth)
+        }
+        .task {
+            guard let userId = auth.currentUserId,
+                  let token = auth.currentAccessToken else { return }
+            await notifService.load(userId: userId, accessToken: token)
+        }
     }
 }
 
-// MARK: - Lab Dashboard
+// MARK: - Profile Toolbar Button
 
-struct LabDashboardView: View {
+private struct ProfileToolbarButton: ToolbarContent {
     @EnvironmentObject var auth: AuthService
-    @EnvironmentObject var dataStore: HMSDataStore
+    @Binding var showProfile: Bool
 
-    private let accentColor: Color = .purple
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                showProfile = true
+            } label: {
+                ProfileAvatarView(
+                    initials: String(auth.currentUserName.prefix(2)).uppercased(),
+                    size: 32,
+                    color: .teal
+                )
+            }
+            .accessibilityLabel("Profile")
+        }
+    }
+}
+
+// MARK: - Queue View
+
+struct LabQueueView: View {
+    @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var notifService: NotificationService
+
+    @Binding var showProfile: Bool
+    @State private var isRefreshing = false
+    @State private var selectedFilter: QueueFilter = .all
+    @State private var lastRefreshed = Date()
+    @State private var errorMessage: String?
+
+    private let accentColor: Color = .teal
+    private let autoRefreshTimer = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
+
+    enum QueueFilter: String, CaseIterable {
+        case all        = "All"
+        case emergency  = "Emergency"
+        case inProgress = "In Progress"
+        case homePickup = "Home Pickup"
+
+        var color: Color {
+            switch self {
+            case .all:        .teal
+            case .emergency:  .red
+            case .inProgress: .teal
+            case .homePickup: .orange
+            }
+        }
+        var icon: String {
+            switch self {
+            case .all:        "list.clipboard.fill"
+            case .emergency:  "exclamationmark.triangle.fill"
+            case .inProgress: "arrow.triangle.2.circlepath"
+            case .homePickup: "house.fill"
+            }
+        }
+    }
+
+    // MARK: Computed
+
+    private var allActive: [HMSLabTest] {
+        dataStore.labTests
+            .filter { $0.status == .pending || $0.status == .processing }
+            .sorted {
+                if $0.urgency.weight != $1.urgency.weight { return $0.urgency.weight > $1.urgency.weight }
+                if $0.status != $1.status { return $0.status == .pending }
+                return $0.createdAt < $1.createdAt
+            }
+    }
+
+    private var emergencyTests:    [HMSLabTest] { allActive.filter { $0.urgency == .emergency } }
+    private var processingTests:   [HMSLabTest] { allActive.filter { $0.status == .processing && $0.urgency != .emergency } }
+    private var pendingAtLabTests: [HMSLabTest] { allActive.filter { $0.status == .pending && $0.urgency != .emergency && $0.collectionType == .lab } }
+    private var homePickupTests:   [HMSLabTest] { allActive.filter { $0.status == .pending && $0.urgency != .emergency && $0.collectionType == .home } }
+
+    private var visibleEmergency:  [HMSLabTest] { (selectedFilter == .all || selectedFilter == .emergency)  ? emergencyTests    : [] }
+    private var visibleProcessing: [HMSLabTest] { (selectedFilter == .all || selectedFilter == .inProgress) ? processingTests   : [] }
+    private var visiblePendingLab: [HMSLabTest] { (selectedFilter == .all)                                  ? pendingAtLabTests : [] }
+    private var visibleHomePickup: [HMSLabTest] { (selectedFilter == .all || selectedFilter == .homePickup) ? homePickupTests   : [] }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 24) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Lab Dashboard")
-                            .font(.title2)
-                            .foregroundStyle(.secondary)
-                        Text(auth.currentUserName)
-                            .font(.system(size: 32, weight: .bold, design: .rounded))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .animateOnAppear(delay: 0)
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            DashboardStatPill(icon: "clock.fill", label: "Pending", value: "\(dataStore.labTests.filter { $0.status == .pending }.count)", color: .orange)
-                            DashboardStatPill(icon: "arrow.triangle.2.circlepath", label: "Accepted", value: "\(dataStore.labTests.filter { $0.status == .processing }.count)", color: .blue)
-                            DashboardStatPill(icon: "xmark.circle.fill", label: "Cancelled", value: "\(dataStore.labTests.filter { $0.status == .cancelled }.count)", color: .red)
-                            DashboardStatPill(icon: "exclamationmark.triangle.fill", label: "Total", value: "\(dataStore.labTests.count)", color: .purple)
-                        }
+                VStack(spacing: 20) {
+                    liveRow
                         .padding(.horizontal, 20)
-                    }
-                    .animateOnAppear(delay: 0.1)
+                        .animateOnAppear(delay: 0)
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "Queue Focus", icon: "bolt.fill")
+                    if let err = errorMessage {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(.red)
                             .padding(.horizontal, 20)
-
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                            labAction(icon: "list.clipboard.fill", title: "Review Requests", color: .purple)
-                            labAction(icon: "checkmark.circle.fill", title: "Accept Next", color: .blue)
-                            labAction(icon: "xmark.circle.fill", title: "Cancel Request", color: .red)
-                            labAction(icon: "clock.badge.exclamationmark", title: "Priority Queue", color: .orange)
-                        }
-                        .padding(.horizontal, 20)
                     }
-                    .animateOnAppear(delay: 0.2)
+
+                    // Queue sections
+                    let isEmpty = visibleEmergency.isEmpty && visibleProcessing.isEmpty && visiblePendingLab.isEmpty && visibleHomePickup.isEmpty
+                    if isEmpty && !isRefreshing {
+                        EmptyStateView(
+                            icon: selectedFilter == .all ? "checkmark.circle.fill" : "line.3.horizontal.decrease.circle",
+                            title: selectedFilter == .all ? "Queue Clear" : "No \(selectedFilter.rawValue) Tests",
+                            message: selectedFilter == .all
+                                ? "No pending or in-progress tests right now."
+                                : "Try a different filter or pull to refresh."
+                        )
+                        .padding(.top, 40)
+                    } else {
+                        if !visibleEmergency.isEmpty {
+                            queueSection(title: "EMERGENCY", icon: "exclamationmark.triangle.fill",
+                                         color: .red, tests: visibleEmergency, delay: 0.08)
+                        }
+                        if !visibleProcessing.isEmpty {
+                            queueSection(title: "IN PROGRESS", icon: "arrow.triangle.2.circlepath",
+                                         color: .teal, tests: visibleProcessing, delay: 0.12)
+                        }
+                        if !visiblePendingLab.isEmpty {
+                            queueSection(title: "PENDING — AT LAB", icon: "clock.fill",
+                                         color: .secondary, tests: visiblePendingLab, delay: 0.14)
+                        }
+                        if !visibleHomePickup.isEmpty {
+                            queueSection(title: "HOME COLLECTION", icon: "house.fill",
+                                         color: .orange, tests: visibleHomePickup, delay: 0.16)
+                        }
+                    }
 
                     Spacer(minLength: 40)
                 }
@@ -113,98 +185,976 @@ struct LabDashboardView: View {
             .background {
                 RadialGradient(
                     colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
-                    center: .top,
-                    startRadius: 10,
-                    endRadius: 1000
+                    center: .top, startRadius: 10, endRadius: 1000
                 )
                 .ignoresSafeArea()
             }
-            .navigationTitle("Dashboard")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Lab Queue")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Picker("Filter", selection: $selectedFilter) {
+                            ForEach(QueueFilter.allCases, id: \.self) { filter in
+                                Label(filter.rawValue, systemImage: filter.icon).tag(filter)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Image(systemName: selectedFilter == .all
+                              ? "line.3.horizontal.decrease.circle"
+                              : "line.3.horizontal.decrease.circle.fill")
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(selectedFilter == .all ? Color.secondary : Color.teal)
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 8) {
+                        NotificationBellButton(accentColor: .teal)
+                        Button { showProfile = true } label: {
+                            ProfileAvatarView(
+                                initials: String(auth.currentUserName.prefix(2)).uppercased(),
+                                size: 32, color: .teal
+                            )
+                        }
+                        .accessibilityLabel("Profile")
+                    }
+                }
+            }
+            .refreshable { await refresh() }
+            .onReceive(autoRefreshTimer) { _ in Task { await silentRefresh() } }
+            .task { await refresh() }
         }
     }
 
-    @ViewBuilder
-    private func labAction(icon: String, title: String, color: Color) -> some View {
-        Button { HapticService.selection() } label: {
-            VStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.title2)
-                    .foregroundStyle(color.gradient)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.caption.bold())
-                    .foregroundStyle(.primary)
+    // MARK: Live Row
+
+    private var liveRow: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(isRefreshing ? Color.orange : Color.green)
+                .frame(width: 6, height: 6)
+            Text(isRefreshing ? "Refreshing…" : "Live · \(lastRefreshed.timeAgoShort)")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Spacer()
+            if !allActive.isEmpty {
+                Text("\(allActive.count) active")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.teal)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 18)
-            .glassCard()
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
+    }
+
+    // MARK: Section
+
+    @ViewBuilder
+    private func queueSection(title: String, icon: String, color: Color,
+                               tests: [HMSLabTest], delay: Double) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.caption.bold()).foregroundStyle(color)
+                Text(title).font(.caption.bold()).foregroundStyle(color).tracking(1)
+                Text("(\(tests.count))")
+                    .font(.caption).foregroundStyle(color.opacity(0.65))
+            }
+            .padding(.horizontal, 20)
+
+            LazyVStack(spacing: 10) {
+                ForEach(Array(tests.enumerated()), id: \.element.id) { index, test in
+                    NavigationLink(destination: LabTestDetailView(labTest: test)) {
+                        LabQueueCard(labTest: test, dataStore: dataStore)
+                    }
+                    .buttonStyle(.plain)
+                    .animateOnAppear(delay: delay + Double(index) * 0.04)
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+
+    // MARK: Refresh
+
+    private func refresh() async {
+        guard let token = auth.currentAccessToken else { return }
+        isRefreshing = true
+        errorMessage = nil
+        do {
+            try await dataStore.refreshLabStaffData(accessToken: token)
+            lastRefreshed = Date()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isRefreshing = false
+    }
+
+    private func silentRefresh() async {
+        guard let token = auth.currentAccessToken, !isRefreshing else { return }
+        async let labRefresh: () = {
+            do {
+                try await dataStore.refreshLabStaffData(accessToken: token)
+                await MainActor.run { lastRefreshed = Date() }
+            } catch {}
+        }()
+        async let notifRefresh: () = {
+            if let userId = auth.currentUserId {
+                await notifService.load(userId: userId, accessToken: token)
+            }
+        }()
+        _ = await (labRefresh, notifRefresh)
     }
 }
 
-// MARK: - Lab Orders View
+// MARK: - Queue Card
 
-struct LabOrdersView: View {
+struct LabQueueCard: View {
+    let labTest: HMSLabTest
+    let dataStore: HMSDataStore
+
+    private var patient: HMSPatient? { dataStore.patient(for: labTest.patientId) }
+    private var doctor: HMSDoctor?   { dataStore.doctor(for: labTest.prescribingDoctorId) }
+
+    private var avatarColor: Color {
+        switch labTest.urgency {
+        case .emergency: .red
+        case .high:      .orange
+        case .normal:    labTest.status == .processing ? .teal : .secondary
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            // Patient avatar with optional urgency dot
+            ZStack(alignment: .topTrailing) {
+                ProfileAvatarView(
+                    initials: patient?.initials ?? "?",
+                    size: 44,
+                    color: avatarColor
+                )
+                if labTest.urgency != .normal {
+                    Circle()
+                        .fill(labTest.urgency.color)
+                        .frame(width: 11, height: 11)
+                        .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
+                        .offset(x: 3, y: -3)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(labTest.testName)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Spacer()
+                    if labTest.urgency != .normal {
+                        Text(labTest.urgency.displayName)
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .foregroundStyle(labTest.urgency.color)
+                            .background(Capsule().fill(labTest.urgency.color.opacity(0.15)))
+                    }
+                }
+
+                Text(patient?.fullName ?? "Unknown Patient")
+                    .font(.subheadline)
+                    .foregroundStyle(.primary.opacity(0.85))
+
+                if let doc = doctor {
+                    Text("Dr. \(doc.name)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 10) {
+                    Label(labTest.scheduledDate.mediumDateString, systemImage: "calendar")
+                    if let slot = labTest.timeSlot {
+                        Label(slot, systemImage: "clock")
+                    }
+                    if labTest.collectionType == .home {
+                        Label("Home", systemImage: "house.fill")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+                // Home collection status progress dots
+                if labTest.collectionType == .home, let hcs = labTest.homeCollectionStatus {
+                    homeCollectionDots(current: hcs)
+                }
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(14)
+        .glassCard()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(labTest.testName), \(patient?.fullName ?? "Unknown"), \(labTest.urgency.displayName) urgency")
+    }
+
+    @ViewBuilder
+    private func homeCollectionDots(current: HomeCollectionStatus) -> some View {
+        let steps = HomeCollectionStatus.allCases
+        let currentIdx = steps.firstIndex(of: current) ?? 0
+        HStack(spacing: 4) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { idx, step in
+                let isPast    = idx < currentIdx
+                let isCurrent = idx == currentIdx
+                Capsule()
+                    .fill(isCurrent ? Color.orange : isPast ? Color.orange.opacity(0.45) : Color.secondary.opacity(0.2))
+                    .frame(width: isCurrent ? 14 : 6, height: 6)
+                    .animation(.spring(response: 0.3), value: current)
+            }
+            Text(current.displayName)
+                .font(.caption2)
+                .foregroundStyle(.orange)
+                .lineLimit(1)
+        }
+    }
+}
+
+// MARK: - Search View
+
+struct LabSearchView: View {
     @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var auth: AuthService
 
-    @State private var selectedRequest: LabTestRequestDetail?
-    @State private var acceptingRequestId: UUID?
-    @State private var cancellingRequestId: UUID?
-    @State private var errorMessage: String?
-    private let accentColor: Color = .purple
+    @Binding var showProfile: Bool
+    @State private var query = ""
+    @State private var selectedFilter: SearchFilter = .all
+    @FocusState private var searchFocused: Bool
 
-    private var requestService: LabTestRequestService {
-        LabTestRequestService(dataStore: dataStore)
+    private let accentColor: Color = .teal
+
+    enum SearchFilter: String, CaseIterable {
+        case all = "All"
+        case processing = "In Progress"
+        case pending = "Home Pickup"
+        case completed = "Completed"
     }
 
-    private var pendingRequests: [LabTestRequestDetail] {
-        requestService.pendingRequests()
+    private var results: [HMSLabTest] {
+        let trimmed = query.trimmingCharacters(in: .whitespaces).lowercased()
+
+        let statusFiltered: [HMSLabTest] = {
+            switch selectedFilter {
+            case .all:        return dataStore.labTests
+            case .processing: return dataStore.labTests.filter { $0.status == .processing }
+            case .pending:    return dataStore.labTests.filter { $0.status == .pending }
+            case .completed:  return dataStore.labTests.filter { $0.status == .completed }
+            }
+        }()
+
+        guard !trimmed.isEmpty else {
+            return statusFiltered.sorted { $0.createdAt > $1.createdAt }
+        }
+
+        return statusFiltered.filter { test in
+            if test.testName.lowercased().contains(trimmed) { return true }
+            if let patient = dataStore.patient(for: test.patientId),
+               patient.fullName.lowercased().contains(trimmed) { return true }
+            if let doctor = dataStore.doctor(for: test.prescribingDoctorId),
+               doctor.name.lowercased().contains(trimmed) { return true }
+            return false
+        }
+        .sorted { $0.createdAt > $1.createdAt }
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 12) {
-                            DashboardStatPill(
-                                icon: "clock.badge.exclamationmark",
-                                label: "Pending",
-                                value: "\(pendingRequests.count)",
-                                color: .orange
-                            )
-                            DashboardStatPill(
-                                icon: "exclamationmark.triangle.fill",
-                                label: "High",
-                                value: "\(pendingRequests.filter { $0.urgency == .high }.count)",
-                                color: .red
-                            )
+                    // Search bar
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                        TextField("Patient, test name, or doctor…", text: $query)
+                            .focused($searchFocused)
+                            .autocorrectionDisabled()
+                        if !query.isEmpty {
+                            Button { query = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .glassCard()
+                    .padding(.horizontal, 20)
+                    .animateOnAppear(delay: 0)
+
+                    // Filter pills
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(SearchFilter.allCases, id: \.self) { filter in
+                                filterPill(filter)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                    .animateOnAppear(delay: 0.05)
+
+                    if results.isEmpty {
+                        EmptyStateView(
+                            icon: "magnifyingglass",
+                            title: query.isEmpty ? "Start Searching" : "No Results",
+                            message: query.isEmpty
+                                ? "Search by patient name, test name, or prescribing doctor."
+                                : "No tests match \"\(query)\"."
+                        )
+                        .padding(.top, 40)
+                    } else {
+                        LazyVStack(spacing: 10) {
+                            ForEach(Array(results.enumerated()), id: \.element.id) { index, test in
+                                NavigationLink(destination: LabTestDetailView(labTest: test)) {
+                                    LabQueueCard(labTest: test, dataStore: dataStore)
+                                }
+                                .buttonStyle(.plain)
+                                .animateOnAppear(delay: Double(index) * 0.03)
+                            }
                         }
                         .padding(.horizontal, 20)
 
-                        Text("Incoming laboratory requests are shown here. Select a request to review the patient, test type, and urgency before accepting it.")
+                        Text("\(results.count) result\(results.count == 1 ? "" : "s")")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.tertiary)
+                            .padding(.bottom, 8)
+                    }
+
+                    Spacer(minLength: 40)
+                }
+                .padding(.top, 10)
+            }
+            .background {
+                RadialGradient(
+                    colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
+                    center: .top, startRadius: 10, endRadius: 1000
+                )
+                .ignoresSafeArea()
+            }
+            .navigationTitle("Search")
+            .toolbar {
+                ProfileToolbarButton(showProfile: $showProfile)
+            }
+            .onAppear { searchFocused = true }
+        }
+    }
+
+    @ViewBuilder
+    private func filterPill(_ filter: SearchFilter) -> some View {
+        Button {
+            withAnimation(.spring(response: 0.3)) { selectedFilter = filter }
+        } label: {
+            Text(filter.rawValue)
+                .font(.caption.bold())
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .foregroundStyle(selectedFilter == filter ? .white : .primary)
+                .background {
+                    if selectedFilter == filter {
+                        Capsule().glassEffect(.clear.tint(accentColor), in: .capsule)
+                    } else {
+                        Capsule().glassEffect(in: .capsule)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Test Detail View
+
+struct LabTestDetailView: View {
+    @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
+
+    let labTest: HMSLabTest
+
+    @State private var currentTest: HMSLabTest
+    @State private var isAccepting = false
+    @State private var isCancelling = false
+    @State private var showCancelConfirm = false
+    @State private var showUploadResults = false
+    @State private var actionError: String?
+    @State private var showHomeCollectionSheet = false
+    @State private var isUpdatingHomeStatus = false
+
+    private let accentColor: Color = .teal
+
+    init(labTest: HMSLabTest) {
+        self.labTest = labTest
+        _currentTest = State(initialValue: labTest)
+    }
+
+    private var patient: HMSPatient? { dataStore.patient(for: currentTest.patientId) }
+    private var doctor: HMSDoctor?   { dataStore.doctor(for: currentTest.prescribingDoctorId) }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                if currentTest.urgency == .emergency {
+                    emergencyBanner
+                        .padding(.horizontal, 20)
+                        .animateOnAppear(delay: 0)
+                }
+
+                patientHeader
+                    .animateOnAppear(delay: 0.05)
+
+                testDetailsCard
+                    .animateOnAppear(delay: 0.1)
+
+                if currentTest.collectionType == .home {
+                    homeCollectionCard
+                        .animateOnAppear(delay: 0.15)
+                }
+
+                if currentTest.status == .processing {
+                    processingCard
+                        .animateOnAppear(delay: 0.2)
+                }
+
+                actionSection
+                    .animateOnAppear(delay: 0.2)
+
+                if let err = actionError {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 20)
+                }
+
+                Spacer(minLength: 40)
+            }
+            .padding(.top, 10)
+        }
+        .background {
+            RadialGradient(
+                colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
+                center: .top, startRadius: 10, endRadius: 1000
+            )
+            .ignoresSafeArea()
+        }
+        .navigationTitle(currentTest.testName)
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showUploadResults) {
+            LabResultUploadView(labTest: currentTest)
+                .environmentObject(dataStore)
+                .environmentObject(auth)
+        }
+        .sheet(isPresented: $showHomeCollectionSheet) {
+            HomeCollectionManagementSheet(labTest: $currentTest)
+                .environmentObject(dataStore)
+                .environmentObject(auth)
+        }
+        .confirmationDialog("Cancel this test?", isPresented: $showCancelConfirm, titleVisibility: .visible) {
+            Button("Cancel Test", role: .destructive) { Task { await cancelTest() } }
+        } message: {
+            Text("This will mark the test as cancelled. The patient will need to rebook.")
+        }
+        .onReceive(dataStore.$labTests) { updated in
+            if let fresh = updated.first(where: { $0.id == currentTest.id }) {
+                currentTest = fresh
+            }
+        }
+    }
+
+    // MARK: Emergency Banner
+
+    private var emergencyBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.white)
+            Text("EMERGENCY — Prioritise immediately")
+                .font(.subheadline.bold())
+                .foregroundStyle(.white)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.red.gradient))
+    }
+
+    // MARK: Patient Header
+
+    private var patientHeader: some View {
+        HStack(spacing: 14) {
+            ProfileAvatarView(initials: patient?.initials ?? "?", size: 48, color: .teal)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(patient?.fullName ?? "Unknown Patient")
+                    .font(.headline)
+                if let p = patient {
+                    HStack(spacing: 8) {
+                        Text("\(p.age) yrs")
+                        if !p.gender.isEmpty && p.gender.lowercased() != "unknown" {
+                            Text("·")
+                            Text(p.gender.capitalized)
+                        }
+                        if let bt = p.bloodType {
+                            Text("·")
+                            Text(bt).foregroundStyle(.red)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 4) {
+                statusBadge
+                if currentTest.urgency != .normal {
+                    Text(currentTest.urgency.displayName)
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .foregroundStyle(currentTest.urgency.color)
+                        .background(Capsule().fill(currentTest.urgency.color.opacity(0.15)))
+                }
+            }
+        }
+        .padding(14)
+        .glassCard()
+        .padding(.horizontal, 20)
+    }
+
+    private var statusBadge: some View {
+        let (label, color): (String, Color) = {
+            switch currentTest.status {
+            case .pending:    return ("Pending", .orange)
+            case .processing: return ("In Progress", .teal)
+            case .completed:  return ("Completed", .green)
+            case .cancelled:  return ("Cancelled", .red)
+            default:          return ("Unknown", .secondary)
+            }
+        }()
+        return Text(label)
+            .font(.caption2.bold())
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .foregroundStyle(color)
+            .background(Capsule().fill(color.opacity(0.15)))
+    }
+
+    // MARK: Test Details
+
+    private var testDetailsCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionHeader(title: "Test Details", icon: "testtube.2")
+                .padding(.horizontal, 20)
+
+            VStack(spacing: 0) {
+                detailRow(icon: "stethoscope",  label: "Ordered by",
+                          value: doctor.map { "Dr. \($0.name)" } ?? "—")
+                Divider().padding(.leading, 52)
+                detailRow(icon: "calendar",     label: "Scheduled",
+                          value: currentTest.scheduledDate.mediumDateString)
+                if let slot = currentTest.timeSlot {
+                    Divider().padding(.leading, 52)
+                    detailRow(icon: "clock",    label: "Time", value: slot)
+                }
+                Divider().padding(.leading, 52)
+                detailRow(
+                    icon: currentTest.collectionType == .home ? "house.fill" : "building.2.fill",
+                    label: "Collection",
+                    value: currentTest.collectionType == .home ? "Home Pickup" : "At Lab"
+                )
+                if let addr = currentTest.homeAddress, !addr.isEmpty {
+                    Divider().padding(.leading, 52)
+                    detailRow(icon: "location.fill", label: "Address", value: addr)
+                }
+                Divider().padding(.leading, 52)
+                // Send to doctor — badge instead of plain text
+                HStack(spacing: 12) {
+                    Image(systemName: "paperplane.fill")
+                        .foregroundStyle(accentColor.gradient)
+                        .frame(width: 28)
+                    Text("Send to Dr.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    if currentTest.sendToDoctor {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark.circle.fill").font(.caption)
+                            Text("Consented")
+                        }
+                        .font(.caption.bold())
+                        .foregroundStyle(.teal)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Capsule().fill(Color.teal.opacity(0.12)))
+                    } else {
+                        Text("No").font(.subheadline.bold()).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .glassCard()
+            .padding(.horizontal, 20)
+        }
+    }
+
+    @ViewBuilder
+    private func detailRow(icon: String, label: String, value: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .foregroundStyle(accentColor.gradient)
+                .frame(width: 28)
+            Text(label).font(.subheadline).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).font(.subheadline.bold()).multilineTextAlignment(.trailing)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    // MARK: Home Collection Card
+
+    private var homeCollectionCard: some View {
+        let steps = HomeCollectionStatus.allCases
+        let currentIdx = currentTest.homeCollectionStatus.map { steps.firstIndex(of: $0) ?? 0 } ?? -1
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                SectionHeader(title: "Home Collection", icon: "house.fill")
+                Spacer()
+                Button {
+                    showHomeCollectionSheet = true
+                } label: {
+                    Text("Manage")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .foregroundStyle(.white)
+                        .background(Capsule().fill(Color.orange))
+                }
+            }
+            .padding(.horizontal, 20)
+
+            // 6-step timeline
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { idx, step in
+                    let isDone    = idx < currentIdx
+                    let isCurrent = idx == currentIdx
+                    let color: Color = isCurrent ? .orange : isDone ? .teal : .secondary.opacity(0.4)
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(spacing: 0) {
+                            ZStack {
+                                Circle()
+                                    .fill(isCurrent ? Color.orange : isDone ? Color.teal : Color.secondary.opacity(0.15))
+                                    .frame(width: 28, height: 28)
+                                Image(systemName: isDone ? "checkmark" : step.icon)
+                                    .font(.caption.bold())
+                                    .foregroundStyle(isDone || isCurrent ? .white : color)
+                            }
+                            if idx < steps.count - 1 {
+                                Rectangle()
+                                    .fill(isDone ? Color.teal.opacity(0.5) : Color.secondary.opacity(0.15))
+                                    .frame(width: 2, height: 28)
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(step.displayName)
+                                .font(.subheadline)
+                                .fontWeight(isCurrent ? .semibold : .regular)
+                                .foregroundStyle(isCurrent ? .primary : isDone ? .secondary : .tertiary)
+                            if isCurrent {
+                                Text("Current status")
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                        .padding(.top, 5)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+            .padding(.vertical, 12)
+            .glassCard()
+            .padding(.horizontal, 20)
+
+            // Address if present
+            if let addr = currentTest.homeAddress, !addr.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "location.fill").foregroundStyle(.orange)
+                    Text(addr).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Link(destination: URL(string: "maps://?q=\(addr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")")!) {
+                        Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
+                            .font(.caption)
+                            .foregroundStyle(.teal)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+        }
+    }
+
+    // MARK: Processing Card
+
+    private var processingCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Processing", icon: "person.badge.clock.fill")
+                .padding(.horizontal, 20)
+
+            VStack(alignment: .leading, spacing: 0) {
+                timelineStep(
+                    icon: "checkmark.circle.fill",
+                    color: .teal,
+                    title: "Sample received",
+                    subtitle: currentTest.acceptedAt.map { "Started \($0.relativeDateString)" },
+                    isLast: true
+                )
+            }
+            .padding(.vertical, 12)
+            .padding(.horizontal, 16)
+            .glassCard()
+            .padding(.horizontal, 20)
+        }
+    }
+
+    private func timelineStep(icon: String, color: Color, title: String, subtitle: String?, isLast: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(spacing: 0) {
+                Image(systemName: icon)
+                    .font(.title3)
+                    .foregroundStyle(color.gradient)
+                if !isLast {
+                    Rectangle()
+                        .fill(color.opacity(0.3))
+                        .frame(width: 2)
+                        .padding(.top, 4)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.bold())
+                if let sub = subtitle {
+                    Text(sub).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+        }
+    }
+
+    // MARK: Actions
+
+    @ViewBuilder
+    private var actionSection: some View {
+        VStack(spacing: 12) {
+            switch currentTest.status {
+            case .pending:
+                Button {
+                    Task { await acceptTest() }
+                } label: {
+                    HStack {
+                        if isAccepting { ProgressView().tint(.white) }
+                        else { Image(systemName: "checkmark.circle.fill") }
+                        Text(isAccepting ? "Marking…" : "Sample Collected — Start Processing")
+                            .font(.headline.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .controlSize(.large)
+                .buttonStyle(.glassProminent)
+                .tint(Color.teal.gradient)
+                .disabled(isAccepting || isCancelling)
+
+                Button(role: .destructive) {
+                    showCancelConfirm = true
+                } label: {
+                    HStack {
+                        Image(systemName: "xmark.circle")
+                        Text("Cannot Collect — Cancel")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .controlSize(.large)
+                .buttonStyle(.glassProminent)
+                .tint(Color.red.opacity(0.8).gradient)
+                .disabled(isAccepting || isCancelling)
+
+            case .processing:
+                Button {
+                    showUploadResults = true
+                } label: {
+                    HStack {
+                        Image(systemName: "arrow.up.doc.fill")
+                        Text("Upload Results")
+                            .font(.headline.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .controlSize(.large)
+                .buttonStyle(.glassProminent)
+                .tint(Color.teal.gradient)
+
+            case .completed:
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
+                    Text("Results uploaded successfully")
+                        .font(.subheadline.bold()).foregroundStyle(.green)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(16)
+                .glassCard()
+
+            case .cancelled:
+                HStack(spacing: 8) {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                    Text("Test was cancelled")
+                        .font(.subheadline.bold()).foregroundStyle(.red)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(16)
+                .glassCard()
+
+            default:
+                EmptyView()
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+
+    // MARK: Actions Logic
+
+    private func acceptTest() async {
+        guard let token = auth.currentAccessToken else { return }
+        isAccepting = true
+        actionError = nil
+        let acceptedAt = Date()
+        do {
+            try await LabResultService.shared.updateLabTestStatus(
+                labTestId: currentTest.id,
+                status: .processing,
+                accessToken: token,
+                acceptedByLabStaffId: auth.currentUserId,
+                acceptedAt: acceptedAt
+            )
+            await MainActor.run {
+                withAnimation(.spring(response: 0.3)) {
+                    currentTest.status = .processing
+                    currentTest.acceptedByLabStaffId = auth.currentUserId
+                    currentTest.acceptedAt = acceptedAt
+                    if let idx = dataStore.labTests.firstIndex(where: { $0.id == currentTest.id }) {
+                        dataStore.labTests[idx] = currentTest
+                    }
+                }
+            }
+            HapticService.success()
+        } catch {
+            actionError = error.localizedDescription
+            HapticService.error()
+        }
+        isAccepting = false
+    }
+
+    private func cancelTest() async {
+        guard let token = auth.currentAccessToken else { return }
+        isCancelling = true
+        actionError = nil
+        do {
+            try await LabResultService.shared.updateLabTestStatus(
+                labTestId: currentTest.id,
+                status: .cancelled,
+                accessToken: token
+            )
+            await MainActor.run {
+                withAnimation(.spring(response: 0.3)) {
+                    currentTest.status = .cancelled
+                    if let idx = dataStore.labTests.firstIndex(where: { $0.id == currentTest.id }) {
+                        dataStore.labTests[idx] = currentTest
+                    }
+                }
+            }
+            HapticService.success()
+        } catch {
+            actionError = error.localizedDescription
+            HapticService.error()
+        }
+        isCancelling = false
+    }
+}
+
+// MARK: - History View
+
+struct LabHistoryView: View {
+    @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
+
+    @Binding var showProfile: Bool
+    @State private var searchText = ""
+    @State private var selectedFilter: HistoryFilter = .all
+    @State private var isLoading = false
+    @State private var loadError: String?
+
+    enum HistoryFilter: String, CaseIterable {
+        case all = "All"
+        case completed = "Completed"
+        case cancelled = "Cancelled"
+    }
+
+    private let accentColor: Color = .teal
+
+    private var historyTests: [HMSLabTest] {
+        var base = dataStore.labTests
+            .filter { $0.status == .completed || $0.status == .cancelled }
+            .sorted { $0.updatedAt > $1.updatedAt }
+
+        switch selectedFilter {
+        case .all:       break
+        case .completed: base = base.filter { $0.status == .completed }
+        case .cancelled: base = base.filter { $0.status == .cancelled }
+        }
+
+        if !searchText.isEmpty {
+            let query = searchText.lowercased()
+            base = base.filter { test in
+                let patientName = dataStore.patient(for: test.patientId)?.fullName ?? ""
+                return test.testName.lowercased().contains(query)
+                    || patientName.lowercased().contains(query)
+            }
+        }
+
+        return base
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    if let loadError {
+                        Text(loadError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
                             .padding(.horizontal, 20)
                     }
+
+                    // Summary bar
+                    HStack {
+                        Text("\(historyTests.count) test\(historyTests.count == 1 ? "" : "s")")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if isLoading {
+                            ProgressView().scaleEffect(0.8)
+                        }
+                    }
+                    .padding(.horizontal, 20)
                     .animateOnAppear(delay: 0)
 
-                    if pendingRequests.isEmpty {
+                    if historyTests.isEmpty {
                         EmptyStateView(
-                            icon: "list.clipboard.fill",
-                            title: "No Pending Requests",
-                            message: "Incoming lab test requests will appear here when they are assigned to the laboratory."
+                            icon: "clock.arrow.circlepath",
+                            title: "No Tests Found",
+                            message: searchText.isEmpty
+                                ? "Completed and cancelled tests will appear here."
+                                : "No tests match \"\(searchText)\"."
                         )
                         .padding(.top, 30)
+                        .animateOnAppear(delay: 0.05)
                     } else {
-                        LazyVStack(spacing: 12) {
-                            ForEach(Array(pendingRequests.enumerated()), id: \.element.id) { index, request in
-                                pendingRequestCard(request)
-                                    .animateOnAppear(delay: 0.05 + Double(index) * 0.05)
+                        LazyVStack(spacing: 10) {
+                            ForEach(Array(historyTests.enumerated()), id: \.element.id) { index, test in
+                                LabHistoryCard(labTest: test, dataStore: dataStore)
+                                    .animateOnAppear(delay: Double(index) * 0.03)
                             }
                         }
                         .padding(.horizontal, 20)
@@ -217,292 +1167,269 @@ struct LabOrdersView: View {
             .background {
                 RadialGradient(
                     colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
-                    center: .top,
-                    startRadius: 10,
-                    endRadius: 1000
+                    center: .top, startRadius: 10, endRadius: 1000
                 )
                 .ignoresSafeArea()
             }
-            .navigationTitle("Incoming Requests")
-            .sheet(item: $selectedRequest) { request in
-                LabRequestDetailSheet(
-                    request: request,
-                    isAccepting: acceptingRequestId == request.id,
-                    isCancelling: cancellingRequestId == request.id,
-                    onAccept: { accept(request) },
-                    onCancel: { cancel(request) }
-                )
-            }
-            .alert("Unable to update request", isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("OK") { errorMessage = nil }
-            } message: {
-                Text(errorMessage ?? "")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func pendingRequestCard(_ request: LabTestRequestDetail) -> some View {
-        Button {
-            selectedRequest = request
-        } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    Circle()
-                        .fill(request.urgency.color.opacity(0.15))
-                        .frame(width: 44, height: 44)
-                    Image(systemName: "testtube.2")
-                        .font(.body)
-                        .foregroundStyle(request.urgency.color.gradient)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(request.labTest.testName)
-                        .font(.headline)
-                    Text("Patient: \(request.patientName)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(request.labTest.createdAt.mediumDateString)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: 4) {
-                    urgencyBadge(request.urgency)
-                    Text("Pending")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(14)
-        }
-        .glassCard()
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel({
-            "\(request.labTest.testName), patient: \(request.patientName), urgency: \(request.urgency.displayName)"
-        }())
-    }
-
-    @ViewBuilder
-    private func urgencyBadge(_ urgency: LabTestUrgency) -> some View {
-        Text(urgency.displayName)
-            .font(.caption2.bold())
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .foregroundStyle(urgency.color)
-            .background(Capsule().fill(urgency.color.opacity(0.15)))
-    }
-
-    private func accept(_ request: LabTestRequestDetail) {
-        guard acceptingRequestId == nil, cancellingRequestId == nil else { return }
-        acceptingRequestId = request.id
-
-        Task {
-            guard let token = auth.currentAccessToken else {
-                await MainActor.run {
-                    acceptingRequestId = nil
-                    errorMessage = "Your session expired. Please sign in again and retry."
-                }
-                return
-            }
-
-            do {
-                let acceptedAt = Date()
-                try await LabResultService.shared.updateLabTestStatus(
-                    labTestId: request.id,
-                    status: .processing,
-                    accessToken: token,
-                    acceptedByLabStaffId: auth.currentUserId,
-                    acceptedAt: acceptedAt
-                )
-
-                await MainActor.run {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                        if let idx = dataStore.labTests.firstIndex(where: { $0.id == request.id }) {
-                            dataStore.labTests[idx].status = .processing
-                            dataStore.labTests[idx].acceptedByLabStaffId = auth.currentUserId
-                            dataStore.labTests[idx].acceptedAt = acceptedAt
-                            dataStore.labTests[idx].updatedAt = Date()
+            .navigationTitle("History")
+            .searchable(text: $searchText, prompt: "Search by test or patient name")
+            .toolbar {
+                ProfileToolbarButton(showProfile: $showProfile)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Filter", selection: $selectedFilter) {
+                            ForEach(HistoryFilter.allCases, id: \.self) { f in
+                                Text(f.rawValue).tag(f)
+                            }
                         }
-                        selectedRequest = nil
+                    } label: {
+                        Image(systemName: selectedFilter == .all
+                              ? "line.3.horizontal.decrease.circle"
+                              : "line.3.horizontal.decrease.circle.fill")
+                        .foregroundStyle(selectedFilter == .all ? Color.secondary : accentColor)
                     }
-                    acceptingRequestId = nil
-                }
-            } catch {
-                await MainActor.run {
-                    acceptingRequestId = nil
-                    errorMessage = error.localizedDescription
                 }
             }
+            .refreshable { await loadHistory() }
+            .task { await loadHistory() }
         }
     }
 
-    private func cancel(_ request: LabTestRequestDetail) {
-        guard acceptingRequestId == nil, cancellingRequestId == nil else { return }
-        cancellingRequestId = request.id
-
-        Task {
-            guard let token = auth.currentAccessToken else {
-                await MainActor.run {
-                    cancellingRequestId = nil
-                    errorMessage = "Your session expired. Please sign in again and retry."
-                }
-                return
-            }
-
-            do {
-                try await LabResultService.shared.updateLabTestStatus(
-                    labTestId: request.id,
-                    status: .cancelled,
-                    accessToken: token
-                )
-
-                await MainActor.run {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                        if let idx = dataStore.labTests.firstIndex(where: { $0.id == request.id }) {
-                            dataStore.labTests[idx].status = .cancelled
-                            dataStore.labTests[idx].updatedAt = Date()
-                        }
-                        selectedRequest = nil
-                    }
-                    cancellingRequestId = nil
-                }
-            } catch {
-                await MainActor.run {
-                    cancellingRequestId = nil
-                    errorMessage = error.localizedDescription
-                }
-            }
+    @MainActor
+    private func loadHistory() async {
+        guard let token = auth.currentAccessToken else { return }
+        isLoading = true
+        loadError = nil
+        do {
+            try await dataStore.refreshLabStaffData(accessToken: token)
+        } catch {
+            loadError = "Could not load history."
         }
+        isLoading = false
     }
 }
 
-private struct LabRequestDetailSheet: View {
-    let request: LabTestRequestDetail
-    let isAccepting: Bool
-    let isCancelling: Bool
-    let onAccept: () -> Void
-    let onCancel: () -> Void
+// MARK: - Lab History Card (Read-Only)
 
+private struct LabHistoryCard: View {
+    let labTest: HMSLabTest
+    let dataStore: HMSDataStore
+
+    private var patient: HMSPatient? { dataStore.patient(for: labTest.patientId) }
+
+    private var statusColor: Color {
+        labTest.status == .completed ? .green : .red
+    }
+
+    private var statusText: String {
+        labTest.status == .completed ? "Completed" : "Cancelled"
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ProfileAvatarView(
+                initials: patient?.initials ?? "?",
+                size: 44,
+                color: statusColor
+            )
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(labTest.testName)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(statusText)
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .foregroundStyle(statusColor)
+                        .background(Capsule().fill(statusColor.opacity(0.15)))
+                }
+
+                Text(patient?.fullName ?? "Unknown Patient")
+                    .font(.subheadline)
+                    .foregroundStyle(.primary.opacity(0.85))
+
+                HStack(spacing: 10) {
+                    Label(labTest.updatedAt.mediumDateString, systemImage: "calendar")
+                    if labTest.collectionType == .home {
+                        Label("Home", systemImage: "house.fill")
+                    } else {
+                        Label("Lab Visit", systemImage: "building.2.fill")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .glassCard()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(labTest.testName), \(patient?.fullName ?? "Unknown"), \(statusText)")
+    }
+}
+
+// MARK: - Home Collection Management Sheet
+
+struct HomeCollectionManagementSheet: View {
+    @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
     @Environment(\.dismiss) private var dismiss
+
+    @Binding var labTest: HMSLabTest
+    @State private var isUpdating = false
+    @State private var errorMessage: String?
+
+    private let steps = HomeCollectionStatus.allCases
+    private let accentColor: Color = .orange
+
+    private var currentIdx: Int {
+        labTest.homeCollectionStatus.map { steps.firstIndex(of: $0) ?? 0 } ?? 0
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(request.labTest.testName)
-                                    .font(.title3.bold())
-                                Text("Pending laboratory request")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
+                VStack(spacing: 20) {
+                    // Timeline
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(steps.enumerated()), id: \.offset) { idx, step in
+                            let isDone    = idx < currentIdx
+                            let isCurrent = idx == currentIdx
+                            let color: Color = isCurrent ? .orange : isDone ? .teal : .secondary.opacity(0.35)
+
+                            HStack(alignment: .top, spacing: 14) {
+                                VStack(spacing: 0) {
+                                    ZStack {
+                                        Circle()
+                                            .fill(isCurrent ? Color.orange : isDone ? Color.teal : Color.secondary.opacity(0.12))
+                                            .frame(width: 36, height: 36)
+                                        Image(systemName: isDone ? "checkmark" : step.icon)
+                                            .font(.subheadline.bold())
+                                            .foregroundStyle(isDone || isCurrent ? .white : color)
+                                    }
+                                    if idx < steps.count - 1 {
+                                        Rectangle()
+                                            .fill(isDone ? Color.teal.opacity(0.4) : Color.secondary.opacity(0.12))
+                                            .frame(width: 2, height: 36)
+                                    }
+                                }
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(step.displayName)
+                                        .font(.subheadline)
+                                        .fontWeight(isCurrent ? .semibold : .regular)
+                                        .foregroundStyle(isCurrent ? .primary : isDone ? .secondary : .tertiary)
+                                    if isCurrent {
+                                        Text("Current status")
+                                            .font(.caption2).foregroundStyle(.orange)
+                                    }
+                                }
+                                .padding(.top, 8)
+                                Spacer()
                             }
-
-                            Spacer()
-
-                            Text(request.urgency.displayName)
-                                .font(.caption.bold())
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .foregroundStyle(request.urgency.color)
-                                .background(Capsule().fill(request.urgency.color.opacity(0.15)))
+                            .padding(.horizontal, 20)
                         }
                     }
-                    .padding(18)
+                    .padding(.vertical, 12)
                     .glassCard()
+                    .padding(.horizontal, 20)
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "Request Details", icon: "list.clipboard.fill")
-
-                        detailRow(label: "Patient", value: request.patientName)
-                        detailRow(label: "Test Type", value: request.labTest.testName)
-                        detailRow(label: "Urgency", value: request.urgency.displayName)
-                        detailRow(label: "Ordered By", value: request.prescribingDoctorName)
-                        detailRow(label: "Requested On", value: request.labTest.createdAt.formatted(date: .abbreviated, time: .shortened))
-                        detailRow(label: "Status", value: request.status.rawValue.capitalized)
-                    }
-                    .padding(18)
-                    .glassCard()
-
-                    Button(action: onAccept) {
-                        HStack {
-                            if isAccepting {
-                                ProgressView()
-                                    .tint(.white)
-                            } else {
-                                Image(systemName: "checkmark.circle.fill")
+                    // Advance status button
+                    if let nextStatus = labTest.homeCollectionStatus?.next {
+                        Button {
+                            Task { await advanceStatus(to: nextStatus) }
+                        } label: {
+                            HStack {
+                                if isUpdating {
+                                    ProgressView().tint(.white)
+                                } else {
+                                    Image(systemName: nextStatus.icon)
+                                }
+                                Text(isUpdating ? "Updating…" : nextStatus.actionLabel)
+                                    .font(.headline.weight(.semibold))
                             }
-                            Text(isAccepting ? "Accepting..." : "Accept Request")
-                                .fontWeight(.semibold)
+                            .frame(maxWidth: .infinity)
+                        }
+                        .controlSize(.large)
+                        .buttonStyle(.glassProminent)
+                        .tint(Color.orange.gradient)
+                        .disabled(isUpdating)
+                        .padding(.horizontal, 20)
+                    } else if labTest.homeCollectionStatus == .deliveredToLab {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.seal.fill").foregroundStyle(.teal)
+                            Text("Sample delivered to lab — processing can begin")
+                                .font(.subheadline.bold()).foregroundStyle(.teal)
                         }
                         .frame(maxWidth: .infinity)
+                        .padding(16)
+                        .glassCard()
+                        .padding(.horizontal, 20)
                     }
-                    .controlSize(.large)
-                    .buttonStyle(.glassProminent)
-                    .tint(Color.purple.gradient)
-                    .disabled(isAccepting || isCancelling)
 
-                    Button(action: onCancel) {
-                        HStack {
-                            if isCancelling {
-                                ProgressView()
-                                    .tint(.white)
-                            } else {
-                                Image(systemName: "xmark.circle.fill")
-                            }
-                            Text(isCancelling ? "Cancelling..." : "Cancel Request")
-                                .fontWeight(.semibold)
-                        }
-                        .frame(maxWidth: .infinity)
+                    if let err = errorMessage {
+                        Text(err).font(.caption).foregroundStyle(.red).padding(.horizontal, 20)
                     }
-                    .controlSize(.large)
-                    .buttonStyle(.glassProminent)
-                    .tint(Color.red.gradient)
-                    .disabled(isAccepting || isCancelling)
+
+                    Spacer(minLength: 40)
                 }
-                .padding(20)
+                .padding(.top, 12)
             }
-            .navigationTitle("Request")
+            .background {
+                RadialGradient(
+                    colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
+                    center: .top, startRadius: 10, endRadius: 800
+                )
+                .ignoresSafeArea()
+            }
+            .navigationTitle("Home Collection")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private func detailRow(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.body.weight(.medium))
-                .foregroundStyle(.primary)
+    private func advanceStatus(to newStatus: HomeCollectionStatus) async {
+        guard let token = auth.currentAccessToken else { return }
+        isUpdating = true
+        errorMessage = nil
+        do {
+            try await LabResultService.shared.updateHomeCollectionStatus(
+                labTestId: labTest.id,
+                status: newStatus,
+                accessToken: token
+            )
+            await MainActor.run {
+                withAnimation(.spring(response: 0.4)) {
+                    labTest.homeCollectionStatus = newStatus
+                    if newStatus == .deliveredToLab {
+                        labTest.status = .processing
+                    }
+                    if let idx = dataStore.labTests.firstIndex(where: { $0.id == labTest.id }) {
+                        dataStore.labTests[idx] = labTest
+                    }
+                }
+            }
+            HapticService.success()
+        } catch {
+            errorMessage = error.localizedDescription
+            HapticService.error()
         }
+        isUpdating = false
     }
 }
 
-// MARK: - Lab Settings View
+// MARK: - Profile View
 
-struct LabSettingsView: View {
+struct LabProfileView: View {
     @EnvironmentObject var auth: AuthService
+    @Environment(\.dismiss) private var dismiss
     @State private var showSignOutConfirmation = false
-    private let accentColor: Color = .purple
+    private let accentColor: Color = .teal
 
     var body: some View {
         NavigationStack {
@@ -514,11 +1441,10 @@ struct LabSettingsView: View {
                             size: 80,
                             color: accentColor
                         )
-                        Text(auth.currentUserName)
-                            .font(.title2.bold())
-                        Text("Lab Technician")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                        VStack(spacing: 4) {
+                            Text(auth.currentUserName).font(.title2.bold())
+                            Text("Lab Technician").font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 20)
@@ -526,10 +1452,10 @@ struct LabSettingsView: View {
                     .animateOnAppear(delay: 0)
 
                     VStack(alignment: .leading, spacing: 4) {
-                        SectionHeader(title: "Lab Settings", icon: "testtube.2")
+                        SectionHeader(title: "Settings", icon: "gearshape.fill")
                             .padding(.horizontal, 20)
                         VStack(spacing: 0) {
-                            SettingsRow(icon: "person.text.rectangle", title: "Profile", color: .purple)
+                            SettingsRow(icon: "person.text.rectangle", title: "Profile", color: .teal)
                             Divider().padding(.leading, 52)
                             SettingsRow(icon: "bell.badge.fill", title: "Notifications", color: .orange)
                             Divider().padding(.leading, 52)
@@ -560,24 +1486,42 @@ struct LabSettingsView: View {
                         .foregroundStyle(.tertiary)
                         .padding(.bottom, 40)
                 }
-                .padding(.top, 10)
             }
             .background {
                 RadialGradient(
                     colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
-                    center: .top,
-                    startRadius: 10,
-                    endRadius: 1000
+                    center: .top, startRadius: 10, endRadius: 1000
                 )
                 .ignoresSafeArea()
             }
-            .navigationTitle("Settings")
+            .navigationTitle("Profile")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
             .confirmationDialog("Sign out?", isPresented: $showSignOutConfirmation, titleVisibility: .visible) {
                 Button("Sign Out", role: .destructive) { auth.triggerSignOut() }
             }
         }
     }
 }
+
+
+// MARK: - Date Extension
+
+private extension Date {
+    var timeAgoShort: String {
+        let seconds = Int(Date().timeIntervalSince(self))
+        if seconds < 60 { return "just now" }
+        let mins = seconds / 60
+        if mins < 60 { return "\(mins)m ago" }
+        return "\(mins / 60)h ago"
+    }
+}
+
+// MARK: - Preview
 
 #Preview {
     LabContentView()

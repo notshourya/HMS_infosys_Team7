@@ -470,7 +470,7 @@ struct DoctorPatientRecordsView: View {
         case .processing: "gearshape.2.fill"
         case .completed: "checkmark.circle.fill"
         case .cancelled: "xmark.circle.fill"
-        case .deleted: "trash.fill"
+        default: "questionmark.circle"
         }
     }
 
@@ -480,7 +480,7 @@ struct DoctorPatientRecordsView: View {
         case .processing: .purple
         case .completed: .green
         case .cancelled: .red
-        case .deleted: .gray
+        default: .gray
         }
     }
 }

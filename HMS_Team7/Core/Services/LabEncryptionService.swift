@@ -12,6 +12,26 @@ import Foundation
 
 enum LabPanelLibrary {
 
+    /// Returns true when the test name matches an imaging/radiology modality.
+    /// These tests don't produce numeric parameters — they need a findings + PDF flow instead.
+    static func isImaging(_ testName: String) -> Bool {
+        let name = testName.lowercased()
+        let keywords = [
+            "x-ray", "xray", "x ray", "radiograph",
+            "mri", "magnetic resonance",
+            "ct scan", "ct-scan", "computed tomography",
+            "ultrasound", "usg", "sonography", "doppler",
+            "ecg", "ekg", "electrocardiogram",
+            "echo", "echocardiogram",
+            "pet scan", "nuclear",
+            "mammogram", "mammography",
+            "dexa", "bone density",
+            "endoscopy", "colonoscopy",
+            "biopsy",
+        ]
+        return keywords.contains { name.contains($0) }
+    }
+
     /// Returns a pre-filled LabReportTemplate matching the given test name (fuzzy match).
     /// Falls back to a generic single-section template if no match.
     static func template(for testName: String) -> LabReportTemplate {

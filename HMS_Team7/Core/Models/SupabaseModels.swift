@@ -349,6 +349,7 @@ struct PrescriptionLabTest: Codable, Identifiable, Sendable {
     var prescriptionId: UUID
     var testName: String
     var instructions: String?
+    var urgency: LabTestUrgency
     var createdAt: Date
 
     enum CodingKeys: String, CodingKey {
@@ -356,13 +357,16 @@ struct PrescriptionLabTest: Codable, Identifiable, Sendable {
         case prescriptionId = "prescription_id"
         case testName       = "test_name"
         case instructions
+        case urgency
         case createdAt      = "created_at"
     }
 
     init(id: UUID = UUID(), prescriptionId: UUID, testName: String,
-         instructions: String? = nil, createdAt: Date = Date()) {
+         instructions: String? = nil, urgency: LabTestUrgency = .normal,
+         createdAt: Date = Date()) {
         self.id = id; self.prescriptionId = prescriptionId
-        self.testName = testName; self.instructions = instructions; self.createdAt = createdAt
+        self.testName = testName; self.instructions = instructions
+        self.urgency = urgency; self.createdAt = createdAt
     }
 }
 
@@ -400,6 +404,14 @@ struct HMSLabTest: Codable, Identifiable, Sendable {
     var urgency: LabTestUrgency
     var acceptedByLabStaffId: UUID?
     var acceptedAt: Date?
+    // Home collection workflow
+    var homeCollectionStatus: HomeCollectionStatus?
+    var collectorId: UUID?
+    var collectorAssignedAt: Date?
+    var enRouteAt: Date?
+    var arrivedAt: Date?
+    var sampleCollectedAt: Date?
+    var deliveredToLabAt: Date?
     var createdAt: Date
     var updatedAt: Date
 
@@ -421,34 +433,48 @@ struct HMSLabTest: Codable, Identifiable, Sendable {
         case urgency
         case acceptedByLabStaffId = "accepted_by_lab_staff_id"
         case acceptedAt           = "accepted_at"
+        case homeCollectionStatus = "home_collection_status"
+        case collectorId          = "collector_id"
+        case collectorAssignedAt  = "collector_assigned_at"
+        case enRouteAt            = "en_route_at"
+        case arrivedAt            = "arrived_at"
+        case sampleCollectedAt    = "sample_collected_at"
+        case deliveredToLabAt     = "delivered_to_lab_at"
         case createdAt            = "created_at"
         case updatedAt            = "updated_at"
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id                  = try c.decode(UUID.self, forKey: .id)
-        patientId           = try c.decode(UUID.self, forKey: .patientId)
-        prescriptionId      = try c.decodeIfPresent(UUID.self, forKey: .prescriptionId) ?? UUID()
-        prescriptionItemId  = try c.decodeIfPresent(UUID.self, forKey: .prescriptionItemId)
-        prescribingDoctorId = try c.decodeIfPresent(UUID.self, forKey: .prescribingDoctorId) ?? UUID()
-        testName            = try c.decode(String.self, forKey: .testName)
-        let rawType         = try c.decodeIfPresent(String.self, forKey: .collectionType) ?? CollectionType.lab.rawValue
-        collectionType      = CollectionType(rawValue: rawType) ?? .lab
-        let createdAtValue  = try c.decode(Date.self, forKey: .createdAt)
-        scheduledDate       = try c.decodeIfPresent(Date.self, forKey: .scheduledDate) ?? createdAtValue
-        timeSlot            = try c.decodeIfPresent(String.self, forKey: .timeSlot)
-        homeAddress         = try c.decodeIfPresent(String.self, forKey: .homeAddress)
-        sendToDoctor        = try c.decodeIfPresent(Bool.self, forKey: .sendToDoctor) ?? false
-        estimatedTurnaround = try c.decodeIfPresent(String.self, forKey: .estimatedTurnaround)
-        status              = try c.decodeIfPresent(LabTestStatus.self, forKey: .status) ?? .pending
-        let rawPayment      = try c.decodeIfPresent(String.self, forKey: .paymentStatus) ?? PaymentStatus.pending.rawValue
-        paymentStatus       = PaymentStatus(rawValue: rawPayment) ?? .pending
-        urgency             = try c.decodeIfPresent(LabTestUrgency.self, forKey: .urgency) ?? .normal
+        id                   = try c.decode(UUID.self, forKey: .id)
+        patientId            = try c.decode(UUID.self, forKey: .patientId)
+        prescriptionId       = try c.decodeIfPresent(UUID.self, forKey: .prescriptionId) ?? UUID()
+        prescriptionItemId   = try c.decodeIfPresent(UUID.self, forKey: .prescriptionItemId)
+        prescribingDoctorId  = try c.decodeIfPresent(UUID.self, forKey: .prescribingDoctorId) ?? UUID()
+        testName             = try c.decode(String.self, forKey: .testName)
+        let rawType          = try c.decodeIfPresent(String.self, forKey: .collectionType) ?? CollectionType.lab.rawValue
+        collectionType       = CollectionType(rawValue: rawType) ?? .lab
+        let createdAtValue   = try c.decode(Date.self, forKey: .createdAt)
+        scheduledDate        = try c.decodeIfPresent(Date.self, forKey: .scheduledDate) ?? createdAtValue
+        timeSlot             = try c.decodeIfPresent(String.self, forKey: .timeSlot)
+        homeAddress          = try c.decodeIfPresent(String.self, forKey: .homeAddress)
+        sendToDoctor         = try c.decodeIfPresent(Bool.self, forKey: .sendToDoctor) ?? false
+        estimatedTurnaround  = try c.decodeIfPresent(String.self, forKey: .estimatedTurnaround)
+        status               = try c.decodeIfPresent(LabTestStatus.self, forKey: .status) ?? .pending
+        let rawPayment       = try c.decodeIfPresent(String.self, forKey: .paymentStatus) ?? PaymentStatus.pending.rawValue
+        paymentStatus        = PaymentStatus(rawValue: rawPayment) ?? .pending
+        urgency              = try c.decodeIfPresent(LabTestUrgency.self, forKey: .urgency) ?? .normal
         acceptedByLabStaffId = try c.decodeIfPresent(UUID.self, forKey: .acceptedByLabStaffId)
-        acceptedAt          = try c.decodeIfPresent(Date.self, forKey: .acceptedAt)
-        createdAt           = createdAtValue
-        updatedAt           = try c.decode(Date.self, forKey: .updatedAt)
+        acceptedAt           = try c.decodeIfPresent(Date.self, forKey: .acceptedAt)
+        homeCollectionStatus = try c.decodeIfPresent(HomeCollectionStatus.self, forKey: .homeCollectionStatus)
+        collectorId          = try c.decodeIfPresent(UUID.self, forKey: .collectorId)
+        collectorAssignedAt  = try c.decodeIfPresent(Date.self, forKey: .collectorAssignedAt)
+        enRouteAt            = try c.decodeIfPresent(Date.self, forKey: .enRouteAt)
+        arrivedAt            = try c.decodeIfPresent(Date.self, forKey: .arrivedAt)
+        sampleCollectedAt    = try c.decodeIfPresent(Date.self, forKey: .sampleCollectedAt)
+        deliveredToLabAt     = try c.decodeIfPresent(Date.self, forKey: .deliveredToLabAt)
+        createdAt            = createdAtValue
+        updatedAt            = try c.decode(Date.self, forKey: .updatedAt)
     }
 
     init(id: UUID = UUID(), patientId: UUID, prescriptionId: UUID,
@@ -459,8 +485,12 @@ struct HMSLabTest: Codable, Identifiable, Sendable {
          estimatedTurnaround: String? = nil,
          status: LabTestStatus = .pending, paymentStatus: PaymentStatus = .pending,
          urgency: LabTestUrgency = .normal,
-         acceptedByLabStaffId: UUID? = nil,
-         acceptedAt: Date? = nil,
+         acceptedByLabStaffId: UUID? = nil, acceptedAt: Date? = nil,
+         homeCollectionStatus: HomeCollectionStatus? = nil,
+         collectorId: UUID? = nil,
+         collectorAssignedAt: Date? = nil, enRouteAt: Date? = nil,
+         arrivedAt: Date? = nil, sampleCollectedAt: Date? = nil,
+         deliveredToLabAt: Date? = nil,
          createdAt: Date = Date(), updatedAt: Date = Date()) {
         self.id = id; self.patientId = patientId
         self.prescriptionId = prescriptionId
@@ -474,6 +504,13 @@ struct HMSLabTest: Codable, Identifiable, Sendable {
         self.urgency = urgency
         self.acceptedByLabStaffId = acceptedByLabStaffId
         self.acceptedAt = acceptedAt
+        self.homeCollectionStatus = homeCollectionStatus
+        self.collectorId = collectorId
+        self.collectorAssignedAt = collectorAssignedAt
+        self.enRouteAt = enRouteAt
+        self.arrivedAt = arrivedAt
+        self.sampleCollectedAt = sampleCollectedAt
+        self.deliveredToLabAt = deliveredToLabAt
         self.createdAt = createdAt; self.updatedAt = updatedAt
     }
 }
@@ -580,7 +617,7 @@ enum LabResultFlag: String, Codable, Sendable {
 
 // MARK: - Lab Report Template (E2EE structured result)
 
-struct LabReportTemplate: Codable, Identifiable, Sendable {
+struct LabReportTemplate: Codable, Identifiable, Equatable, Sendable {
     var id: UUID = UUID()
     var panelName: String
     var labName: String?
@@ -599,13 +636,13 @@ struct LabReportTemplate: Codable, Identifiable, Sendable {
     var parameterCount: Int { allParameters.count }
 }
 
-struct LabReportSection: Codable, Identifiable, Sendable {
+struct LabReportSection: Codable, Identifiable, Equatable, Sendable {
     var id: UUID = UUID()
     var title: String
     var parameters: [LabReportParameter]
 }
 
-struct LabReportParameter: Codable, Identifiable, Sendable {
+struct LabReportParameter: Codable, Identifiable, Equatable, Sendable {
     var id: UUID = UUID()
     var name: String
     var value: LabParamValue

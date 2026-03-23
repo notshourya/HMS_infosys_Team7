@@ -23,6 +23,14 @@ struct AILabTest: Sendable {
     var instructions: String?
 }
 
+/// Extracted lab result parameter — values and units only; flags are computed locally.
+struct AILabParameter: Sendable {
+    var name: String
+    var value: String?
+    var unit: String?
+    var referenceRange: String?
+}
+
 struct AIExtractedData: Sendable {
     var diagnosis: String?
     var doctorName: String?
@@ -317,6 +325,99 @@ actor GeminiExtractionService {
             medications: medications,
             labTests: labTests
         )
+    }
+
+    // MARK: - Lab result extraction
+
+    /// Extracts numeric values, units, and reference ranges from a scanned lab report image.
+    /// Flags are NOT set by Gemini — callers apply deterministic local flagging after this call.
+    func extractLabResults(from image: UIImage, expectedParams: [String]) async throws -> [AILabParameter] {
+        let apiKey = SupabaseConfig.geminiApiKey
+        guard !apiKey.isEmpty else { throw GeminiError.notConfigured }
+
+        let model = try await resolveModel(apiKey: apiKey)
+
+        guard let imageData = compressedJPEG(image), !imageData.isEmpty else {
+            throw GeminiError.imageConversionFailed
+        }
+
+        let paramList = expectedParams.isEmpty ? "any lab parameters visible" : expectedParams.joined(separator: ", ")
+
+        let prompt = """
+        You are a medical lab report reader. Extract ONLY the measured values from this lab report image.
+        Expected parameters: \(paramList)
+
+        RULES:
+        • Extract every visible numeric result — match to expected params where possible, add unmatched ones too.
+        • value: the measured number only (e.g. "13.5", "142", "0.8") — no units, no flags.
+        • unit: the unit string exactly as printed (e.g. "g/dL", "mmol/L", "%", "×10³/µL").
+        • reference_range: the printed reference range exactly (e.g. "13.0–17.0", "70–100 mg/dL").
+        • If a field is not visible or not applicable, set it to null.
+        • Do NOT infer or guess values — only report what is printed.
+        • Do NOT include flags, interpretations, or clinical notes.
+        """
+
+        let labSchema: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "parameters": [
+                    "type": "array",
+                    "items": [
+                        "type": "object",
+                        "properties": [
+                            "name":            ["type": "string"],
+                            "value":           ["type": "string"],
+                            "unit":            ["type": "string"],
+                            "reference_range": ["type": "string"]
+                        ],
+                        "required": ["name"]
+                    ]
+                ]
+            ]
+        ]
+
+        let body: [String: Any] = [
+            "contents": [[
+                "parts": [
+                    ["inline_data": ["mime_type": "image/jpeg", "data": imageData.base64EncodedString()]],
+                    ["text": prompt]
+                ]
+            ]],
+            "generationConfig": [
+                "responseMimeType": "application/json",
+                "responseSchema": labSchema,
+                "temperature": 0.05
+            ]
+        ]
+
+        var request = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(apiKey)")!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.timeoutInterval = 30
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            if code == 404 { clearModelCache() }
+            throw GeminiError.apiError(statusCode: code)
+        }
+
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let candidates = json["candidates"] as? [[String: Any]],
+              let text = candidates.first?["content"] as? [String: Any],
+              let parts = text["parts"] as? [[String: Any]],
+              let innerText = parts.first?["text"] as? String,
+              let innerData = innerText.data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: innerData) as? [String: Any],
+              let params = parsed["parameters"] as? [[String: Any]]
+        else { throw GeminiError.parseError }
+
+        return params.compactMap { p -> AILabParameter? in
+            guard let name = p["name"] as? String, !name.isEmpty else { return nil }
+            func s(_ k: String) -> String? { (p[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+            return AILabParameter(name: name, value: s("value"), unit: s("unit"), referenceRange: s("reference_range"))
+        }
     }
 
     // MARK: - Background field completion

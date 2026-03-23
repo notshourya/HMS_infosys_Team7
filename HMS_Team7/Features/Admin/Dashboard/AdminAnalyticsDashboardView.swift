@@ -16,7 +16,7 @@ struct AdminAnalyticsDashboardView: View {
     @State private var selectedTimeRange: AnalyticsTimeRange = .week
     @State private var showExportSheet = false
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     enum AnalyticsTimeRange: String, CaseIterable {
         case week = "7D"

@@ -63,7 +63,7 @@ struct AdminContentView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
-        .tint(.red)
+        .tint(.teal)
     }
 }
 
@@ -76,7 +76,7 @@ struct AdminOverviewView: View {
     @State private var showProfileSheet = false
     @StateObject private var scheduleCountVM = AdminScheduleViewModel()
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     private var greetingPeriod: String {
         let hour = Calendar.current.component(.hour, from: Date())
@@ -149,7 +149,7 @@ struct AdminOverviewView: View {
                             columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
                             spacing: 12
                         ) {
-                            AdminQuickActionCard(icon: "person.badge.plus", title: "Add Staff", color: .red)
+                            AdminQuickActionCard(icon: "person.badge.plus", title: "Add Staff", color: .teal)
                             AdminQuickActionCard(icon: "person.badge.plus", title: "New Patient", color: .blue)
                             AdminQuickActionCard(icon: "chart.xyaxis.line", title: "View Reports", color: .purple)
                             AdminQuickActionCard(icon: "shippingbox.fill", title: "Inventory", color: .orange)
@@ -193,7 +193,7 @@ struct AdminOverviewView: View {
                         ProfileAvatarView(
                             initials: String(auth.currentUserName.prefix(2)).uppercased(),
                             size: 32,
-                            color: .red
+                            color: .teal
                         )
                     }
                     .buttonStyle(.plain)
@@ -555,7 +555,7 @@ struct AdminProfileSheet: View {
                         ProfileAvatarView(
                             initials: String(auth.currentUserName.prefix(2)).uppercased(),
                             size: 80,
-                            color: .red
+                            color: .teal
                         )
                         Text(auth.currentUserName)
                             .font(.title2.bold())
@@ -569,7 +569,7 @@ struct AdminProfileSheet: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.red.gradient))
+                            .background(Capsule().fill(Color.teal.gradient))
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 20)
@@ -693,7 +693,7 @@ struct AdminSearchView: View {
     @State private var searchText = ""
     @AppStorage("adminRecentSearches") private var recentSearchesData: Data = Data()
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     private var query: String { searchText.trimmingCharacters(in: .whitespaces).lowercased() }
 
@@ -1020,7 +1020,7 @@ struct AdminSearchView: View {
 struct AdminStaffView: View {
     @EnvironmentObject var dataStore: HMSDataStore
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     var body: some View {
         NavigationStack {

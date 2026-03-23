@@ -89,6 +89,12 @@ The system prompt instructs the model to:
 
 ```swift
 @Generable
+struct ConditionSuggestion {
+    var name: String
+    var description: String
+}
+
+@Generable
 struct SymptomAnalysis {
     var possibleConditions: [ConditionSuggestion]
     var suggestedDepartments: [String]
@@ -97,7 +103,7 @@ struct SymptomAnalysis {
 }
 ```
 
-Department names from the model are fuzzy-matched against `HMSDataStore.departments` to get real `Department` objects and their doctors.
+Department names from the model are matched against `HMSDataStore.departments` using case-insensitive contains matching (e.g., model returns "Cardiology", matched against department names). This is simple and sufficient since department names are well-defined in the database.
 
 ### Availability Check
 

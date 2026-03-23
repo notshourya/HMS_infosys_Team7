@@ -16,6 +16,12 @@ struct PatientPrescriptionsView: View {
 
     private let accentColor: Color = .blue
     var embedded: Bool = false
+    @Binding var externalFilter: PrescriptionFilter
+
+    init(embedded: Bool = false, externalFilter: Binding<PrescriptionFilter> = .constant(.all)) {
+        self.embedded = embedded
+        self._externalFilter = externalFilter
+    }
 
     enum PrescriptionFilter: String, CaseIterable {
         case all = "All"
@@ -31,9 +37,13 @@ struct PatientPrescriptionsView: View {
         }
     }
 
+    private var activeFilter: PrescriptionFilter {
+        embedded ? externalFilter : selectedFilter
+    }
+
     private var filteredPrescriptions: [HMSPrescription] {
         let all = dataStore.prescriptions.sorted { $0.createdAt > $1.createdAt }
-        switch selectedFilter {
+        switch activeFilter {
         case .all: return all
         case .active: return all.filter { $0.status == .active }
         case .expired: return all.filter { $0.status == .expired }
@@ -48,43 +58,45 @@ struct PatientPrescriptionsView: View {
     private var innerContent: some View {
         ScrollView {
             VStack(spacing: 20) {
-                // MARK: - Stats
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        DashboardStatPill(icon: "doc.text.fill", label: "Total", value: "\(dataStore.prescriptions.count)", color: .blue)
-                        DashboardStatPill(icon: "checkmark.circle.fill", label: "Active", value: "\(dataStore.prescriptions.filter { $0.status == .active }.count)", color: .green)
-                        DashboardStatPill(icon: "clock.badge.xmark", label: "Expired", value: "\(dataStore.prescriptions.filter { $0.status == .expired }.count)", color: .red)
-                    }
-                    .padding(.horizontal, 20)
-                }
-                .animateOnAppear(delay: 0)
-
-                // MARK: - Filters
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(PrescriptionFilter.allCases, id: \.self) { filter in
-                            Button {
-                                withAnimation(.spring(response: 0.3)) { selectedFilter = filter }
-                            } label: {
-                                Text(filter.rawValue)
-                                    .font(.caption.bold())
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .foregroundStyle(selectedFilter == filter ? .white : .primary)
-                                    .background {
-                                        if selectedFilter == filter {
-                                            Capsule().glassEffect(.clear.tint(accentColor), in: .capsule)
-                                        } else {
-                                            Capsule().glassEffect(in: .capsule)
-                                        }
-                                    }
-                            }
-                            .buttonStyle(.plain)
+                if !embedded {
+                    // MARK: - Stats
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            DashboardStatPill(icon: "doc.text.fill", label: "Total", value: "\(dataStore.prescriptions.count)", color: .blue)
+                            DashboardStatPill(icon: "checkmark.circle.fill", label: "Active", value: "\(dataStore.prescriptions.filter { $0.status == .active }.count)", color: .green)
+                            DashboardStatPill(icon: "clock.badge.xmark", label: "Expired", value: "\(dataStore.prescriptions.filter { $0.status == .expired }.count)", color: .red)
                         }
+                        .padding(.horizontal, 20)
                     }
-                    .padding(.horizontal, 20)
+                    .animateOnAppear(delay: 0)
+
+                    // MARK: - Filters
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(PrescriptionFilter.allCases, id: \.self) { filter in
+                                Button {
+                                    withAnimation(.spring(response: 0.3)) { selectedFilter = filter }
+                                } label: {
+                                    Text(filter.rawValue)
+                                        .font(.caption.bold())
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .foregroundStyle(selectedFilter == filter ? .white : .primary)
+                                        .background {
+                                            if selectedFilter == filter {
+                                                Capsule().glassEffect(.clear.tint(accentColor), in: .capsule)
+                                            } else {
+                                                Capsule().glassEffect(in: .capsule)
+                                            }
+                                        }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                    .animateOnAppear(delay: 0.05)
                 }
-                .animateOnAppear(delay: 0.05)
 
                 // MARK: - Prescription List
                 if filteredPrescriptions.isEmpty {
@@ -109,13 +121,15 @@ struct PatientPrescriptionsView: View {
             .padding(.top, 10)
         }
         .background {
-            RadialGradient(
-                colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
-                center: .top,
-                startRadius: 10,
-                endRadius: 1000
-            )
-            .ignoresSafeArea()
+            if !embedded {
+                RadialGradient(
+                    colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
+                    center: .top,
+                    startRadius: 10,
+                    endRadius: 1000
+                )
+                .ignoresSafeArea()
+            }
         }
         .navigationTitle("Prescriptions")
         .refreshable {
@@ -306,9 +320,7 @@ struct PatientPrescriptionDetailSheet: View {
 
                     treatmentTimelineSection.animateOnAppear(delay: 0.17)
 
-                    if prescription.hasScan {
-                        originalDocumentLink.animateOnAppear(delay: 0.2)
-                    }
+                    originalDocumentLink.animateOnAppear(delay: 0.2)
 
                     Spacer(minLength: 40)
                 }
@@ -802,31 +814,79 @@ struct PatientPrescriptionDetailSheet: View {
     // MARK: - Original Document Link
 
     private var originalDocumentLink: some View {
-        HStack {
-            Spacer()
-            Button {
-                if scannedImage != nil {
-                    showScanViewer = true
-                } else {
-                    loadScan()
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    if isLoadingScan {
-                        ProgressView().scaleEffect(0.7)
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeader(title: "Original Document", icon: "doc.viewfinder").padding(.horizontal, 20)
+
+            if prescription.hasScan {
+                Button {
+                    if scannedImage != nil {
+                        showScanViewer = true
                     } else {
-                        Image(systemName: "doc.viewfinder").font(.caption)
+                        loadScan()
                     }
-                    Text(isLoadingScan ? "Decrypting…" : scannedImage != nil ? "View Original Document" : "View Original Document")
-                        .font(.caption)
+                } label: {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12).fill(accentColor.opacity(0.13))
+                                .frame(width: 46, height: 46)
+                            if isLoadingScan {
+                                ProgressView().tint(accentColor)
+                            } else {
+                                Image(systemName: "doc.viewfinder")
+                                    .font(.title3)
+                                    .foregroundStyle(accentColor.gradient)
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(isLoadingScan ? "Decrypting Document…" : "View Original Prescription")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.primary)
+                            Text(isLoadingScan ? "Please wait" : "Tap to view the uploaded scan")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(16)
+                    .glassCard()
                 }
-                .foregroundStyle(accentColor)
+                .buttonStyle(.plain)
+                .disabled(isLoadingScan)
+                .padding(.horizontal, 20)
+
+                if let scanError {
+                    Text(scanError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 20)
+                }
+            } else {
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.08))
+                            .frame(width: 46, height: 46)
+                        Image(systemName: "doc.viewfinder")
+                            .font(.title3)
+                            .foregroundStyle(.secondary.opacity(0.5))
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("No Document Uploaded")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.secondary)
+                        Text("The original prescription scan was not attached")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    Spacer()
+                }
+                .padding(16)
+                .glassCard()
+                .padding(.horizontal, 20)
             }
-            .buttonStyle(.plain)
-            .disabled(isLoadingScan)
-            Spacer()
         }
-        .padding(.bottom, 4)
     }
 
     // MARK: - Status Color

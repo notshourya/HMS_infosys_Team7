@@ -18,6 +18,16 @@ struct PatientMedicalHistoryView: View {
 
     private let accentColor: Color = .blue
     var embedded: Bool = false
+    @Binding var externalFilter: HistoryFilter
+
+    init(embedded: Bool = false, externalFilter: Binding<HistoryFilter> = .constant(.all)) {
+        self.embedded = embedded
+        self._externalFilter = externalFilter
+    }
+
+    private var activeFilter: HistoryFilter {
+        embedded ? externalFilter : selectedFilter
+    }
 
     enum HistoryFilter: String, CaseIterable {
         case all = "All"
@@ -49,21 +59,21 @@ struct PatientMedicalHistoryView: View {
         var items: [TimelineItem] = []
 
         // Prescriptions
-        if selectedFilter == .all || selectedFilter == .prescriptions {
+        if activeFilter == .all || activeFilter == .prescriptions {
             for rx in dataStore.prescriptions {
                 items.append(TimelineItem(id: rx.id, date: rx.createdAt, kind: .prescription(rx)))
             }
         }
 
         // Lab Tests
-        if selectedFilter == .all || selectedFilter == .labResults {
-            for test in dataStore.labTests where test.status != .deleted {
+        if activeFilter == .all || activeFilter == .labResults {
+            for test in dataStore.labTests where test.status != .cancelled {
                 items.append(TimelineItem(id: test.id, date: test.scheduledDate, kind: .labTest(test)))
             }
         }
 
         // Appointments (completed, cancelled, rescheduled — past visits)
-        if selectedFilter == .all || selectedFilter == .visits {
+        if activeFilter == .all || activeFilter == .visits {
             let terminalStatuses: [AppointmentStatus] = [.completed, .cancelled, .rescheduled, .declined]
             for appt in dataStore.appointments where terminalStatuses.contains(appt.status) {
                 items.append(TimelineItem(id: appt.id, date: appt.scheduledDate, kind: .appointment(appt)))
@@ -92,7 +102,7 @@ struct PatientMedicalHistoryView: View {
     }
 
     private var totalPrescriptions: Int { dataStore.prescriptions.count }
-    private var totalLabTests: Int { dataStore.labTests.filter { $0.status != .deleted }.count }
+    private var totalLabTests: Int { dataStore.labTests.filter { $0.status != .cancelled }.count }
 
     private var lastVisitDate: Date? {
         dataStore.appointments
@@ -147,18 +157,20 @@ struct PatientMedicalHistoryView: View {
 
     private var bodyContent: some View {
         VStack(spacing: 20) {
-            // MARK: - Filter Segmented
-            Picker("Filter", selection: $selectedFilter.animation(.spring(response: 0.3))) {
-                ForEach(HistoryFilter.allCases, id: \.self) { filter in
-                    Text(filter.rawValue).tag(filter)
+            if !embedded {
+                // MARK: - Filter Segmented
+                Picker("Filter", selection: $selectedFilter.animation(.spring(response: 0.3))) {
+                    ForEach(HistoryFilter.allCases, id: \.self) { filter in
+                        Text(filter.rawValue).tag(filter)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 20)
+                .animateOnAppear(delay: 0)
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 20)
-            .animateOnAppear(delay: 0)
 
             // MARK: - Timeline
-            if selectedFilter == .scanned {
+            if activeFilter == .scanned {
                 scannedSection
             } else {
                 timelineSection
@@ -417,7 +429,7 @@ struct PatientMedicalHistoryView: View {
         case .processing: "Processing"
         case .completed: "Completed"
         case .cancelled: "Cancelled"
-        case .deleted: "Deleted"
+        default: "Unknown"
         }
     }
 

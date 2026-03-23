@@ -220,25 +220,16 @@ enum LabTestStatus: String, Codable {
     case processing
     case completed
     case cancelled
-    case deleted
 
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let rawValue = try container.decode(String.self)
-
         switch rawValue {
-        case "pending", "booked":
-            self = .pending
-        case "processing", "sample_collected", "accepted":
-            self = .processing
-        case "completed", "results_ready", "delivered":
-            self = .completed
-        case "cancelled":
-            self = .cancelled
-        case "deleted":
-            self = .deleted
-        default:
-            self = .pending
+        case "pending", "booked":                       self = .pending
+        case "processing", "sample_collected", "accepted": self = .processing
+        case "completed", "results_ready", "delivered": self = .completed
+        case "cancelled", "deleted":                    self = .cancelled
+        default:                                        self = .pending
         }
     }
 
@@ -248,19 +239,94 @@ enum LabTestStatus: String, Codable {
     }
 }
 
+// MARK: - Home Collection Status
+
+enum HomeCollectionStatus: String, Codable, CaseIterable, Sendable {
+    case pending           = "pending"
+    case collectorAssigned = "collector_assigned"
+    case enRoute           = "en_route"
+    case arrived           = "arrived"
+    case sampleCollected   = "sample_collected"
+    case deliveredToLab    = "delivered_to_lab"
+
+    var displayName: String {
+        switch self {
+        case .pending:           "Awaiting Assignment"
+        case .collectorAssigned: "Collector Assigned"
+        case .enRoute:           "En Route"
+        case .arrived:           "Collector Arrived"
+        case .sampleCollected:   "Sample Collected"
+        case .deliveredToLab:    "Delivered to Lab"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .pending:           "clock.fill"
+        case .collectorAssigned: "person.badge.clock.fill"
+        case .enRoute:           "car.fill"
+        case .arrived:           "mappin.circle.fill"
+        case .sampleCollected:   "cross.vial.fill"
+        case .deliveredToLab:    "building.2.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .pending:           .secondary
+        case .collectorAssigned: .blue
+        case .enRoute:           .orange
+        case .arrived:           .yellow
+        case .sampleCollected:   .teal
+        case .deliveredToLab:    .green
+        }
+    }
+
+    /// The next step in the progression, or nil if terminal
+    var next: HomeCollectionStatus? {
+        switch self {
+        case .pending:           return .collectorAssigned
+        case .collectorAssigned: return .enRoute
+        case .enRoute:           return .arrived
+        case .arrived:           return .sampleCollected
+        case .sampleCollected:   return .deliveredToLab
+        case .deliveredToLab:    return nil
+        }
+    }
+
+    /// CTA label for the action button that advances to `next`
+    var actionLabel: String {
+        switch self {
+        case .pending:           return "Assign Collector"
+        case .collectorAssigned: return "Mark En Route"
+        case .enRoute:           return "Mark Arrived"
+        case .arrived:           return "Mark Sample Collected"
+        case .sampleCollected:   return "Mark Delivered to Lab"
+        case .deliveredToLab:    return "Start Processing"
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        self = HomeCollectionStatus(rawValue: rawValue) ?? .pending
+    }
+}
+
 enum LabTestUrgency: String, Codable, CaseIterable {
     case normal
     case high
+    case emergency
 
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let rawValue = try container.decode(String.self)
 
         switch rawValue {
+        case "emergency", "critical":
+            self = .emergency
         case "high", "urgent", "stat":
             self = .high
-        case "normal", "routine":
-            self = .normal
         default:
             self = .normal
         }
@@ -273,20 +339,23 @@ enum LabTestUrgency: String, Codable, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .normal: "Normal"
-        case .high: "High"
+        case .normal:    "Normal"
+        case .high:      "Urgent"
+        case .emergency: "Emergency"
         }
     }
 
     var color: Color {
         switch self {
-        case .normal: .blue
-        case .high: .red
+        case .normal:    .blue
+        case .high:      .orange
+        case .emergency: .red
         }
     }
 
     var weight: Int {
         switch self {
+        case .emergency: 200
         case .high: 100
         case .normal: 0
         }
@@ -503,11 +572,18 @@ enum NotificationType: String, Codable {
     case followUpMarked         = "follow_up_marked"
     case slotRequestReviewed    = "slot_request_reviewed"
     case slotAutoCancelled      = "slot_auto_cancelled"
+    // Prescription notifications
+    case prescriptionCreated    = "prescription_created"
     // Lab result notifications
     case labResultReady         = "lab_result_ready"
+    case labResultsReady        = "lab_results_ready"
     case labResultAccessRequest = "lab_result_access_request"
     case labResultAccessGranted = "lab_result_access_granted"
     case labResultAccessDenied  = "lab_result_access_denied"
+    // Lab test booking notifications (for lab staff)
+    case labTestBooked          = "lab_test_booked"
+    case labTestCancelled       = "lab_test_cancelled"
+    case labTestRescheduled     = "lab_test_rescheduled"
 
     var icon: String {
         switch self {
@@ -518,10 +594,15 @@ enum NotificationType: String, Codable {
         case .followUpMarked:         "arrow.uturn.backward.circle.fill"
         case .slotRequestReviewed:    "checkmark.seal.fill"
         case .slotAutoCancelled:      "exclamationmark.triangle.fill"
+        case .prescriptionCreated:    "doc.text.fill"
         case .labResultReady:         "testtube.2"
+        case .labResultsReady:        "testtube.2"
         case .labResultAccessRequest: "person.badge.key.fill"
         case .labResultAccessGranted: "checkmark.shield.fill"
         case .labResultAccessDenied:  "xmark.shield.fill"
+        case .labTestBooked:          "testtube.2"
+        case .labTestCancelled:       "xmark.circle.fill"
+        case .labTestRescheduled:     "calendar.badge.clock"
         }
     }
 
@@ -534,10 +615,15 @@ enum NotificationType: String, Codable {
         case .followUpMarked:         .orange
         case .slotRequestReviewed:    .teal
         case .slotAutoCancelled:      .red
+        case .prescriptionCreated:    .green
         case .labResultReady:         .teal
+        case .labResultsReady:        .teal
         case .labResultAccessRequest: .orange
         case .labResultAccessGranted: .green
         case .labResultAccessDenied:  .red
+        case .labTestBooked:          .teal
+        case .labTestCancelled:       .red
+        case .labTestRescheduled:     .blue
         }
     }
 }

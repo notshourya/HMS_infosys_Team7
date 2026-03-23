@@ -478,16 +478,26 @@ struct CalendarHeaderView: View {
     @Binding var selectedDate: Date
     var themeColor: Color = .blue
     var accentColor: Color? = nil
+    /// Number of weeks before today to include (default 1)
+    var pastWeeks: Int = 1
+    /// Number of weeks after today to include (default 1)
+    var futureWeeks: Int = 1
+    /// Dates that should show an activity dot (pass scheduledDate / updatedAt values)
+    var activityDates: Set<Date> = []
 
     private var resolvedColor: Color { accentColor ?? themeColor }
 
     private let calendar = Calendar.current
     @State private var scrollPosition: Date?
 
+    private var normalizedActivity: Set<Date> {
+        Set(activityDates.map { calendar.startOfDay(for: $0) })
+    }
+
     private var weeks: [[Date]] {
         let today = Date()
         var allWeeks: [[Date]] = []
-        for weekOffset in -1...1 {
+        for weekOffset in (-pastWeeks)...futureWeeks {
             if let weekStart = getMonday(for: today, weekOffset: weekOffset) {
                 let week = (0..<7).compactMap {
                     calendar.date(byAdding: .day, value: $0, to: weekStart)
@@ -499,7 +509,7 @@ struct CalendarHeaderView: View {
     }
 
     private var currentWeekFirstDay: Date? {
-        weeks[safe: 1]?.first
+        weeks[safe: pastWeeks]?.first
     }
 
     var body: some View {
@@ -510,7 +520,8 @@ struct CalendarHeaderView: View {
                         WeekRowView(
                             dates: week,
                             selectedDate: $selectedDate,
-                            themeColor: resolvedColor
+                            themeColor: resolvedColor,
+                            activityDates: normalizedActivity
                         )
                         .containerRelativeFrame(.horizontal)
                         .id(firstDay)
@@ -544,36 +555,46 @@ struct WeekRowView: View {
     let dates: [Date]
     @Binding var selectedDate: Date
     var themeColor: Color
+    var activityDates: Set<Date> = []
 
     private let calendar = Calendar.current
 
     var body: some View {
         HStack(spacing: 8) {
             ForEach(dates, id: \.self) { date in
-                VStack(spacing: 4) {
+                let isSelected = calendar.isDate(date, inSameDayAs: selectedDate)
+                let isToday    = calendar.isDateInToday(date)
+                let hasActivity = activityDates.contains(calendar.startOfDay(for: date))
+
+                VStack(spacing: 2) {
                     Text(date.formatted(.dateTime.weekday(.abbreviated)))
                         .font(.caption)
                         .fontWeight(.medium)
                         .foregroundStyle(.secondary)
                     Text(date.formatted(.dateTime.day()))
                         .font(.title3)
-                        .fontWeight(calendar.isDateInToday(date) ? .bold : .regular)
+                        .fontWeight(isToday ? .bold : .regular)
                         .foregroundStyle(
-                            calendar.isDate(date, inSameDayAs: selectedDate) ? .white
-                            : calendar.isDateInToday(date) ? themeColor : .primary
+                            isSelected ? .white
+                            : isToday ? themeColor : .primary
                         )
                         .frame(width: 45, height: 45)
                         .background {
-                            if calendar.isDate(date, inSameDayAs: selectedDate) {
+                            if isSelected {
                                 Circle()
                                     .glassEffect(.clear.tint(themeColor), in: .circle)
                                     .opacity(0.8)
-                            } else if calendar.isDateInToday(date) {
+                            } else if isToday {
                                 Circle()
                                     .stroke(themeColor, lineWidth: 2)
                                     .glassEffect(in: .circle)
                             }
                         }
+                    // Activity dot
+                    Circle()
+                        .fill(isSelected ? Color.white.opacity(0.8) : themeColor)
+                        .frame(width: 5, height: 5)
+                        .opacity(hasActivity ? 1 : 0)
                 }
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
@@ -585,7 +606,7 @@ struct WeekRowView: View {
             }
         }
         .padding(.horizontal)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
     }
 }
 

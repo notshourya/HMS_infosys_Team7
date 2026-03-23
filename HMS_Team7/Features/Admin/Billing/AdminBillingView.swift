@@ -11,7 +11,7 @@ struct AdminBillingView: View {
     @EnvironmentObject var dataStore: HMSDataStore
 
     @State private var selectedFilter: BillFilter = .all
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     enum BillFilter: String, CaseIterable {
         case all = "All"

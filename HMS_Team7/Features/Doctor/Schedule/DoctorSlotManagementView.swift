@@ -809,7 +809,6 @@ struct TemplateBuilderSheet: View {
     @State private var selectedDay: Int = 1
     @State private var showAddSlot = false
     @State private var newStart = Date.today9AM
-    @State private var newEnd   = Date.today10AM
     @State private var effectiveFrom: Date = nextMonday()
     @State private var submitError: String?
     @State private var showSubmitError = false
@@ -827,6 +826,8 @@ struct TemplateBuilderSheet: View {
         rulesByDay.values.flatMap { $0 }.reduce(0) { $0 + $1.durationHours }
     }
 
+    private var newEnd: Date { Calendar.current.date(byAdding: .minute, value: 30, to: newStart) ?? newStart }
+
     private var isBelowMin: Bool { totalHours < Double(vm.minHoursPerWeek) }
 
     var body: some View {
@@ -834,99 +835,13 @@ struct TemplateBuilderSheet: View {
             ScrollView {
                 VStack(spacing: 20) {
 
-                    // Day selector
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(isoWeekDays, id: \.0) { dayNum, label in
-                                let count = (rulesByDay[dayNum] ?? []).count
-                                Button {
-                                    withAnimation(.spring(response: 0.3)) { selectedDay = dayNum }
-                                } label: {
-                                    VStack(spacing: 4) {
-                                        Text(label)
-                                            .font(.caption2.bold())
-                                        Text("\(count)")
-                                            .font(.title3.bold())
-                                        if count > 0 {
-                                            Circle().fill(accentColor).frame(width: 5, height: 5)
-                                        } else {
-                                            Circle().fill(Color.clear).frame(width: 5, height: 5)
-                                        }
-                                    }
-                                    .frame(width: 52, height: 64)
-                                    .foregroundStyle(selectedDay == dayNum ? .white : .primary)
-                                    .background {
-                                        if selectedDay == dayNum {
-                                            RoundedRectangle(cornerRadius: 14)
-                                                .glassEffect(.clear.tint(accentColor), in: .rect(cornerRadius: 14))
-                                        } else {
-                                            RoundedRectangle(cornerRadius: 14)
-                                                .glassEffect(in: .rect(cornerRadius: 14))
-                                        }
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                    }
-                    .animateOnAppear(delay: 0)
+                    daySelectorStrip
+                        .animateOnAppear(delay: 0)
 
-                    // Day header + add button
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(fullDayName(selectedDay)).font(.title3.bold())
-                            Text("\(rulesForDay.count) slot\(rulesForDay.count == 1 ? "" : "s")")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button {
-                            newStart = Date.today9AM; newEnd = Date.today10AM
-                            showAddSlot = true
-                        } label: {
-                            Label("Add Slot", systemImage: "plus.circle.fill")
-                                .font(.caption.bold())
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(accentColor)
-                    }
-                    .padding(.horizontal, 20)
-                    .animateOnAppear(delay: 0.05)
+                    dayHeaderSection
+                        .animateOnAppear(delay: 0.05)
 
-                    // Rules list
-                    if rulesForDay.isEmpty {
-                        Text("No slots for \(fullDayName(selectedDay)). Tap Add Slot.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 20)
-                    } else {
-                        VStack(spacing: 8) {
-                            ForEach(rulesForDay) { rule in
-                                HStack(spacing: 12) {
-                                    Rectangle()
-                                        .fill(accentColor.gradient)
-                                        .frame(width: 3, height: 36).clipShape(Capsule())
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("\(formatTime(rule.startTime)) – \(formatTime(rule.endTime))")
-                                            .font(.subheadline.bold().monospacedDigit())
-                                        Text(String(format: "%.1f hr", rule.durationHours))
-                                            .font(.caption2).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Button {
-                                        withAnimation(.spring(response: 0.3)) {
-                                            rulesByDay[selectedDay]?.removeAll { $0.id == rule.id }
-                                        }
-                                    } label: {
-                                        Image(systemName: "trash").foregroundStyle(.red.opacity(0.7))
-                                    }
-                                }
-                                .padding(12)
-                                .glassCard()
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                    }
+                    rulesListSection
 
                     // Total hours summary
                     HoursGaugePill(available: totalHours, minimum: Double(vm.minHoursPerWeek))
@@ -1017,11 +932,7 @@ struct TemplateBuilderSheet: View {
                         DatePicker("Start", selection: $newStart, displayedComponents: .hourAndMinute)
                             .datePickerStyle(.wheel).labelsHidden().frame(height: 100)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("End Time").font(.caption.bold()).foregroundStyle(.secondary)
-                        DatePicker("End", selection: $newEnd, displayedComponents: .hourAndMinute)
-                            .datePickerStyle(.wheel).labelsHidden().frame(height: 100)
-                    }
+                    slotDurationInfo
                 }
                 .padding(.horizontal, 20)
 
@@ -1036,7 +947,6 @@ struct TemplateBuilderSheet: View {
                 .controlSize(.large)
                 .buttonStyle(.glassProminent)
                 .tint(accentColor)
-                .disabled(newEnd <= newStart)
                 .padding(.horizontal, 20)
 
                 Spacer()
@@ -1057,6 +967,112 @@ struct TemplateBuilderSheet: View {
         }
     }
 
+    private var daySelectorStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(isoWeekDays, id: \.0) { dayNum, label in
+                    let count = (rulesByDay[dayNum] ?? []).count
+                    Button {
+                        withAnimation(.spring(response: 0.3)) { selectedDay = dayNum }
+                    } label: {
+                        VStack(spacing: 4) {
+                            Text(label).font(.caption2.bold())
+                            Text("\(count)").font(.title3.bold())
+                            Circle().fill(count > 0 ? accentColor : Color.clear).frame(width: 5, height: 5)
+                        }
+                        .frame(width: 52, height: 64)
+                        .foregroundStyle(selectedDay == dayNum ? .white : .primary)
+                        .background {
+                            if selectedDay == dayNum {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .glassEffect(.clear.tint(accentColor), in: .rect(cornerRadius: 14))
+                            } else {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .glassEffect(in: .rect(cornerRadius: 14))
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+
+    private var dayHeaderSection: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(fullDayName(selectedDay)).font(.title3.bold())
+                Text("\(rulesForDay.count) slot\(rulesForDay.count == 1 ? "" : "s")")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button {
+                newStart = Date.today9AM
+                showAddSlot = true
+            } label: {
+                Label("Add Slot", systemImage: "plus.circle.fill")
+                    .font(.caption.bold())
+            }
+            .buttonStyle(.bordered)
+            .tint(accentColor)
+        }
+        .padding(.horizontal, 20)
+    }
+
+    @ViewBuilder
+    private var rulesListSection: some View {
+        if rulesForDay.isEmpty {
+            Text("No slots for \(fullDayName(selectedDay)). Tap Add Slot.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 20)
+        } else {
+            VStack(spacing: 8) {
+                ForEach(rulesForDay) { rule in
+                    HStack(spacing: 12) {
+                        Rectangle()
+                            .fill(accentColor.gradient)
+                            .frame(width: 3, height: 36).clipShape(Capsule())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(formatTime(rule.startTime)) – \(formatTime(rule.endTime))")
+                                .font(.subheadline.bold().monospacedDigit())
+                            Text(String(format: "%.1f hr", rule.durationHours))
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            withAnimation(.spring(response: 0.3)) {
+                                rulesByDay[selectedDay]?.removeAll { $0.id == rule.id }
+                            }
+                        } label: {
+                            Image(systemName: "trash").foregroundStyle(.red.opacity(0.7))
+                        }
+                    }
+                    .padding(12)
+                    .glassCard()
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+
+    private var slotDurationInfo: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "clock")
+                .foregroundStyle(accentColor)
+            Text("Each slot is 30 minutes")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text("30m")
+                .font(.subheadline.bold().monospacedDigit())
+                .foregroundStyle(accentColor)
+        }
+        .padding(12)
+        .glassCard()
+    }
+
     // MARK: Actions
 
     private func addRule() {
@@ -1068,6 +1084,7 @@ struct TemplateBuilderSheet: View {
             rulesByDay[selectedDay, default: []].append(rule)
             rulesByDay[selectedDay]?.sort { $0.startTime < $1.startTime }
         }
+        newStart = newEnd
     }
 
     private func submit() async {

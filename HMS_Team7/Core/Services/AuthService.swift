@@ -449,6 +449,7 @@ class AuthService: ObservableObject {
             self.currentUserId = createdProfile.id
             self.isNewRegistration = true
             self.currentAccessToken = session.accessToken
+            self.currentRefreshToken = session.refreshToken
             self.onboardingData.fullName = displayName
             self.onboardingData.email = session.email
             self.userRole = .patient
@@ -649,6 +650,7 @@ class AuthService: ObservableObject {
         self.currentAuthId = session.userId
         self.currentUserId = profile.id
         self.currentAccessToken = session.accessToken
+        self.currentRefreshToken = session.refreshToken
         self.currentUserEmail = session.email
         self.currentUserName = displayName
         self.userRole = .patient
@@ -712,7 +714,7 @@ class AuthService: ObservableObject {
                         displayName: onboardingData.fullName,
                         role: UserRole.patient.rawValue,
                         accessToken: accessToken,
-                        refreshToken: nil,
+                        refreshToken: currentRefreshToken,
                         expiresAt: Date().addingTimeInterval(24 * 60 * 60)
                     )
                 )

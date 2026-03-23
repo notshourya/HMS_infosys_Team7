@@ -345,7 +345,7 @@ struct InfiniteWeekCalendar: View {
     var accentColor: Color = .teal
 
     private static let weekCount = 208
-    private static let centerWeek = 104
+    static let centerWeek = 104
 
     @State private var monthLabel = ""
 
@@ -567,7 +567,6 @@ struct TemplateBuilderView: View {
     @State private var showSubmitError = false
     @State private var showBelowMinWarning = false
     @State private var newStart = Date.today9AM
-    @State private var newEnd   = Date.today10AM
     @State private var showCopySheet = false
     @State private var copyTargetDays: Set<Int> = []
 
@@ -578,8 +577,7 @@ struct TemplateBuilderView: View {
 
     private var rulesForDay: [SlotRule] { rulesByDay[selectedDay] ?? [] }
     private var totalHours: Double { rulesByDay.values.flatMap { $0 }.reduce(0) { $0 + $1.durationHours } }
-    private var newSlotIsValid: Bool { newEnd > newStart }
-    private var newSlotMins: Int { Int(newEnd.timeIntervalSince(newStart) / 60) }
+    private var newEnd: Date { Calendar.current.date(byAdding: .minute, value: 30, to: newStart) ?? newStart }
 
     var body: some View {
         ScrollView {
@@ -707,44 +705,33 @@ struct TemplateBuilderView: View {
             }
 
             // Add new slot form
-            HStack(spacing: 0) {
+            HStack(spacing: 12) {
                 VStack(spacing: 3) {
                     Text("Start").font(.caption2.bold()).foregroundStyle(.secondary)
                     DatePicker("", selection: $newStart, displayedComponents: .hourAndMinute)
                         .datePickerStyle(.compact).labelsHidden().tint(accentColor)
                 }
-                .frame(maxWidth: .infinity)
 
-                VStack(spacing: 3) {
-                    Text(" ").font(.caption2.bold())
-                    Image(systemName: "arrow.right")
-                        .font(.caption).foregroundStyle(.tertiary)
-                }
+                Image(systemName: "arrow.right")
+                    .font(.caption).foregroundStyle(.tertiary)
+                    .padding(.top, 16)
 
                 VStack(spacing: 3) {
                     Text("End").font(.caption2.bold()).foregroundStyle(.secondary)
-                    DatePicker("", selection: $newEnd, displayedComponents: .hourAndMinute)
-                        .datePickerStyle(.compact).labelsHidden().tint(accentColor)
+                    Text(newEnd, style: .time)
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity)
 
-                VStack(spacing: 3) {
-                    Text(" ").font(.caption2.bold()) // matches "Start"/"End" label height
-                    if newSlotIsValid {
-                        Text("\(newSlotMins)m")
-                            .font(.caption.bold().monospacedDigit())
-                            .foregroundStyle(accentColor)
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .glassEffect(.regular.tint(accentColor.opacity(0.15)), in: .capsule)
-                            .transition(.scale.combined(with: .opacity))
-                    } else {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.caption).foregroundStyle(.orange)
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                }
+                Spacer()
+
+                Text("30m")
+                    .font(.caption.bold().monospacedDigit())
+                    .foregroundStyle(accentColor)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .glassEffect(.regular.tint(accentColor.opacity(0.15)), in: .capsule)
+                    .padding(.top, 16)
             }
-            .animation(.spring(response: 0.3), value: newSlotIsValid)
 
             Button { addRule() } label: {
                 Label("Add to \(fullDayName(selectedDay))", systemImage: "plus.circle.fill")
@@ -754,7 +741,6 @@ struct TemplateBuilderView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .tint(accentColor)
-            .disabled(!newSlotIsValid)
         }
         .padding(14)
         .glassCard()
@@ -923,7 +909,6 @@ struct TemplateBuilderView: View {
             rulesByDay[selectedDay]?.sort { $0.startTime < $1.startTime }
         }
         newStart = newEnd
-        newEnd = Calendar.current.date(byAdding: .hour, value: 1, to: newEnd) ?? newEnd
     }
 
     private func submit() async {

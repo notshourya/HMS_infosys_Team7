@@ -12,7 +12,7 @@ struct AdminInventoryView: View {
 
     @State private var searchText = ""
     @State private var showLowStockOnly = false
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     private var filteredInventory: [InventoryItem] {
         var list = dataStore.inventory

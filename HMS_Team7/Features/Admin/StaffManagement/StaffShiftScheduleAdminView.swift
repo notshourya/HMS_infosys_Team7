@@ -20,7 +20,7 @@ struct StaffShiftScheduleAdminView: View {
     // Edit state
     @State private var editingShift: StaffShift?
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     var body: some View {
         VStack(spacing: 16) {
@@ -276,7 +276,7 @@ struct AddShiftSheet: View {
     @State private var endTime = Calendar.current.date(from: DateComponents(hour: 17, minute: 0)) ?? Date()
     @State private var errorMessage: String?
     @State private var isSaving = false
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     private var isValid: Bool {
         timeString(from: startTime) < timeString(from: endTime)
@@ -451,7 +451,7 @@ struct EditShiftSheet: View {
     @State private var errorMessage: String?
     @State private var isSaving = false
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
     private var isValid: Bool {
         timeString(from: editStartTime) < timeString(from: editEndTime)
     }

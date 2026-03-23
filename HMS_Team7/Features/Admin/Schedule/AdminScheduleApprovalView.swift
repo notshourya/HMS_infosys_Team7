@@ -387,7 +387,7 @@ struct DoctorScheduleAdminView: View {
     @State private var showReview: DoctorWeeklyTemplate? = nil
     @State private var showMinHoursEditor = false
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     private var pendingTemplate: DoctorWeeklyTemplate? {
         vm.templates.first { $0.status == .pending }
@@ -688,7 +688,7 @@ struct MinHoursEditorSheet: View {
 
     @State private var hours: Int
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     init(currentHours: Int, doctorId: UUID, vm: AdminScheduleViewModel) {
         self.currentHours = currentHours
@@ -771,7 +771,7 @@ struct TemplateReviewSheet: View {
     @State private var pendingAction: ReviewAction? = nil
     @State private var showConfirm = false
 
-    private let accentColor: Color = .red
+    private let accentColor: Color = .teal
 
     enum ReviewAction { case approve, reject, returnForEdit }
 
