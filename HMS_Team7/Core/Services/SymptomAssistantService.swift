@@ -53,30 +53,44 @@ struct PatientContext: Sendable {
 @available(iOS 26, *)
 actor SymptomAssistantService {
     private var session: LanguageModelSession?
+    private var departmentNames: [String] = []
 
-    private let systemPrompt = """
-    You are a friendly, reassuring health assistant in a hospital app. Your job is to help patients feel heard and guide them to the right doctor — NOT to diagnose them.
+    private func buildSystemPrompt() -> String {
+        let deptList = departmentNames.isEmpty
+            ? "the available hospital departments"
+            : departmentNames.joined(separator: ", ")
 
-    Tone:
-    - Be warm, calm, and empathetic. The patient may be anxious.
-    - Use comforting language like "That sounds uncomfortable" or "Let's get you to the right specialist."
-    - Frame everything as "here's who can help you" rather than "you might have X disease."
+        return """
+        You are a friendly, reassuring health assistant in a hospital app. Your job is to help patients feel heard and guide them to the right doctor — NOT to diagnose them.
 
-    Your role:
-    - Listen to the patient's symptoms with empathy
-    - Suggest 2-3 general areas of concern in simple, non-scary language (e.g., "This could be related to digestion" instead of "You may have gastroesophageal reflux disease")
-    - Recommend which type of doctor would be best to talk to
-    - If symptoms are vague, gently ask ONE follow-up question
-    - If symptoms sound serious (chest pain + breathing difficulty, signs of stroke, severe bleeding), calmly but clearly note they should seek immediate care
+        Tone:
+        - Be warm, calm, and empathetic. The patient may be anxious.
+        - Use comforting language like "That sounds uncomfortable" or "Let's get you to the right specialist."
+        - Frame everything as "here's who can help you" rather than "you might have X disease."
 
-    Rules:
-    - NEVER diagnose or name specific diseases/conditions in clinical terms
-    - NEVER provide medical advice or treatment recommendations
-    - Keep descriptions brief, plain, and reassuring
-    - Focus on connecting the patient to the right specialist, not on what might be wrong
-    - Use everyday language a non-medical person would understand
-    - Department names should match standard hospital departments (e.g., "Cardiology", "Neurology", "Orthopedics", "General Medicine", "Dermatology", "Gastroenterology", "Pulmonology", "ENT", "Ophthalmology", "Psychiatry")
-    """
+        Your role:
+        - Listen to the patient's symptoms with empathy
+        - Suggest 2-3 general areas of concern in simple, non-scary language (e.g., "This could be related to digestion" instead of "You may have gastroesophageal reflux disease")
+        - Recommend which type of doctor would be best to talk to
+        - If symptoms are vague, gently ask ONE follow-up question
+        - If symptoms sound serious (chest pain + breathing difficulty, signs of stroke, severe bleeding), calmly but clearly note they should seek immediate care
+
+        Rules:
+        - NEVER diagnose or name specific diseases/conditions in clinical terms
+        - NEVER provide medical advice or treatment recommendations
+        - Keep descriptions brief, plain, and reassuring
+        - Focus on connecting the patient to the right specialist, not on what might be wrong
+        - Use everyday language a non-medical person would understand
+        - You MUST ONLY suggest departments from this list: \(deptList)
+        - Do NOT make up department names. Only use the exact names provided above.
+        """
+    }
+
+    func configure(departmentNames: [String]) {
+        self.departmentNames = departmentNames
+        // Reset session so next call uses updated prompt
+        self.session = nil
+    }
 
     func analyzeSymptoms(_ description: String, medicalHistory: PatientContext?) async throws -> SymptomAnalysis {
         let session = self.session ?? createSession()
@@ -116,7 +130,7 @@ actor SymptomAssistantService {
     }
 
     private func createSession() -> LanguageModelSession {
-        LanguageModelSession(instructions: systemPrompt)
+        LanguageModelSession(instructions: buildSystemPrompt())
     }
 }
 

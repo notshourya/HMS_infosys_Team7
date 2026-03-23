@@ -137,6 +137,10 @@ struct AISymptomAssistantView: View {
                     }
                 }
             }
+            .task {
+                let deptNames = dataStore.departments.filter(\.isActive).map(\.name)
+                await service.configure(departmentNames: deptNames)
+            }
             .sheet(isPresented: $showBookingSheet, onDismiss: {
                 if phase == .handoffToBooking {
                     blocks.append(.aiMessage(text: "Your appointment has been set up! Is there anything else I can help with?"))
