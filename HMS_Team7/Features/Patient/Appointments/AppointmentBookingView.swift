@@ -29,6 +29,11 @@ struct AppointmentBookingView: View {
     var followUpReasonText: String? = nil
     var isReschedule: Bool = false
 
+    var prefillDoctor: HMSDoctor? = nil
+    var prefillDepartment: Department? = nil
+    var prefillDate: Date? = nil
+    var prefillTimeSlot: String? = nil
+
     var isFollowUpMode: Bool { followUpDoctor != nil && !isReschedule }
     var isPrefilledMode: Bool { followUpDoctor != nil }
 
@@ -240,6 +245,11 @@ struct AppointmentBookingView: View {
                 selectedDoctor = followUpDoctor
                 selectedDepartment = followUpDepartment
                 currentStep = .dateTimeSelection
+            } else if let doctor = prefillDoctor {
+                selectedDoctor = doctor
+                selectedDepartment = prefillDepartment
+                if let date = prefillDate { selectedDate = date }
+                currentStep = .consentPrompt
             }
             Task {
                 await refreshBookingData()
@@ -396,39 +406,72 @@ struct AppointmentBookingView: View {
             .animateOnAppear(delay: 0.1)
 
             // Symptom-based
-            Button {
-                withAnimation(.spring(response: 0.4)) {
-                    bookingMethod = .symptom
-                    currentStep = .departmentSelection
-                }
-            } label: {
-                HStack(spacing: 16) {
-                    ZStack {
-                        Circle()
-                            .fill(Color.teal.opacity(0.15))
-                            .frame(width: 56, height: 56)
-                        Image(systemName: "text.magnifyingglass")
-                            .font(.title2)
-                            .foregroundStyle(.teal.gradient)
+            if #available(iOS 26, *) {
+                NavigationLink {
+                    AISymptomAssistantView()
+                } label: {
+                    HStack(spacing: 16) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.teal.opacity(0.15))
+                                .frame(width: 56, height: 56)
+                            Image(systemName: "text.magnifyingglass")
+                                .font(.title2)
+                                .foregroundStyle(.teal.gradient)
+                        }
+                        .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Describe Symptoms")
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                            Text("AI-powered symptom analysis & doctor matching")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .foregroundStyle(.tertiary)
                     }
-                    .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Describe Symptoms")
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                        Text("We'll suggest the right department for you")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .foregroundStyle(.tertiary)
+                    .padding(16)
+                    .glassCard()
                 }
-                .padding(16)
-                .glassCard()
+                .buttonStyle(.plain)
+                .animateOnAppear(delay: 0.2)
+            } else {
+                Button {
+                    withAnimation(.spring(response: 0.4)) {
+                        bookingMethod = .symptom
+                        currentStep = .departmentSelection
+                    }
+                } label: {
+                    HStack(spacing: 16) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.teal.opacity(0.15))
+                                .frame(width: 56, height: 56)
+                            Image(systemName: "text.magnifyingglass")
+                                .font(.title2)
+                                .foregroundStyle(.teal.gradient)
+                        }
+                        .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Describe Symptoms")
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                            Text("We'll suggest the right department for you")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(16)
+                    .glassCard()
+                }
+                .buttonStyle(.plain)
+                .animateOnAppear(delay: 0.2)
             }
-            .buttonStyle(.plain)
-            .animateOnAppear(delay: 0.2)
         }
         .padding(.horizontal, 20)
     }

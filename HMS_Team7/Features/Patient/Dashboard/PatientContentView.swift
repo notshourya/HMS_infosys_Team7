@@ -53,7 +53,11 @@ struct PatientContentView: View {
             }
 
             Tab(value: .search, role: .search) {
-                PatientSearchView()
+                if #available(iOS 26, *) {
+                    AISymptomAssistantView()
+                } else {
+                    PatientSearchView()
+                }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
