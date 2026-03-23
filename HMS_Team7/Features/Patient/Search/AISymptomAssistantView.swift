@@ -71,6 +71,14 @@ struct AISymptomAssistantView: View {
     ]
 
     var body: some View {
+        if SystemLanguageModel.default.availability == .available {
+            conversationView
+        } else {
+            PatientSearchView()
+        }
+    }
+
+    private var conversationView: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
@@ -89,6 +97,7 @@ struct AISymptomAssistantView: View {
                         }
                         .padding()
                     }
+                    .scrollDismissesKeyboard(.interactively)
                     .onChange(of: blocks.count) {
                         if let lastId = blocks.last?.id {
                             withAnimation {
@@ -111,7 +120,12 @@ struct AISymptomAssistantView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showBookingSheet) {
+            .sheet(isPresented: $showBookingSheet, onDismiss: {
+                if phase == .handoffToBooking {
+                    blocks.append(.aiMessage(text: "Your appointment has been set up! Is there anything else I can help with?"))
+                    phase = .idle
+                }
+            }) {
                 if let doctor = handoffDoctor,
                    let dept = handoffDepartment {
                     AppointmentBookingView(
