@@ -295,11 +295,6 @@ struct AdminStaffHubView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Text("Staff")
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
-                        .padding(.horizontal, 20)
-                        .padding(.top, 12)
-
                     SectionHeader(title: "Workspace", icon: "square.grid.2x2.fill")
                         .padding(.horizontal, 20)
 
@@ -358,7 +353,6 @@ struct AdminStaffHubView: View {
                 .ignoresSafeArea()
             }
             .navigationTitle("Staff")
-            .navigationBarTitleDisplayMode(.inline)
             .refreshable {
                 await vm.refresh()
             }
