@@ -107,6 +107,33 @@ final class AISummary {
     }
 }
 
+// MARK: - Symptom Chat History (Local Only)
+
+@Model
+final class SymptomChatSession {
+    var id: UUID
+    var patientId: UUID
+    var title: String
+    var summary: String
+    var suggestedDepartments: String
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        patientId: UUID,
+        title: String,
+        summary: String,
+        suggestedDepartments: String = ""
+    ) {
+        self.id = id
+        self.patientId = patientId
+        self.title = title
+        self.summary = summary
+        self.suggestedDepartments = suggestedDepartments
+        self.createdAt = Date()
+    }
+}
+
 // MARK: - Progression Insight (Local Only)
 
 @Model

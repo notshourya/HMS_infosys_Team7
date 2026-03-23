@@ -37,6 +37,10 @@
 	<string>HMS adds your appointments and medication schedules to your calendar so you never miss them.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>HMS uses the camera to scan prescriptions and medical documents using on-device OCR.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>HMS uses the microphone to let you describe symptoms by voice in the Symptom Assistant.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>HMS uses speech recognition to convert your spoken symptoms into text for the AI assistant.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>HMS reads your health data to display health metrics on your dashboard. All data stays on-device.</string>
 	<key>NSHealthUpdateUsageDescription</key>

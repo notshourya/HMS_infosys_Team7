@@ -14,9 +14,20 @@ struct SlotPickerView: View {
     private let appointmentService = SupabaseAppointmentService.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Select a date & time")
-                .font(.headline)
+        VStack(alignment: .leading, spacing: 16) {
+            // Header
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(Color.blue.opacity(0.15))
+                        .frame(width: 36, height: 36)
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.blue.gradient)
+                }
+                Text("Select a date & time")
+                    .font(.headline)
+            }
 
             DatePicker(
                 "Date",
@@ -30,42 +41,59 @@ struct SlotPickerView: View {
             }
 
             if isLoading {
-                ProgressView("Loading available slots...")
-                    .frame(maxWidth: .infinity)
-                    .padding()
+                HStack(spacing: 14) {
+                    ProgressView()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Loading available slots...")
+                            .font(.subheadline)
+                        Text("Finding the best times for you")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(16)
             } else if let error = errorMessage {
-                Text(error)
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .padding()
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.circle")
+                        .foregroundStyle(.orange)
+                    Text(error)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(16)
             } else if availableSlots.isEmpty {
-                Text("No slots available for this date. Try another date.")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .padding()
+                HStack(spacing: 10) {
+                    Image(systemName: "calendar.badge.exclamationmark")
+                        .foregroundStyle(.secondary)
+                    Text("No slots available for this date. Try another date.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(16)
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 8) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                     ForEach(availableSlots, id: \.self) { slot in
                         Button {
                             onSlotSelected(selectedDate, slot)
                         } label: {
                             Text(slot)
-                                .font(.subheadline)
-                                .padding(.vertical, 8)
+                                .font(.subheadline.weight(.medium))
+                                .padding(.vertical, 10)
                                 .frame(maxWidth: .infinity)
-                                .background(Color.accentColor.opacity(0.1))
-                                .foregroundColor(.accentColor)
-                                .cornerRadius(8)
+                                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .strokeBorder(Color.blue.opacity(0.2), lineWidth: 1)
+                                )
+                                .foregroundColor(.blue)
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
         }
-        .padding()
-        .background(Color(.systemBackground))
-        .cornerRadius(12)
-        .shadow(color: .black.opacity(0.06), radius: 4, y: 2)
+        .glassCard(cornerRadius: 24)
         .task { await loadSlots() }
     }
 

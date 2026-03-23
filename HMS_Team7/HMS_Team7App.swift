@@ -130,7 +130,8 @@ struct HMS_Team7App: App {
             PrescriptionItem.self,
             HealthDataEntry.self,
             AISummary.self,
-            ProgressionInsight.self
+            ProgressionInsight.self,
+            SymptomChatSession.self
         ])
     }
 

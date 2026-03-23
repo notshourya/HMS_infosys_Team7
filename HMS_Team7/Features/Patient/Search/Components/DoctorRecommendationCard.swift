@@ -1,5 +1,6 @@
 import SwiftUI
 
+@available(iOS 26, *)
 struct DoctorRecommendationCard: View {
     let doctor: HMSDoctor
     let departmentName: String
@@ -7,15 +8,11 @@ struct DoctorRecommendationCard: View {
 
     var body: some View {
         Button(action: onTap) {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(Color.accentColor.opacity(0.15))
-                        .frame(width: 50, height: 50)
-                    Text(doctor.name.prefix(1).uppercased())
-                        .font(.title2.bold())
-                        .foregroundColor(.accentColor)
-                }
+            HStack(spacing: 14) {
+                ProfileAvatarView(
+                    initials: String(doctor.name.prefix(2)).uppercased(),
+                    size: 48
+                )
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(doctor.name)
@@ -25,19 +22,20 @@ struct DoctorRecommendationCard: View {
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                     Text(departmentName)
-                        .font(.caption)
-                        .foregroundColor(.accentColor)
+                        .font(.caption.bold())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .foregroundStyle(.blue)
+                        .background(Capsule().fill(Color.blue.opacity(0.15)))
                 }
 
                 Spacer()
 
                 Image(systemName: "chevron.right")
-                    .foregroundColor(.secondary)
+                    .font(.caption.bold())
+                    .foregroundStyle(.tertiary)
             }
-            .padding()
-            .background(Color(.systemBackground))
-            .cornerRadius(12)
-            .shadow(color: .black.opacity(0.06), radius: 4, y: 2)
+            .glassCard(cornerRadius: 20)
         }
         .buttonStyle(.plain)
     }

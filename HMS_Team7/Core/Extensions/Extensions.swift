@@ -71,11 +71,7 @@ extension Color {
     static func accent(for role: UserRole) -> Color {
         switch role {
         case .patient: .hmsBlue
-        case .doctor: .hmsTeal
-        case .nurse: .hmsGreen
-        case .labStaff: .hmsPurple
-        case .pharmacyStaff: .hmsGreen
-        case .admin: .hmsRed
+        case .doctor, .nurse, .labStaff, .pharmacyStaff, .admin: .hmsTeal
         }
     }
 }
