@@ -51,6 +51,7 @@ enum ConversationBlock: Identifiable {
 struct AISymptomAssistantView: View {
     @EnvironmentObject private var dataStore: HMSDataStore
     @EnvironmentObject private var authService: AuthService
+    @EnvironmentObject private var healthKitService: HealthKitService
 
     @State private var blocks: [ConversationBlock] = []
     @State private var phase: AssistantPhase = .idle
@@ -304,26 +305,50 @@ extension AISymptomAssistantView {
         }
     }
 
+    private var hasMedicalHistory: Bool {
+        !dataStore.medicalHistory.isEmpty || !dataStore.medicationOrders.isEmpty
+    }
+
     private var consentPromptView: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "cross.circle.fill")
                     .foregroundColor(.accentColor)
                     .font(.title3)
-                Text("Would you like me to consider your medical history for better suggestions?")
+                Text(hasMedicalHistory
+                    ? "Would you like me to consider your medical history for better suggestions?"
+                    : "I don't see any medical history on file. Would you like me to use your Apple Health data instead?")
                     .font(.body)
             }
             if phase == .askingConsent {
-                HStack(spacing: 12) {
-                    Button("Yes, use my history") {
-                        handleConsent(accepted: true)
-                    }
-                    .buttonStyle(.borderedProminent)
+                if hasMedicalHistory {
+                    HStack(spacing: 12) {
+                        Button("Yes, use my history") {
+                            handleConsent(source: .medicalHistory)
+                        }
+                        .buttonStyle(.borderedProminent)
 
-                    Button("No, skip") {
-                        handleConsent(accepted: false)
+                        Button("No, skip") {
+                            handleConsent(source: .skip)
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.bordered)
+                } else {
+                    VStack(spacing: 8) {
+                        Button {
+                            handleConsent(source: .appleHealth)
+                        } label: {
+                            Label("Use Apple Health Data", systemImage: "heart.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.pink)
+
+                        Button("Skip, just find me a doctor") {
+                            handleConsent(source: .skip)
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
             }
         }
@@ -357,19 +382,82 @@ extension AISymptomAssistantView {
         }
     }
 
-    private func handleConsent(accepted: Bool) {
-        if accepted {
+    private enum ConsentSource {
+        case medicalHistory
+        case appleHealth
+        case skip
+    }
+
+    private func handleConsent(source: ConsentSource) {
+        switch source {
+        case .medicalHistory:
             patientContext = buildPatientContext()
             blocks.append(.userMessage(text: "Yes, use my medical history"))
-        } else {
+            phase = .analyzing
+            blocks.append(.loading())
+            Task { await analyzeSymptoms(originalSymptomText) }
+
+        case .appleHealth:
+            blocks.append(.userMessage(text: "Use my Apple Health data"))
+            phase = .analyzing
+            blocks.append(.loading())
+            Task {
+                await fetchHealthKitAndAnalyze()
+            }
+
+        case .skip:
             patientContext = nil
-            blocks.append(.userMessage(text: "No, skip medical history"))
+            blocks.append(.userMessage(text: "Skip, just find me a doctor"))
+            phase = .analyzing
+            blocks.append(.loading())
+            Task { await analyzeSymptoms(originalSymptomText) }
+        }
+    }
+
+    private func fetchHealthKitAndAnalyze() async {
+        // Request authorization if not already granted
+        if !healthKitService.isAuthorized {
+            _ = await healthKitService.requestAuthorization()
         }
 
-        phase = .analyzing
-        blocks.append(.loading())
+        // Fetch latest vitals
+        await healthKitService.fetchAllVitals()
 
-        Task { await analyzeSymptoms(originalSymptomText) }
+        let summary = healthKitService.healthSummary
+        var healthNotes: [String] = []
+
+        if let hr = summary.latestHeartRate {
+            healthNotes.append("Heart rate: \(Int(hr)) bpm")
+        }
+        if let sys = summary.latestSystolic, let dia = summary.latestDiastolic {
+            healthNotes.append("Blood pressure: \(Int(sys))/\(Int(dia))")
+        }
+        if let spo2 = summary.latestBloodOxygen {
+            healthNotes.append("Blood oxygen: \(Int(spo2 * 100))%")
+        }
+        if let steps = summary.todaySteps {
+            healthNotes.append("Steps today: \(Int(steps))")
+        }
+        if let sleep = summary.lastNightSleep {
+            healthNotes.append("Sleep last night: \(String(format: "%.1f", sleep)) hrs")
+        }
+        if let rhr = summary.restingHeartRate {
+            healthNotes.append("Resting heart rate: \(Int(rhr)) bpm")
+        }
+
+        if healthNotes.isEmpty {
+            patientContext = nil
+        } else {
+            patientContext = PatientContext(
+                conditions: [],
+                currentMedications: [],
+                recentLabTests: [],
+                allergies: [],
+                healthKitNotes: healthNotes
+            )
+        }
+
+        await analyzeSymptoms(originalSymptomText)
     }
 
     private func analyzeSymptoms(_ text: String) async {

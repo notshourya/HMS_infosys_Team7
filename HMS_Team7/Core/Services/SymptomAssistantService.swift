@@ -19,9 +19,9 @@ import FoundationModels
 @available(iOS 26, *)
 @Generable
 struct ConditionSuggestion: Sendable {
-    @Guide(description: "A simple, non-clinical area of concern in everyday language, e.g. 'Digestive issue' not 'Gastroesophageal reflux disease'")
+    @Guide(description: "A general body area or type of concern, e.g. 'Heart-related concern' or 'Digestive issue'. NEVER a disease or condition name.")
     var name: String
-    @Guide(description: "A brief, reassuring explanation in 1-2 sentences using plain language. Focus on what kind of doctor can help, not on what's wrong.")
+    @Guide(description: "A brief, reassuring 1-2 sentence explanation of why seeing a specialist would help. Do NOT name any disease or condition.")
     var description: String
 }
 
@@ -42,10 +42,11 @@ struct SymptomAnalysis: Sendable {
 
 @available(iOS 26, *)
 struct PatientContext: Sendable {
-    var conditions: [String]          // e.g. ["Diabetes Type 2", "Hypertension"]
-    var currentMedications: [String]
-    var recentLabTests: [String]
-    var allergies: [String]
+    var conditions: [String] = []
+    var currentMedications: [String] = []
+    var recentLabTests: [String] = []
+    var allergies: [String] = []
+    var healthKitNotes: [String] = []   // Vitals from Apple Health
 }
 
 // MARK: - Service
@@ -76,10 +77,11 @@ actor SymptomAssistantService {
         - If symptoms sound serious (chest pain + breathing difficulty, signs of stroke, severe bleeding), calmly but clearly note they should seek immediate care
 
         Rules:
-        - NEVER diagnose or name specific diseases/conditions in clinical terms
+        - ABSOLUTELY NEVER diagnose. Do NOT name any disease, condition, syndrome, or disorder. Not even as a possibility.
+        - Instead of naming conditions, describe the general area of the body or type of concern (e.g., "a heart-related concern", "something digestive", "a muscle or joint issue")
         - NEVER provide medical advice or treatment recommendations
         - Keep descriptions brief, plain, and reassuring
-        - Focus on connecting the patient to the right specialist, not on what might be wrong
+        - Focus ONLY on connecting the patient to the right specialist
         - Use everyday language a non-medical person would understand
         - You MUST ONLY suggest departments from this list: \(deptList)
         - Do NOT make up department names. Only use the exact names provided above.
@@ -110,6 +112,12 @@ actor SymptomAssistantService {
             }
             if !history.allergies.isEmpty {
                 userMessage += "\n- Allergies: \(history.allergies.joined(separator: ", "))"
+            }
+            if !history.healthKitNotes.isEmpty {
+                userMessage += "\n\nRecent vitals from Apple Health:"
+                for note in history.healthKitNotes {
+                    userMessage += "\n- \(note)"
+                }
             }
         }
 
