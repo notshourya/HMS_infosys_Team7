@@ -65,6 +65,7 @@ struct AISymptomAssistantView: View {
     @State private var patientContext: PatientContext?
     @State private var originalSymptomText = ""
 
+    private var model = SystemLanguageModel.default
     private let service = SymptomAssistantService()
     private let suggestionChips = [
         "Headache", "Stomach pain", "Fever", "Back pain",
@@ -72,9 +73,24 @@ struct AISymptomAssistantView: View {
     ]
 
     var body: some View {
-        if SystemLanguageModel.default.availability == .available {
+        switch model.availability {
+        case .available:
             conversationView
-        } else {
+        case .unavailable(.appleIntelligenceNotEnabled):
+            ContentUnavailableView(
+                "Apple Intelligence Required",
+                systemImage: "brain",
+                description: Text("Turn on Apple Intelligence in Settings to use the Symptom Assistant.")
+            )
+        case .unavailable(.modelNotReady):
+            VStack(spacing: 16) {
+                ProgressView()
+                Text("The AI model is downloading. Please try again later.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        default:
             PatientSearchView()
         }
     }
