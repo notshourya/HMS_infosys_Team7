@@ -159,10 +159,10 @@ When user selects the symptom-based method, navigate to `AISymptomAssistantView`
 ### Handoff to Confirmation
 
 `AISymptomAssistantView` presents `AppointmentBookingView` as a sheet with a new convenience init accepting:
-- `selectedDoctor`
-- `selectedDepartment`
-- `selectedSlot`
-- `selectedDate`
+- `selectedDoctor: HMSDoctor`
+- `selectedDepartment: Department`
+- `selectedSlot: DoctorSlot`
+- `selectedDate: Date`
 - Starting step: `.consentPrompt` (skips to consent + confirmation)
 
 ### Data Dependencies
