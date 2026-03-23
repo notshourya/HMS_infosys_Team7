@@ -63,6 +63,7 @@ struct AISymptomAssistantView: View {
     @State private var handoffSlot: String?
 
     @State private var patientContext: PatientContext?
+    @State private var originalSymptomText = ""
 
     private let service = SymptomAssistantService()
     private let suggestionChips = [
@@ -334,16 +335,18 @@ extension AISymptomAssistantView {
                 Text("Would you like me to consider your medical history for better suggestions?")
                     .font(.body)
             }
-            HStack(spacing: 12) {
-                Button("Yes, use my history") {
-                    handleConsent(accepted: true)
-                }
-                .buttonStyle(.borderedProminent)
+            if phase == .askingConsent {
+                HStack(spacing: 12) {
+                    Button("Yes, use my history") {
+                        handleConsent(accepted: true)
+                    }
+                    .buttonStyle(.borderedProminent)
 
-                Button("No, skip") {
-                    handleConsent(accepted: false)
+                    Button("No, skip") {
+                        handleConsent(accepted: false)
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
             }
         }
         .padding()
@@ -365,6 +368,7 @@ extension AISymptomAssistantView {
 
         if phase == .gatheringSymptoms || phase == .idle {
             if phase == .idle {
+                originalSymptomText = text
                 phase = .askingConsent
                 blocks.append(.consentPrompt())
             } else {
@@ -387,16 +391,7 @@ extension AISymptomAssistantView {
         phase = .analyzing
         blocks.append(.loading())
 
-        let symptomText = blocks.compactMap { block -> String? in
-            if case .userMessage(_, let text) = block,
-               text != "Yes, use my medical history",
-               text != "No, skip medical history" {
-                return text
-            }
-            return nil
-        }.first ?? ""
-
-        Task { await analyzeSymptoms(symptomText) }
+        Task { await analyzeSymptoms(originalSymptomText) }
     }
 
     private func analyzeSymptoms(_ text: String) async {
@@ -497,6 +492,7 @@ extension AISymptomAssistantView {
         blocks = []
         phase = .idle
         inputText = ""
+        originalSymptomText = ""
         patientContext = nil
         handoffDoctor = nil
         handoffDepartment = nil
