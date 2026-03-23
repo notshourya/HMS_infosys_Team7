@@ -86,6 +86,11 @@ struct DepartmentDraft {
     var symptomKeywords: [String]
 }
 
+struct WardDraft {
+    var wardName: String
+    var bedNumber: String
+}
+
 // MARK: - View Model
 
 @MainActor
@@ -406,6 +411,56 @@ class StaffManagementViewModel: ObservableObject {
             return nil
         } catch {
             return error.localizedDescription
+        }
+    }
+
+    // MARK: Create Ward/Bed
+
+    func createWard(draft: WardDraft) async -> String? {
+        let wardName = draft.wardName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bedNumber = draft.bedNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wardName.isEmpty else { return "Ward name is required." }
+        guard !bedNumber.isEmpty else { return "Bed number is required." }
+        guard let base = SupabaseConfig.url else { return "Not configured" }
+
+        let token = await freshToken()
+        let url = base.appendingPathComponent("rest/v1/beds")
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("return=representation", forHTTPHeaderField: "Prefer")
+
+        // `room` is populated from bed number to satisfy schemas where room may be required.
+        let body: [String: Any] = [
+            "ward": wardName,
+            "bed_number": bedNumber,
+            "room": bedNumber,
+            "status": "available",
+            "notes": "Added via Admin Staff Management"
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200...299).contains(status) else {
+                if let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    let message = (payload["message"] as? String)
+                        ?? (payload["error"] as? String)
+                        ?? (payload["hint"] as? String)
+                    if let message, !message.isEmpty { return message }
+                }
+                if let raw = String(data: data, encoding: .utf8), !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return raw
+                }
+                return "Server error (\(status))"
+            }
+            return nil
+        } catch {
+            return "Network error"
         }
     }
 
@@ -826,6 +881,7 @@ struct AdminStaffManagementView: View {
     @State private var selectedType: DepartmentType = .medical
     @State private var showAddDepartment = false
     @State private var showAddStaff = false
+    @State private var showAddWard = false
     @State private var showCSVUpload = false
 
     private let accentColor: Color = .teal
@@ -941,6 +997,9 @@ struct AdminStaffManagementView: View {
                         Button { showAddStaff = true } label: {
                             Label("Add Staff", systemImage: "person.badge.plus")
                         }
+                        Button { showAddWard = true } label: {
+                            Label("Add Ward", systemImage: "bed.double.fill")
+                        }
                         Button { showCSVUpload = true } label: {
                             Label("Upload CSV", systemImage: "doc.badge.plus")
                         }
@@ -955,6 +1014,9 @@ struct AdminStaffManagementView: View {
             }
             .sheet(isPresented: $showAddStaff) {
                 AddStaffSheet(vm: vm) { Task { await vm.reload() } }
+            }
+            .sheet(isPresented: $showAddWard) {
+                AddWardSheet(vm: vm) { Task { await vm.reload() } }
             }
             .sheet(isPresented: $showCSVUpload) {
                 CSVUploadSheet(vm: vm) { Task { await vm.reload() } }
@@ -1922,6 +1984,124 @@ struct AddStaffSheet: View {
             errorMessage = reason
         }
         isLoading = false
+    }
+}
+
+// MARK: - Add Ward Sheet
+
+private struct AddWardSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var vm: StaffManagementViewModel
+    let onSuccess: () -> Void
+
+    @State private var wardName = ""
+    @State private var bedNumber = ""
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    private let accentColor: Color = .teal
+
+    private var isValid: Bool {
+        !wardName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !bedNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    VStack(spacing: 16) {
+                        FloatingTextField(
+                            icon: "building.2.fill",
+                            placeholder: "Ward Name",
+                            text: $wardName,
+                            accentColor: accentColor
+                        )
+                        FloatingTextField(
+                            icon: "bed.double.fill",
+                            placeholder: "Bed Number",
+                            text: $bedNumber,
+                            accentColor: accentColor
+                        )
+                    }
+                    .padding(20)
+                    .glassCard()
+                    .padding(.horizontal, 20)
+
+                    if let err = errorMessage {
+                        ErrorTextView(message: err)
+                            .padding(.horizontal, 20)
+                    }
+
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        HStack(spacing: 10) {
+                            if isLoading {
+                                ProgressView().tint(.primary)
+                            } else {
+                                Image(systemName: "plus.circle.fill")
+                                    .foregroundStyle(accentColor.gradient)
+                            }
+                            Text("Create Ward")
+                                .font(.headline.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .controlSize(.large)
+                    .buttonStyle(.glassProminent)
+                    .tint(accentColor)
+                    .padding(.horizontal, 20)
+                    .disabled(!isValid || isLoading)
+
+                    Spacer(minLength: 40)
+                }
+                .padding(.top, 10)
+            }
+            .background {
+                RadialGradient(
+                    colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
+                    center: .top, startRadius: 10, endRadius: 1000
+                )
+                .ignoresSafeArea()
+            }
+            .navigationTitle("Add Ward")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                        .foregroundStyle(.red)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        if isLoading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(accentColor.gradient)
+                                .font(.title3)
+                        }
+                    }
+                    .disabled(!isValid || isLoading)
+                }
+            }
+        }
+    }
+
+    private func save() async {
+        errorMessage = nil
+        isLoading = true
+        let draft = WardDraft(wardName: wardName, bedNumber: bedNumber)
+        if let err = await vm.createWard(draft: draft) {
+            errorMessage = err
+            isLoading = false
+            return
+        }
+        onSuccess()
+        isLoading = false
+        dismiss()
     }
 }
 
