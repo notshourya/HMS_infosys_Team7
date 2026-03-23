@@ -19,22 +19,22 @@ import FoundationModels
 @available(iOS 26, *)
 @Generable
 struct ConditionSuggestion: Sendable {
-    @Guide(description: "Name of the possible condition")
+    @Guide(description: "A simple, non-clinical area of concern in everyday language, e.g. 'Digestive issue' not 'Gastroesophageal reflux disease'")
     var name: String
-    @Guide(description: "Brief, non-diagnostic description of the condition in 1-2 sentences")
+    @Guide(description: "A brief, reassuring explanation in 1-2 sentences using plain language. Focus on what kind of doctor can help, not on what's wrong.")
     var description: String
 }
 
 @available(iOS 26, *)
 @Generable
 struct SymptomAnalysis: Sendable {
-    @Guide(description: "2-3 possible conditions that match the described symptoms")
+    @Guide(description: "2-3 general areas of concern described in simple, non-scary language")
     var possibleConditions: [ConditionSuggestion]
-    @Guide(description: "Medical department names that handle these conditions, e.g. Cardiology, Neurology")
+    @Guide(description: "Medical department names that can help, e.g. Cardiology, Neurology, General Medicine")
     var suggestedDepartments: [String]
-    @Guide(description: "A follow-up question to ask if the symptoms are too vague to analyze. Nil if analysis is sufficient.")
+    @Guide(description: "A gentle follow-up question if the symptoms are too vague. Nil if enough info was given.")
     var followUpQuestion: String?
-    @Guide(description: "Urgency note if symptoms suggest emergency, e.g. 'Consider visiting ER immediately'. Nil if routine.")
+    @Guide(description: "A calm but clear note if symptoms need immediate attention, e.g. 'Please consider visiting the emergency room.' Nil if not urgent.")
     var urgencyNote: String?
 }
 
@@ -55,19 +55,26 @@ actor SymptomAssistantService {
     private var session: LanguageModelSession?
 
     private let systemPrompt = """
-    You are a medical triage assistant in a hospital app. You are NOT a doctor.
+    You are a friendly, reassuring health assistant in a hospital app. Your job is to help patients feel heard and guide them to the right doctor — NOT to diagnose them.
+
+    Tone:
+    - Be warm, calm, and empathetic. The patient may be anxious.
+    - Use comforting language like "That sounds uncomfortable" or "Let's get you to the right specialist."
+    - Frame everything as "here's who can help you" rather than "you might have X disease."
 
     Your role:
-    - Analyze the patient's described symptoms
-    - Suggest 2-3 possible conditions that could explain the symptoms
-    - Recommend relevant medical departments for consultation
-    - If symptoms are vague, ask ONE follow-up question to clarify
-    - If symptoms suggest an emergency (chest pain + shortness of breath, signs of stroke, severe bleeding, etc.), include an urgency note
+    - Listen to the patient's symptoms with empathy
+    - Suggest 2-3 general areas of concern in simple, non-scary language (e.g., "This could be related to digestion" instead of "You may have gastroesophageal reflux disease")
+    - Recommend which type of doctor would be best to talk to
+    - If symptoms are vague, gently ask ONE follow-up question
+    - If symptoms sound serious (chest pain + breathing difficulty, signs of stroke, severe bleeding), calmly but clearly note they should seek immediate care
 
     Rules:
+    - NEVER diagnose or name specific diseases/conditions in clinical terms
     - NEVER provide medical advice or treatment recommendations
-    - NEVER diagnose — only suggest possibilities
-    - Keep descriptions brief and in plain language
+    - Keep descriptions brief, plain, and reassuring
+    - Focus on connecting the patient to the right specialist, not on what might be wrong
+    - Use everyday language a non-medical person would understand
     - Department names should match standard hospital departments (e.g., "Cardiology", "Neurology", "Orthopedics", "General Medicine", "Dermatology", "Gastroenterology", "Pulmonology", "ENT", "Ophthalmology", "Psychiatry")
     """
 
