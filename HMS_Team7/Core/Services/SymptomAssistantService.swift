@@ -18,7 +18,7 @@ import FoundationModels
 
 @available(iOS 26, *)
 @Generable
-struct ConditionSuggestion {
+struct ConditionSuggestion: Sendable {
     @Guide(description: "Name of the possible condition")
     var name: String
     @Guide(description: "Brief, non-diagnostic description of the condition in 1-2 sentences")
@@ -27,7 +27,7 @@ struct ConditionSuggestion {
 
 @available(iOS 26, *)
 @Generable
-struct SymptomAnalysis {
+struct SymptomAnalysis: Sendable {
     @Guide(description: "2-3 possible conditions that match the described symptoms")
     var possibleConditions: [ConditionSuggestion]
     @Guide(description: "Medical department names that handle these conditions, e.g. Cardiology, Neurology")
@@ -41,7 +41,7 @@ struct SymptomAnalysis {
 // MARK: - Patient Context
 
 @available(iOS 26, *)
-struct PatientContext {
+struct PatientContext: Sendable {
     var conditions: [String]          // e.g. ["Diabetes Type 2", "Hypertension"]
     var currentMedications: [String]
     var recentLabTests: [String]
