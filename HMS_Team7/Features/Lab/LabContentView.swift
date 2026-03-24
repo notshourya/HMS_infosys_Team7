@@ -237,11 +237,6 @@ struct LabQueueView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             Spacer()
-            if !allActive.isEmpty {
-                Text("\(allActive.count) active")
-                    .font(.caption2.bold())
-                    .foregroundStyle(.teal)
-            }
         }
     }
 
@@ -323,62 +318,76 @@ struct LabQueueCard: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // Patient avatar with optional urgency dot
-            ZStack(alignment: .topTrailing) {
-                ProfileAvatarView(
-                    initials: patient?.initials ?? "?",
-                    size: 44,
-                    color: avatarColor
-                )
-                if labTest.urgency != .normal {
-                    Circle()
-                        .fill(labTest.urgency.color)
-                        .frame(width: 11, height: 11)
-                        .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
-                        .offset(x: 3, y: -3)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(labTest.testName)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Spacer()
+            HStack(alignment: .top, spacing: 14) {
+                // Patient avatar with optional urgency dot
+                ZStack(alignment: .topTrailing) {
+                    ProfileAvatarView(
+                        initials: patient?.initials ?? "?",
+                        size: 42,
+                        color: avatarColor
+                    )
                     if labTest.urgency != .normal {
-                        Text(labTest.urgency.displayName)
-                            .font(.caption2.bold())
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .foregroundStyle(labTest.urgency.color)
-                            .background(Capsule().fill(labTest.urgency.color.opacity(0.15)))
+                        Circle()
+                            .fill(labTest.urgency.color)
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
+                            .offset(x: 2, y: -2)
                     }
                 }
 
-                Text(patient?.fullName ?? "Unknown Patient")
-                    .font(.subheadline)
-                    .foregroundStyle(.primary.opacity(0.85))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .top) {
+                        Text(labTest.testName)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        if labTest.urgency != .normal {
+                            Text(labTest.urgency.displayName)
+                                .font(.system(size: 10, weight: .bold))
+                                .padding(.horizontal, 6).padding(.vertical, 3)
+                                .foregroundStyle(labTest.urgency.color)
+                                .background(Capsule().fill(labTest.urgency.color.opacity(0.15)))
+                        }
+                    }
 
-                if let doc = doctor {
-                    Text("Dr. \(doc.name)")
-                        .font(.caption)
+                    Text(patient?.fullName ?? "Unknown Patient")
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(.secondary)
-                }
 
-                HStack(spacing: 10) {
-                    Label(labTest.scheduledDate.mediumDateString, systemImage: "calendar")
-                    if let slot = labTest.timeSlot {
-                        Label(slot, systemImage: "clock")
+                    WrappingHStack(alignment: .leading, spacing: 10) {
+                        if let doc = doctor {
+                            HStack(spacing: 3) {
+                                Image(systemName: "stethoscope")
+                                Text(doc.name)
+                            }
+                        }
+                        HStack(spacing: 3) {
+                            Image(systemName: "calendar")
+                            Text(labTest.scheduledDate.mediumDateString)
+                        }
+                        if let slot = labTest.timeSlot {
+                            HStack(spacing: 3) {
+                                Image(systemName: "clock")
+                                Text(slot)
+                            }
+                        }
+                        if labTest.collectionType == .home {
+                            HStack(spacing: 3) {
+                                Image(systemName: "house.fill")
+                                Text("Home")
+                            }
+                        }
                     }
-                    if labTest.collectionType == .home {
-                        Label("Home", systemImage: "house.fill")
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
 
-                // Home collection status progress dots
-                if labTest.collectionType == .home, let hcs = labTest.homeCollectionStatus {
-                    homeCollectionDots(current: hcs)
+                    // Home collection status progress dots
+                    if labTest.collectionType == .home, let hcs = labTest.homeCollectionStatus {
+                        homeCollectionDots(current: hcs)
+                            .padding(.top, 4)
+                    }
                 }
             }
 
@@ -386,8 +395,9 @@ struct LabQueueCard: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.tertiary)
         }
-        .padding(14)
-        .glassCard()
+        .padding(.vertical, 8)
+        .padding(.horizontal, 4)
+        .glassCard(cornerRadius: 24)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(labTest.testName), \(patient?.fullName ?? "Unknown"), \(labTest.urgency.displayName) urgency")
     }
@@ -471,6 +481,7 @@ struct LabSearchView: View {
                         TextField("Patient, test name, or doctor…", text: $query)
                             .focused($searchFocused)
                             .autocorrectionDisabled()
+                            .submitLabel(.search)
                         if !query.isEmpty {
                             Button { query = "" } label: {
                                 Image(systemName: "xmark.circle.fill")
@@ -478,8 +489,7 @@ struct LabSearchView: View {
                             }
                         }
                     }
-                    .padding(12)
-                    .glassCard()
+                    .glassField(cornerRadius: 24)
                     .padding(.horizontal, 20)
                     .animateOnAppear(delay: 0)
 
@@ -536,7 +546,6 @@ struct LabSearchView: View {
             .toolbar {
                 ProfileToolbarButton(showProfile: $showProfile)
             }
-            .onAppear { searchFocused = true }
         }
     }
 
@@ -1153,8 +1162,11 @@ struct LabHistoryView: View {
                     } else {
                         LazyVStack(spacing: 10) {
                             ForEach(Array(historyTests.enumerated()), id: \.element.id) { index, test in
-                                LabHistoryCard(labTest: test)
-                                    .animateOnAppear(delay: Double(index) * 0.03)
+                                NavigationLink(destination: LabTestDetailView(labTest: test)) {
+                                    LabHistoryCard(labTest: test)
+                                }
+                                .buttonStyle(.plain)
+                                .animateOnAppear(delay: Double(index) * 0.03)
                             }
                         }
                         .padding(.horizontal, 20)
@@ -1227,43 +1239,61 @@ private struct LabHistoryCard: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ProfileAvatarView(
-                initials: patient?.initials ?? "?",
-                size: 44,
-                color: statusColor
-            )
+            HStack(alignment: .top, spacing: 14) {
+                ProfileAvatarView(
+                    initials: patient?.initials ?? "?",
+                    size: 42,
+                    color: statusColor
+                )
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(labTest.testName)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Spacer()
-                    Text(statusText)
-                        .font(.caption2.bold())
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .foregroundStyle(statusColor)
-                        .background(Capsule().fill(statusColor.opacity(0.15)))
-                }
-
-                Text(patient?.fullName ?? "Unknown Patient")
-                    .font(.subheadline)
-                    .foregroundStyle(.primary.opacity(0.85))
-
-                HStack(spacing: 10) {
-                    Label(labTest.updatedAt.mediumDateString, systemImage: "calendar")
-                    if labTest.collectionType == .home {
-                        Label("Home", systemImage: "house.fill")
-                    } else {
-                        Label("Lab Visit", systemImage: "building.2.fill")
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .top) {
+                        Text(labTest.testName)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Text(statusText)
+                            .font(.system(size: 10, weight: .bold))
+                            .padding(.horizontal, 6).padding(.vertical, 3)
+                            .foregroundStyle(statusColor)
+                            .background(Capsule().fill(statusColor.opacity(0.15)))
                     }
+
+                    Text(patient?.fullName ?? "Unknown Patient")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+
+                    WrappingHStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "calendar")
+                            Text(labTest.updatedAt.mediumDateString)
+                        }
+                        if labTest.collectionType == .home {
+                            HStack(spacing: 3) {
+                                Image(systemName: "house.fill")
+                                Text("Home")
+                            }
+                        } else {
+                            HStack(spacing: 3) {
+                                Image(systemName: "building.2.fill")
+                                Text("Lab Visit")
+                            }
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
             }
+
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
         }
-        .padding(14)
-        .glassCard()
+        .padding(.vertical, 8)
+        .padding(.horizontal, 4) // Slight horizontal bump since glassCard has 20pt padding
+        .glassCard(cornerRadius: 24)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(labTest.testName), \(patient?.fullName ?? "Unknown"), \(statusText)")
     }
