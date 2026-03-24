@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import QuickLook
 
 struct DoctorPatientRecordsView: View {
     @EnvironmentObject var dataStore: HMSDataStore
@@ -17,6 +18,7 @@ struct DoctorPatientRecordsView: View {
     @State private var showAccessRequestSheet: HMSLabTest? = nil
 
     @State private var selectedTab: RecordTab = .overview
+    @State private var showLabResultDetail: HMSLabTest? = nil
     private let accentColor: Color = .teal
 
     enum RecordTab: String, CaseIterable {
@@ -109,6 +111,9 @@ struct DoctorPatientRecordsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $showAccessRequestSheet) { test in
             LabResultAccessRequestSheet(test: test, patient: patient)
+        }
+        .sheet(item: $showLabResultDetail) { test in
+            DoctorLabResultDetailSheet(test: test, patient: patient)
         }
     }
 
@@ -303,16 +308,34 @@ struct DoctorPatientRecordsView: View {
                         // Result access section
                         if result != nil {
                             Divider()
-                            if isApproved {
-                                // Show summary
-                                if let params = result?.resultSummary, !params.isEmpty {
+                            if isApproved || (test.sendToDoctor && result?.doctorKey != nil) {
+                                // Tap to view full results
+                                Button {
+                                    showLabResultDetail = test
+                                } label: {
                                     HStack(spacing: 6) {
-                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.caption)
-                                        Text("\(params.count) parameters — \(params.filter { $0.flag == .high || $0.flag == .low || $0.flag == .critical }.count) abnormal")
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(.green)
                                             .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                        if let params = result?.resultSummary, !params.isEmpty {
+                                            Text("\(params.count) parameters — \(params.filter { $0.flag == .high || $0.flag == .low || $0.flag == .critical }.count) abnormal")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        } else if result?.isEncrypted == true {
+                                            Text("Encrypted results available")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Text("View")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(.teal)
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2.bold())
+                                            .foregroundStyle(.tertiary)
                                     }
                                 }
+                                .buttonStyle(.plain)
                             } else if isPending {
                                 HStack(spacing: 6) {
                                     ProgressView().scaleEffect(0.7)
@@ -482,6 +505,641 @@ struct DoctorPatientRecordsView: View {
         case .cancelled: .red
         default: .gray
         }
+    }
+}
+
+// MARK: - Doctor Lab Result Detail Sheet
+
+struct DoctorLabResultDetailSheet: View {
+    @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var cryptoService: CryptoService
+    @Environment(\.dismiss) private var dismiss
+
+    let test: HMSLabTest
+    let patient: HMSPatient
+
+    // Decryption state
+    @State private var decryptedTemplate: LabReportTemplate?
+    @State private var isDecrypting = false
+    @State private var decryptError: String?
+    @State private var hasLoggedView = false
+    @State private var expandedSections: Set<UUID> = []
+
+    // PDF QuickLook
+    @State private var pdfPreviewURL: URL?
+    @State private var isLoadingPDF = false
+
+    // Doctor Notes
+    @State private var doctorNotes: [DoctorLabNote] = []
+    @State private var decryptedNotes: [UUID: String] = [:]
+    @State private var isLoadingNotes = false
+    @State private var showNoteEditor = false
+    @State private var noteText = ""
+    @State private var isSavingNote = false
+    @State private var noteError: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    // Patient + Test header
+                    VStack(spacing: 12) {
+                        ProfileAvatarView(initials: patient.initials, size: 56, color: .blue)
+                        Text(patient.fullName).font(.headline)
+                        Text(test.testName).font(.title2.bold())
+                        Text(test.scheduledDate.mediumDateString)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .glassCard()
+                    .padding(.horizontal, 20)
+                    .animateOnAppear(delay: 0)
+
+                    // Results
+                    if isDecrypting {
+                        HStack(spacing: 10) {
+                            ProgressView().scaleEffect(0.8)
+                            Text("Decrypting results…").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(16)
+                        .glassCard()
+                        .padding(.horizontal, 20)
+                    } else if let template = decryptedTemplate {
+                        // Summary cards
+                        doctorSummaryCards(template: template)
+                            .animateOnAppear(delay: 0.05)
+
+                        // Imaging or parametric results
+                        if LabPanelLibrary.isImaging(test.testName) {
+                            doctorImagingView(template: template)
+                                .animateOnAppear(delay: 0.1)
+                        } else {
+                            ForEach(template.sections) { section in
+                                doctorParameterSection(section: section)
+                            }
+                            .animateOnAppear(delay: 0.1)
+                        }
+
+                        // E2EE badge
+                        HStack(spacing: 6) {
+                            Image(systemName: "lock.shield.fill").font(.caption).foregroundStyle(.green)
+                            Text("Decrypted on-device — end-to-end encrypted")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 20)
+
+                        // PDF button
+                        let result = dataStore.labResults.first { $0.labTestId == test.id }
+                        if result?.pdfStoragePath != nil {
+                            Button {
+                                Task { await loadPDF() }
+                            } label: {
+                                HStack {
+                                    if isLoadingPDF { ProgressView().tint(.white) }
+                                    else { Image(systemName: "doc.fill") }
+                                    Text("View PDF Report").font(.headline.weight(.semibold))
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .controlSize(.large)
+                            .buttonStyle(.glassProminent)
+                            .tint(Color.blue.gradient)
+                            .disabled(isLoadingPDF)
+                            .padding(.horizontal, 20)
+                            .animateOnAppear(delay: 0.15)
+                        }
+
+                        // Doctor Notes section
+                        doctorNotesEditorSection
+                            .animateOnAppear(delay: 0.2)
+
+                    } else if let decryptError {
+                        // Fallback to legacy
+                        let result = dataStore.labResults.first { $0.labTestId == test.id }
+                        if let params = result?.resultSummary, !params.isEmpty {
+                            legacyDoctorResultsView(parameters: params)
+                        } else {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                                Text(decryptError).font(.caption).foregroundStyle(.secondary)
+                            }
+                            .padding(16)
+                            .glassCard()
+                            .padding(.horizontal, 20)
+                        }
+                    }
+
+                    Spacer(minLength: 40)
+                }
+                .padding(.top, 10)
+            }
+            .background {
+                RadialGradient(
+                    colors: [Color.teal.opacity(0.12), Color(.systemGroupedBackground)],
+                    center: .top, startRadius: 10, endRadius: 1000
+                )
+                .ignoresSafeArea()
+            }
+            .navigationTitle("Lab Result")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .quickLookPreview($pdfPreviewURL)
+            .task {
+                await decryptResult()
+                await loadDoctorNotes()
+            }
+        }
+    }
+
+    // MARK: - Summary Cards
+
+    @ViewBuilder
+    private func doctorSummaryCards(template: LabReportTemplate) -> some View {
+        let allParams = template.allParameters
+        let normalCount = allParams.filter { !$0.flag.isAbnormal }.count
+        let abnormalCount = template.abnormalCount
+        let criticalCount = allParams.filter { $0.flag == .critical || $0.flag == .positive || $0.flag == .reactive }.count
+
+        HStack(spacing: 10) {
+            DashboardStatPill(icon: "checkmark.circle.fill", label: "Normal",
+                              value: "\(normalCount)", color: .green)
+            DashboardStatPill(icon: "exclamationmark.triangle.fill", label: "Abnormal",
+                              value: "\(abnormalCount)",
+                              color: abnormalCount > 0 ? .orange : .green)
+            if criticalCount > 0 {
+                DashboardStatPill(icon: "exclamationmark.octagon.fill", label: "Critical",
+                                  value: "\(criticalCount)", color: .red)
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    // MARK: - Parameter Sections
+
+    @ViewBuilder
+    private func doctorParameterSection(section: LabReportSection) -> some View {
+        let isExpanded = expandedSections.contains(section.id)
+        let sectionAbnormal = section.parameters.filter(\.flag.isAbnormal).count
+
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                    if isExpanded { expandedSections.remove(section.id) }
+                    else { expandedSections.insert(section.id) }
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Text(section.title).font(.subheadline.bold()).foregroundColor(.primary)
+                    Spacer()
+                    if sectionAbnormal > 0 {
+                        Text("\(sectionAbnormal) abnormal")
+                            .font(.caption2.bold()).foregroundStyle(.orange)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Capsule().fill(Color.orange.opacity(0.15)))
+                    } else {
+                        Text("All normal").font(.caption2).foregroundStyle(.green)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption.bold()).foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                Divider().padding(.leading, 16)
+                ForEach(Array(section.parameters.enumerated()), id: \.element.id) { idx, param in
+                    HStack(spacing: 12) {
+                        Image(systemName: param.flag.icon)
+                            .foregroundStyle(param.flag.color.gradient)
+                            .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(param.name).font(.subheadline.bold())
+                            if let range = param.referenceRange {
+                                Text("Ref: \(range)").font(.caption2).foregroundStyle(.tertiary)
+                            }
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 1) {
+                            HStack(spacing: 3) {
+                                Text(param.value.displayString)
+                                    .font(.subheadline.bold().monospacedDigit())
+                                    .foregroundStyle(param.flag.color)
+                                if let unit = param.unit, !unit.isEmpty {
+                                    Text(unit).font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                            if param.flag != .normal {
+                                Text(param.flag.displayName)
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(param.flag.color)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    if idx < section.parameters.count - 1 {
+                        Divider().padding(.leading, 48)
+                    }
+                }
+                .padding(.bottom, 8)
+            }
+        }
+        .glassCard()
+        .padding(.horizontal, 20)
+        .padding(.bottom, 4)
+    }
+
+    // MARK: - Imaging View
+
+    @ViewBuilder
+    private func doctorImagingView(template: LabReportTemplate) -> some View {
+        ForEach(template.sections) { section in
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: section.title.lowercased().contains("impression") ? "brain.head.profile" : "doc.text.magnifyingglass")
+                        .foregroundStyle(.blue.gradient)
+                    Text(section.title).font(.subheadline.bold())
+                }
+                .padding(.horizontal, 16).padding(.top, 12)
+
+                ForEach(section.parameters) { param in
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !param.name.isEmpty && param.name.lowercased() != section.title.lowercased() {
+                            Text(param.name).font(.caption.bold()).foregroundStyle(.secondary)
+                        }
+                        Text(param.value.displayString)
+                            .font(.subheadline).foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+            .padding(.bottom, 12)
+            .glassCard()
+            .padding(.horizontal, 20)
+        }
+
+        if let labNotes = template.labNotes, !labNotes.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "note.text").foregroundStyle(.purple.gradient)
+                    Text("Lab Notes").font(.subheadline.bold())
+                }
+                Text(labNotes).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .padding(16)
+            .glassCard()
+            .padding(.horizontal, 20)
+        }
+    }
+
+    // MARK: - Legacy Results
+
+    @ViewBuilder
+    private func legacyDoctorResultsView(parameters: [LabResultParameter]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(parameters.enumerated()), id: \.offset) { idx, param in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(param.testParameter).font(.subheadline.bold())
+                        if let range = param.referenceRange {
+                            Text("Ref: \(range)").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Text(param.value).font(.subheadline.bold().monospacedDigit())
+                        if let unit = param.unit { Text(unit).font(.caption2) }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                if idx < parameters.count - 1 { Divider().padding(.leading, 16) }
+            }
+        }
+        .glassCard()
+        .padding(.horizontal, 20)
+    }
+
+    // MARK: - Doctor Notes Editor Section
+
+    @ViewBuilder
+    private var doctorNotesEditorSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Clinical Notes", icon: "note.text")
+                .padding(.horizontal, 20)
+
+            // Existing notes
+            if isLoadingNotes {
+                HStack(spacing: 10) {
+                    ProgressView().scaleEffect(0.8)
+                    Text("Loading notes…").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(16)
+                .glassCard()
+                .padding(.horizontal, 20)
+            } else {
+                ForEach(doctorNotes) { note in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(note.createdAt, style: .date)
+                                .font(.caption.bold())
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Image(systemName: "lock.shield.fill")
+                                .font(.caption2).foregroundStyle(.green)
+                        }
+                        if let text = decryptedNotes[note.id] {
+                            Text(text).font(.subheadline)
+                        } else {
+                            Text("Unable to decrypt").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .glassCard()
+                    .padding(.horizontal, 20)
+                }
+            }
+
+            // Add note button / editor
+            if showNoteEditor {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Add Clinical Note")
+                        .font(.subheadline.bold())
+
+                    TextField("Write your clinical note…", text: $noteText, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .lineLimit(3...8)
+
+                    if let err = noteError {
+                        Text(err).font(.caption).foregroundStyle(.red)
+                    }
+
+                    HStack {
+                        Button("Cancel") {
+                            withAnimation { showNoteEditor = false; noteText = ""; noteError = nil }
+                        }
+                        .foregroundStyle(.red)
+
+                        Spacer()
+
+                        Button {
+                            Task { await saveNote() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isSavingNote { ProgressView().scaleEffect(0.7) }
+                                else { Image(systemName: "lock.fill") }
+                                Text(isSavingNote ? "Encrypting…" : "Save Note")
+                                    .font(.subheadline.bold())
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.teal)
+                        .disabled(noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSavingNote)
+                    }
+                }
+                .glassCard()
+                .padding(.horizontal, 20)
+            } else {
+                Button {
+                    withAnimation { showNoteEditor = true }
+                } label: {
+                    HStack {
+                        Image(systemName: "plus.circle.fill")
+                        Text("Add Clinical Note")
+                            .font(.subheadline.bold())
+                    }
+                    .foregroundStyle(.teal)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .glassCard()
+                    .padding(.horizontal, 20)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - Decryption
+
+    @MainActor
+    private func decryptResult() async {
+        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+              result.isEncrypted,
+              let ciphertextBase64 = result.resultCiphertext,
+              let ciphertextData = Data(base64Encoded: ciphertextBase64),
+              let userId = auth.currentUserId,
+              let accessToken = auth.currentAccessToken
+        else { return }
+
+        // Doctor uses doctorKey
+        let keyString = result.doctorKey
+        guard let keyStr = keyString,
+              let wrap = LabEncryptionHelper.decodeKeyWrap(keyStr)
+        else {
+            decryptError = "No decryption key available. The patient may need to grant access."
+            return
+        }
+
+        isDecrypting = true
+        do {
+            let decryptedData = try cryptoService.decryptFromRecipientWrap(
+                ciphertext: ciphertextData,
+                encryptedKeys: [userId: wrap],
+                ourUserId: userId
+            )
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let template = try decoder.decode(LabReportTemplate.self, from: decryptedData)
+            decryptedTemplate = template
+
+            // Auto-expand abnormal sections
+            for section in template.sections {
+                if section.parameters.contains(where: \.flag.isAbnormal) {
+                    expandedSections.insert(section.id)
+                }
+            }
+            isDecrypting = false
+
+            // Log doctor_viewed audit event
+            if !hasLoggedView {
+                hasLoggedView = true
+                try? await LabResultService.shared.logAuditEvent(
+                    labResultId: result.id,
+                    labTestId: test.id,
+                    patientId: result.patientId,
+                    actorId: userId,
+                    eventType: .doctorViewed,
+                    accessToken: accessToken
+                )
+            }
+        } catch {
+            isDecrypting = false
+            decryptError = "Could not decrypt: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Load PDF
+
+    @MainActor
+    private func loadPDF() async {
+        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+              let storagePath = result.pdfStoragePath,
+              let accessToken = auth.currentAccessToken,
+              let userId = auth.currentUserId
+        else { return }
+
+        isLoadingPDF = true
+        do {
+            let encryptedData = try await LabResultService.shared.downloadFromStorage(
+                path: storagePath, accessToken: accessToken
+            )
+            guard let keyStr = result.doctorKey,
+                  let wrap = LabEncryptionHelper.decodeKeyWrap(keyStr)
+            else { isLoadingPDF = false; return }
+
+            let pdfData = try cryptoService.decryptFromRecipientWrap(
+                ciphertext: encryptedData,
+                encryptedKeys: [userId: wrap],
+                ourUserId: userId
+            )
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("doctor_\(test.id).pdf")
+            try pdfData.write(to: tmpURL)
+            pdfPreviewURL = tmpURL
+        } catch {}
+        isLoadingPDF = false
+    }
+
+    // MARK: - Doctor Notes
+
+    @MainActor
+    private func loadDoctorNotes() async {
+        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+              let accessToken = auth.currentAccessToken,
+              let userId = auth.currentUserId
+        else { return }
+
+        isLoadingNotes = true
+        do {
+            let notes = try await LabResultService.shared.fetchDoctorNotes(
+                labResultId: result.id, accessToken: accessToken
+            )
+            doctorNotes = notes
+
+            for note in notes {
+                guard let wrap = LabEncryptionHelper.decodeKeyWrap(note.doctorKey),
+                      let cipherData = Data(base64Encoded: note.noteCiphertext)
+                else { continue }
+                do {
+                    let plainData = try cryptoService.decryptFromRecipientWrap(
+                        ciphertext: cipherData,
+                        encryptedKeys: [userId: wrap],
+                        ourUserId: userId
+                    )
+                    if let text = String(data: plainData, encoding: .utf8) {
+                        decryptedNotes[note.id] = text
+                    }
+                } catch {}
+            }
+        } catch {}
+        isLoadingNotes = false
+    }
+
+    @MainActor
+    private func saveNote() async {
+        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+              let accessToken = auth.currentAccessToken,
+              let doctorId = auth.currentUserId
+        else { return }
+
+        let trimmed = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        isSavingNote = true
+        noteError = nil
+
+        do {
+            let plainData = Data(trimmed.utf8)
+
+            // Fetch patient's public key for encryption
+            guard let patientPubKeyData = try await LabResultService.shared.fetchPublicKey(
+                userId: test.patientId, accessToken: accessToken
+            ) else {
+                noteError = "Could not fetch patient's encryption key."
+                isSavingNote = false
+                return
+            }
+
+            // Fetch doctor's own public key
+            guard let doctorPubKeyData = try await LabResultService.shared.fetchPublicKey(
+                userId: doctorId, accessToken: accessToken
+            ) else {
+                noteError = "Could not fetch your encryption key."
+                isSavingNote = false
+                return
+            }
+
+            // Encrypt for both recipients
+            let recipientKeys: [UUID: Data] = [
+                test.patientId: patientPubKeyData,
+                doctorId: doctorPubKeyData,
+            ]
+            let (ciphertext, encryptedKeys) = try cryptoService.encryptForRecipients(
+                data: plainData,
+                recipientPublicKeys: recipientKeys
+            )
+
+            // Encode key wraps
+            guard let patientKeyWrap = encryptedKeys[test.patientId],
+                  let doctorKeyWrap = encryptedKeys[doctorId],
+                  let patientKeyStr = LabEncryptionHelper.encodeKeyWrap(patientKeyWrap),
+                  let doctorKeyStr = LabEncryptionHelper.encodeKeyWrap(doctorKeyWrap)
+            else {
+                noteError = "Encryption key encoding failed."
+                isSavingNote = false
+                return
+            }
+
+            let savedNote = try await LabResultService.shared.saveDoctorNote(
+                labResultId: result.id,
+                labTestId: test.id,
+                doctorId: doctorId,
+                patientId: test.patientId,
+                noteCiphertext: ciphertext.base64EncodedString(),
+                patientKey: patientKeyStr,
+                doctorKey: doctorKeyStr,
+                accessToken: accessToken
+            )
+
+            // Add to local state
+            doctorNotes.insert(savedNote, at: 0)
+            decryptedNotes[savedNote.id] = trimmed
+
+            // Log audit event
+            try? await LabResultService.shared.logAuditEvent(
+                labResultId: result.id,
+                labTestId: test.id,
+                patientId: test.patientId,
+                actorId: doctorId,
+                eventType: .doctorViewed,
+                metadata: ["action": "note_added"],
+                accessToken: accessToken
+            )
+
+            noteText = ""
+            showNoteEditor = false
+            HapticService.success()
+        } catch {
+            noteError = error.localizedDescription
+        }
+        isSavingNote = false
     }
 }
 

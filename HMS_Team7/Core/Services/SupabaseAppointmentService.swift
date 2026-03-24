@@ -191,6 +191,37 @@ actor SupabaseAppointmentService {
         }
     }
 
+    /// Lightweight patient fetch using only the profiles table (no patient_accounts).
+    /// Used as fallback when patient_accounts RLS blocks the caller (e.g. lab staff).
+    func fetchPatientProfiles(accessToken: String, patientIds: [UUID]) async throws -> [HMSPatient] {
+        let uniqueIds = Array(Set(patientIds))
+        guard !uniqueIds.isEmpty else { return [] }
+
+        let profiles: [ProfileRecord] = try await get(
+            path: "rest/v1/profiles",
+            queryItems: [
+                URLQueryItem(name: "select", value: "id,full_name,is_active"),
+                URLQueryItem(name: "id", value: "in.(\(uniqueIds.map { $0.uuidString.lowercased() }.joined(separator: ",")))")
+            ],
+            accessToken: accessToken
+        )
+
+        let fallbackDOB = Calendar.current.date(byAdding: .year, value: -30, to: Date()) ?? Date()
+        return profiles.map { profile in
+            HMSPatient(
+                id: profile.id,
+                name: profile.fullName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                    ? (profile.fullName ?? "Patient")
+                    : "Patient",
+                dob: fallbackDOB,
+                gender: "Unknown",
+                bloodType: nil,
+                encryptedProfile: nil,
+                healthkitConsent: false
+            )
+        }
+    }
+
     func fetchDoctorAppointments(accessToken: String, doctorId: UUID) async throws -> [SupabaseAppointmentRecord] {
         try await get(
             path: "rest/v1/appointments",

@@ -403,6 +403,14 @@ struct LabTestDetailSheet: View {
     @State private var pdfPreviewURL: URL?
     @State private var isLoadingPDF = false
 
+    // Doctor Notes
+    @State private var doctorNotes: [DoctorLabNote] = []
+    @State private var decryptedNotes: [UUID: String] = [:]
+    @State private var isLoadingNotes = false
+
+    // Expandable sections
+    @State private var expandedSections: Set<UUID> = []
+
     private let timeSlots = [
         "8:00 AM", "8:30 AM", "9:00 AM", "9:30 AM",
         "10:00 AM", "10:30 AM", "11:00 AM", "11:30 AM",
@@ -609,6 +617,7 @@ struct LabTestDetailSheet: View {
                 // Decrypt result on first appearance (if results ready)
                 if test.status == .completed && decryptedTemplate == nil {
                     await decryptResult()
+                    await loadDoctorNotes()
                 }
             }
         }
@@ -633,68 +642,21 @@ struct LabTestDetailSheet: View {
                 .glassCard()
                 .padding(.horizontal, 20)
             } else if let template = decryptedTemplate {
-                // E2EE decrypted template display
-                ForEach(template.sections) { section in
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(section.title)
-                            .font(.caption.bold())
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 12)
-                            .padding(.bottom, 4)
+                // Summary Cards (color-coded overview)
+                resultSummaryCards(template: template)
 
-                        ForEach(Array(section.parameters.enumerated()), id: \.element.id) { idx, param in
-                            HStack(spacing: 12) {
-                                Image(systemName: param.flag.icon)
-                                    .foregroundStyle(param.flag.color.gradient)
-                                    .frame(width: 20)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(param.name).font(.subheadline.bold())
-                                    if let range = param.referenceRange {
-                                        Text("Ref: \(range)").font(.caption2).foregroundStyle(.tertiary)
-                                    }
-                                }
-                                Spacer()
-                                VStack(alignment: .trailing, spacing: 1) {
-                                    HStack(spacing: 3) {
-                                        Text(param.value.displayString)
-                                            .font(.subheadline.bold().monospacedDigit())
-                                            .foregroundStyle(param.flag.color)
-                                        if let unit = param.unit, !unit.isEmpty {
-                                            Text(unit).font(.caption2).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    if param.flag != .normal {
-                                        Text(param.flag.displayName)
-                                            .font(.caption2.bold())
-                                            .foregroundStyle(param.flag.color)
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            if idx < section.parameters.count - 1 {
-                                Divider().padding(.leading, 48)
-                            }
-                        }
-                        .padding(.bottom, 8)
+                // Imaging results: findings + impression
+                if LabPanelLibrary.isImaging(test.testName) {
+                    imagingResultView(template: template)
+                } else {
+                    // Expandable parameter sections
+                    ForEach(template.sections) { section in
+                        expandableParameterSection(section: section)
                     }
-                    .glassCard()
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
                 }
 
-                // Summary stats
-                HStack(spacing: 12) {
-                    DashboardStatPill(icon: "list.number", label: "Parameters",
-                                      value: "\(template.parameterCount)", color: .purple)
-                    DashboardStatPill(icon: "exclamationmark.triangle.fill", label: "Abnormal",
-                                      value: "\(template.abnormalCount)",
-                                      color: template.abnormalCount > 0 ? .orange : .green)
-                }
-                .padding(.horizontal, 20)
-
-                if let labName = decryptedTemplate?.labName {
+                // Lab info + E2EE badge
+                if let labName = template.labName {
                     HStack(spacing: 6) {
                         Image(systemName: "building.2.fill").font(.caption).foregroundStyle(.secondary)
                         Text("Lab: \(labName)").font(.caption).foregroundStyle(.secondary)
@@ -702,7 +664,6 @@ struct LabTestDetailSheet: View {
                     .padding(.horizontal, 20)
                 }
 
-                // E2EE badge
                 HStack(spacing: 6) {
                     Image(systemName: "lock.shield.fill").font(.caption).foregroundStyle(.green)
                     Text("Decrypted on-device — end-to-end encrypted")
@@ -710,8 +671,10 @@ struct LabTestDetailSheet: View {
                 }
                 .padding(.horizontal, 20)
 
+                // Doctor Notes Section
+                doctorNotesSection
+
             } else if let decryptError {
-                // Fallback to legacy plain result
                 if let result, let parameters = result.resultSummary, !parameters.isEmpty {
                     legacyResultsView(parameters: parameters)
                 } else {
@@ -733,6 +696,311 @@ struct LabTestDetailSheet: View {
                 .padding(16)
                 .glassCard()
                 .padding(.horizontal, 20)
+            }
+        }
+    }
+
+    // MARK: - Summary Cards
+
+    @ViewBuilder
+    private func resultSummaryCards(template: LabReportTemplate) -> some View {
+        let allParams = template.allParameters
+        let normalCount = allParams.filter { !$0.flag.isAbnormal }.count
+        let abnormalCount = template.abnormalCount
+        let criticalCount = allParams.filter { $0.flag == .critical || $0.flag == .positive || $0.flag == .reactive }.count
+
+        // Top-level summary pills
+        HStack(spacing: 10) {
+            summaryPill(
+                icon: "checkmark.circle.fill",
+                label: "Normal",
+                value: "\(normalCount)",
+                color: .green
+            )
+            summaryPill(
+                icon: "exclamationmark.triangle.fill",
+                label: "Abnormal",
+                value: "\(abnormalCount)",
+                color: abnormalCount > 0 ? .orange : .green
+            )
+            if criticalCount > 0 {
+                summaryPill(
+                    icon: "exclamationmark.octagon.fill",
+                    label: "Critical",
+                    value: "\(criticalCount)",
+                    color: .red
+                )
+            }
+        }
+        .padding(.horizontal, 20)
+
+        // Per-section mini-cards
+        if template.sections.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(template.sections) { section in
+                        let sectionAbnormal = section.parameters.filter(\.flag.isAbnormal).count
+                        let sectionColor: Color = sectionAbnormal > 0 ? .orange : .green
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(sectionColor.opacity(0.2))
+                                    .frame(width: 8, height: 8)
+                                Text(section.title)
+                                    .font(.caption.bold())
+                                    .lineLimit(1)
+                            }
+                            HStack(spacing: 4) {
+                                Text("\(section.parameters.count)")
+                                    .font(.title3.bold().monospacedDigit())
+                                Text("params")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if sectionAbnormal > 0 {
+                                Text("\(sectionAbnormal) abnormal")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(.orange)
+                            } else {
+                                Text("All normal")
+                                    .font(.caption2)
+                                    .foregroundStyle(.green)
+                            }
+                        }
+                        .padding(12)
+                        .frame(minWidth: 120)
+                        .glassCard(cornerRadius: 16)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func summaryPill(icon: String, label: String, value: String, color: Color) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.caption)
+                .foregroundStyle(color.gradient)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(value).font(.headline.bold().monospacedDigit())
+                Text(label).font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .padding(.horizontal, 8)
+        .glassCard(cornerRadius: 14)
+    }
+
+    // MARK: - Expandable Parameter Sections
+
+    @ViewBuilder
+    private func expandableParameterSection(section: LabReportSection) -> some View {
+        let isExpanded = expandedSections.contains(section.id)
+        let sectionAbnormal = section.parameters.filter(\.flag.isAbnormal).count
+
+        VStack(alignment: .leading, spacing: 0) {
+            // Section header (tap to expand/collapse)
+            Button {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                    if isExpanded {
+                        expandedSections.remove(section.id)
+                    } else {
+                        expandedSections.insert(section.id)
+                    }
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Text(section.title)
+                        .font(.subheadline.bold())
+                        .foregroundColor(.primary)
+                    Spacer()
+                    if sectionAbnormal > 0 {
+                        Text("\(sectionAbnormal) abnormal")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.orange.opacity(0.15)))
+                    } else {
+                        Text("All normal")
+                            .font(.caption2)
+                            .foregroundStyle(.green)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption.bold())
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .buttonStyle(.plain)
+
+            // Expanded parameters
+            if isExpanded {
+                Divider().padding(.leading, 16)
+                ForEach(Array(section.parameters.enumerated()), id: \.element.id) { idx, param in
+                    HStack(spacing: 12) {
+                        Image(systemName: param.flag.icon)
+                            .foregroundStyle(param.flag.color.gradient)
+                            .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(param.name).font(.subheadline.bold())
+                            if let range = param.referenceRange {
+                                Text("Ref: \(range)").font(.caption2).foregroundStyle(.tertiary)
+                            }
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 1) {
+                            HStack(spacing: 3) {
+                                Text(param.value.displayString)
+                                    .font(.subheadline.bold().monospacedDigit())
+                                    .foregroundStyle(param.flag.color)
+                                if let unit = param.unit, !unit.isEmpty {
+                                    Text(unit).font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                            if param.flag != .normal {
+                                Text(param.flag.displayName)
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(param.flag.color)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    if idx < section.parameters.count - 1 {
+                        Divider().padding(.leading, 48)
+                    }
+                }
+                .padding(.bottom, 8)
+            }
+        }
+        .glassCard()
+        .padding(.horizontal, 20)
+        .padding(.bottom, 4)
+    }
+
+    // MARK: - Imaging Result View
+
+    @ViewBuilder
+    private func imagingResultView(template: LabReportTemplate) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Findings + Impression from sections
+            ForEach(template.sections) { section in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: section.title.lowercased().contains("impression") ? "brain.head.profile" : "doc.text.magnifyingglass")
+                            .foregroundStyle(.blue.gradient)
+                        Text(section.title)
+                            .font(.subheadline.bold())
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+
+                    ForEach(section.parameters) { param in
+                        VStack(alignment: .leading, spacing: 4) {
+                            if !param.name.isEmpty && param.name.lowercased() != section.title.lowercased() {
+                                Text(param.name)
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(param.value.displayString)
+                                .font(.subheadline)
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                }
+                .padding(.bottom, 12)
+                .glassCard()
+                .padding(.horizontal, 20)
+            }
+
+            // Lab notes if available
+            if let labNotes = template.labNotes, !labNotes.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "note.text")
+                            .foregroundStyle(.purple.gradient)
+                        Text("Lab Notes")
+                            .font(.subheadline.bold())
+                    }
+                    Text(labNotes)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(16)
+                .glassCard()
+                .padding(.horizontal, 20)
+            }
+        }
+    }
+
+    // MARK: - Doctor Notes Section
+
+    @ViewBuilder
+    private var doctorNotesSection: some View {
+        let result = dataStore.labResults.first { $0.labTestId == test.id }
+
+        if isLoadingNotes {
+            HStack(spacing: 10) {
+                ProgressView().scaleEffect(0.8)
+                Text("Loading doctor notes…").font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(16)
+            .glassCard()
+            .padding(.horizontal, 20)
+        } else if !doctorNotes.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeader(title: "Doctor's Notes", icon: "note.text")
+                    .padding(.horizontal, 20)
+
+                ForEach(doctorNotes) { note in
+                    let doctor = dataStore.doctor(for: note.doctorId)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 10) {
+                            ProfileAvatarView(
+                                initials: doctor?.initials ?? "DR",
+                                size: 36,
+                                color: .purple
+                            )
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(doctor != nil ? "Dr. \(doctor!.name)" : "Doctor")
+                                    .font(.subheadline.bold())
+                                Text(note.createdAt, style: .relative)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "lock.shield.fill")
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                        }
+
+                        if let decryptedText = decryptedNotes[note.id] {
+                            Text(decryptedText)
+                                .font(.subheadline)
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            HStack(spacing: 6) {
+                                Image(systemName: "lock.fill")
+                                    .font(.caption)
+                                Text("Unable to decrypt note")
+                                    .font(.caption)
+                            }
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                    .glassCard()
+                    .padding(.horizontal, 20)
+                }
             }
         }
     }
@@ -1055,6 +1323,12 @@ struct LabTestDetailSheet: View {
             decoder.dateDecodingStrategy = .iso8601
             let template = try decoder.decode(LabReportTemplate.self, from: decryptedData)
             decryptedTemplate = template
+            // Auto-expand sections with abnormal results
+            for section in template.sections {
+                if section.parameters.contains(where: \.flag.isAbnormal) {
+                    expandedSections.insert(section.id)
+                }
+            }
             isDecrypting = false
 
             // Log patient_viewed audit event (once)
@@ -1144,6 +1418,48 @@ struct LabTestDetailSheet: View {
         } catch {
             isLoadingPDF = false
         }
+    }
+
+    // MARK: - Load & Decrypt Doctor Notes
+
+    @MainActor
+    private func loadDoctorNotes() async {
+        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+              let accessToken = auth.currentAccessToken,
+              let userId = auth.currentUserId
+        else { return }
+
+        isLoadingNotes = true
+        do {
+            let notes = try await LabResultService.shared.fetchDoctorNotes(
+                labResultId: result.id,
+                accessToken: accessToken
+            )
+            doctorNotes = notes
+
+            // Decrypt each note using patient's key
+            for note in notes {
+                guard let wrap = LabEncryptionHelper.decodeKeyWrap(note.patientKey),
+                      let cipherData = Data(base64Encoded: note.noteCiphertext)
+                else { continue }
+
+                do {
+                    let plainData = try cryptoService.decryptFromRecipientWrap(
+                        ciphertext: cipherData,
+                        encryptedKeys: [userId: wrap],
+                        ourUserId: userId
+                    )
+                    if let text = String(data: plainData, encoding: .utf8) {
+                        decryptedNotes[note.id] = text
+                    }
+                } catch {
+                    // Skip notes that can't be decrypted
+                }
+            }
+        } catch {
+            // Silently fail — notes are supplementary
+        }
+        isLoadingNotes = false
     }
 }
 

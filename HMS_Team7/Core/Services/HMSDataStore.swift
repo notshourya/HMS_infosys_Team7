@@ -540,8 +540,16 @@ class HMSDataStore: ObservableObject {
 
         let patientIds = Array(Set(labTestList.map(\.patientId)))
         if !patientIds.isEmpty {
-            let pts = try await supabaseAppointments.fetchPatients(accessToken: accessToken, patientIds: patientIds)
-            self.patients = mergePatients(existing: self.patients, incoming: pts)
+            do {
+                let pts = try await supabaseAppointments.fetchPatients(accessToken: accessToken, patientIds: patientIds)
+                self.patients = mergePatients(existing: self.patients, incoming: pts)
+            } catch {
+                // patient_accounts RLS may block lab staff — fall back to profiles-only fetch
+                let pts = (try? await supabaseAppointments.fetchPatientProfiles(accessToken: accessToken, patientIds: patientIds)) ?? []
+                if !pts.isEmpty {
+                    self.patients = mergePatients(existing: self.patients, incoming: pts)
+                }
+            }
         }
     }
 

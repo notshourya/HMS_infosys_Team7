@@ -818,6 +818,37 @@ struct MedicalHistoryEntry: Codable, Identifiable, Sendable {
     }
 }
 
+// MARK: - Doctor Lab Notes (E2EE)
+
+struct DoctorLabNote: Codable, Identifiable, Sendable {
+    let id: UUID
+    var labResultId: UUID
+    var labTestId: UUID
+    var doctorId: UUID
+    var patientId: UUID
+
+    // E2EE fields
+    var noteCiphertext: String          // base64 AES-256-GCM ciphertext
+    var patientKey: String              // JSON-encoded RecipientKeyWrap for patient
+    var doctorKey: String               // JSON-encoded RecipientKeyWrap for doctor
+
+    var createdAt: Date
+    var updatedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case labResultId    = "lab_result_id"
+        case labTestId      = "lab_test_id"
+        case doctorId       = "doctor_id"
+        case patientId      = "patient_id"
+        case noteCiphertext = "note_ciphertext"
+        case patientKey     = "patient_key"
+        case doctorKey      = "doctor_key"
+        case createdAt      = "created_at"
+        case updatedAt      = "updated_at"
+    }
+}
+
 // MARK: - Inventory
 
 struct InventoryItem: Codable, Identifiable, Sendable {

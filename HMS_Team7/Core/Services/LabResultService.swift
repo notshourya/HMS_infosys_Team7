@@ -483,6 +483,49 @@ actor LabResultService {
         return try await get(url: url, accessToken: accessToken)
     }
 
+    // MARK: - Doctor Lab Notes (E2EE)
+
+    func saveDoctorNote(
+        labResultId: UUID,
+        labTestId: UUID,
+        doctorId: UUID,
+        patientId: UUID,
+        noteCiphertext: String,
+        patientKey: String,
+        doctorKey: String,
+        accessToken: String
+    ) async throws -> DoctorLabNote {
+        let body: [String: Any] = [
+            "lab_result_id":   labResultId.uuidString,
+            "lab_test_id":     labTestId.uuidString,
+            "doctor_id":       doctorId.uuidString,
+            "patient_id":      patientId.uuidString,
+            "note_ciphertext": noteCiphertext,
+            "patient_key":     patientKey,
+            "doctor_key":      doctorKey,
+        ]
+        let url = try restURL(table: "doctor_lab_notes", query: "select=*")
+        let rows = try await post(url: url, body: body, accessToken: accessToken)
+        guard let first = rows.first else { throw LabResultServiceError.saveFailed("No row returned") }
+        return try decode(DoctorLabNote.self, from: first)
+    }
+
+    func fetchDoctorNotes(labResultId: UUID, accessToken: String) async throws -> [DoctorLabNote] {
+        let url = try restURL(
+            table: "doctor_lab_notes",
+            query: "select=*&lab_result_id=eq.\(labResultId)&order=created_at.desc"
+        )
+        return try await get(url: url, accessToken: accessToken)
+    }
+
+    func fetchDoctorNotesForPatient(patientId: UUID, accessToken: String) async throws -> [DoctorLabNote] {
+        let url = try restURL(
+            table: "doctor_lab_notes",
+            query: "select=*&patient_id=eq.\(patientId)&order=created_at.desc"
+        )
+        return try await get(url: url, accessToken: accessToken)
+    }
+
     // MARK: - Helpers
 
     private func buildSummary(_ parameters: [LabResultParameter]) -> String {

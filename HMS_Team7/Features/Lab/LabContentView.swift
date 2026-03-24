@@ -262,7 +262,7 @@ struct LabQueueView: View {
             LazyVStack(spacing: 10) {
                 ForEach(Array(tests.enumerated()), id: \.element.id) { index, test in
                     NavigationLink(destination: LabTestDetailView(labTest: test)) {
-                        LabQueueCard(labTest: test, dataStore: dataStore)
+                        LabQueueCard(labTest: test)
                     }
                     .buttonStyle(.plain)
                     .animateOnAppear(delay: delay + Double(index) * 0.04)
@@ -308,7 +308,7 @@ struct LabQueueView: View {
 
 struct LabQueueCard: View {
     let labTest: HMSLabTest
-    let dataStore: HMSDataStore
+    @EnvironmentObject var dataStore: HMSDataStore
 
     private var patient: HMSPatient? { dataStore.patient(for: labTest.patientId) }
     private var doctor: HMSDoctor?   { dataStore.doctor(for: labTest.prescribingDoctorId) }
@@ -507,7 +507,7 @@ struct LabSearchView: View {
                         LazyVStack(spacing: 10) {
                             ForEach(Array(results.enumerated()), id: \.element.id) { index, test in
                                 NavigationLink(destination: LabTestDetailView(labTest: test)) {
-                                    LabQueueCard(labTest: test, dataStore: dataStore)
+                                    LabQueueCard(labTest: test)
                                 }
                                 .buttonStyle(.plain)
                                 .animateOnAppear(delay: Double(index) * 0.03)
@@ -1153,7 +1153,7 @@ struct LabHistoryView: View {
                     } else {
                         LazyVStack(spacing: 10) {
                             ForEach(Array(historyTests.enumerated()), id: \.element.id) { index, test in
-                                LabHistoryCard(labTest: test, dataStore: dataStore)
+                                LabHistoryCard(labTest: test)
                                     .animateOnAppear(delay: Double(index) * 0.03)
                             }
                         }
@@ -1213,7 +1213,7 @@ struct LabHistoryView: View {
 
 private struct LabHistoryCard: View {
     let labTest: HMSLabTest
-    let dataStore: HMSDataStore
+    @EnvironmentObject var dataStore: HMSDataStore
 
     private var patient: HMSPatient? { dataStore.patient(for: labTest.patientId) }
 

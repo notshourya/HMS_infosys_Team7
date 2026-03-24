@@ -584,6 +584,8 @@ enum NotificationType: String, Codable {
     case labTestBooked          = "lab_test_booked"
     case labTestCancelled       = "lab_test_cancelled"
     case labTestRescheduled     = "lab_test_rescheduled"
+    // Doctor note notifications
+    case doctorNoteAdded        = "doctor_note_added"
 
     var icon: String {
         switch self {
@@ -603,6 +605,7 @@ enum NotificationType: String, Codable {
         case .labTestBooked:          "testtube.2"
         case .labTestCancelled:       "xmark.circle.fill"
         case .labTestRescheduled:     "calendar.badge.clock"
+        case .doctorNoteAdded:        "note.text"
         }
     }
 
@@ -624,6 +627,7 @@ enum NotificationType: String, Codable {
         case .labTestBooked:          .teal
         case .labTestCancelled:       .red
         case .labTestRescheduled:     .blue
+        case .doctorNoteAdded:        .purple
         }
     }
 }
