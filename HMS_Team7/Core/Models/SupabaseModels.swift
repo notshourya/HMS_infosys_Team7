@@ -126,7 +126,7 @@ struct Department: Codable, Identifiable, Sendable {
         case updatedAt = "updated_at"
     }
 
-    init(
+    nonisolated init(
         id: UUID,
         name: String,
         description: String?,
@@ -146,7 +146,7 @@ struct Department: Codable, Identifiable, Sendable {
         self.updatedAt = updatedAt
     }
 
-    init(from decoder: Decoder) throws {
+    nonisolated init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
         name = try container.decode(String.self, forKey: .name)
@@ -181,7 +181,7 @@ struct HMSAppointment: Codable, Identifiable, Sendable {
     var updatedAt: Date
 
     /// Alias for scheduledDate — used by views for convenience
-    var scheduledAt: Date { scheduledDate }
+    nonisolated var scheduledAt: Date { scheduledDate }
 
     /// Reason text from follow-up or decline reasons
     var reasonText: String? { followUpReason ?? declineReason }
@@ -266,7 +266,7 @@ struct HMSPrescription: Codable, Identifiable, Sendable {
         case scanKey             = "scan_key"
     }
 
-    init(from decoder: Decoder) throws {
+    nonisolated init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id                    = try c.decode(UUID.self, forKey: .id)
         appointmentId         = try c.decodeIfPresent(UUID.self, forKey: .appointmentId)
@@ -444,7 +444,7 @@ struct HMSLabTest: Codable, Identifiable, Sendable {
         case updatedAt            = "updated_at"
     }
 
-    init(from decoder: Decoder) throws {
+    nonisolated init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id                   = try c.decode(UUID.self, forKey: .id)
         patientId            = try c.decode(UUID.self, forKey: .patientId)
@@ -576,7 +576,7 @@ struct HMSLabResult: Codable, Identifiable, Sendable {
         case createdAt             = "created_at"
     }
 
-    init(from decoder: Decoder) throws {
+    nonisolated init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id                   = try c.decode(UUID.self, forKey: .id)
         labTestId            = try c.decode(UUID.self, forKey: .labTestId)
@@ -685,7 +685,7 @@ enum LabParamValue: Codable, Equatable, Sendable {
         case type, numericValue, textValue, numerator, denominator
     }
 
-    func encode(to encoder: Encoder) throws {
+    nonisolated func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
         case .numeric(let v):
@@ -704,7 +704,7 @@ enum LabParamValue: Codable, Equatable, Sendable {
         }
     }
 
-    init(from decoder: Decoder) throws {
+    nonisolated init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let type = (try? c.decode(String.self, forKey: .type)) ?? "text"
         switch type {
@@ -748,7 +748,7 @@ struct LabResultAuditEntry: Codable, Identifiable, Sendable {
         case createdAt   = "created_at"
     }
 
-    init(from decoder: Decoder) throws {
+    nonisolated init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id           = try c.decode(UUID.self, forKey: .id)
         labResultId  = try c.decodeIfPresent(UUID.self, forKey: .labResultId)
@@ -784,6 +784,20 @@ struct LabResultAccessRequest: Codable, Identifiable, Sendable {
         case reason, status
         case requestedAt  = "requested_at"
         case respondedAt  = "responded_at"
+    }
+
+    nonisolated init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id          = try c.decode(UUID.self, forKey: .id)
+        labResultId = try c.decode(UUID.self, forKey: .labResultId)
+        labTestId   = try c.decode(UUID.self, forKey: .labTestId)
+        patientId   = try c.decode(UUID.self, forKey: .patientId)
+        doctorId    = try c.decode(UUID.self, forKey: .doctorId)
+        reason      = try c.decodeIfPresent(String.self, forKey: .reason)
+        let rawStatus = try c.decode(String.self, forKey: .status)
+        status      = LabResultAccessStatus(rawValue: rawStatus) ?? .pending
+        requestedAt = try c.decodeIfPresent(Date.self, forKey: .requestedAt) ?? Date()
+        respondedAt = try c.decodeIfPresent(Date.self, forKey: .respondedAt)
     }
 }
 
@@ -846,6 +860,20 @@ struct DoctorLabNote: Codable, Identifiable, Sendable {
         case doctorKey      = "doctor_key"
         case createdAt      = "created_at"
         case updatedAt      = "updated_at"
+    }
+
+    nonisolated init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id              = try c.decode(UUID.self, forKey: .id)
+        labResultId     = try c.decode(UUID.self, forKey: .labResultId)
+        labTestId       = try c.decode(UUID.self, forKey: .labTestId)
+        doctorId        = try c.decode(UUID.self, forKey: .doctorId)
+        patientId       = try c.decode(UUID.self, forKey: .patientId)
+        noteCiphertext  = try c.decode(String.self, forKey: .noteCiphertext)
+        patientKey      = try c.decode(String.self, forKey: .patientKey)
+        doctorKey       = try c.decode(String.self, forKey: .doctorKey)
+        createdAt       = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        updatedAt       = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
     }
 }
 
@@ -950,7 +978,7 @@ struct HMSReminder: Codable, Identifiable, Sendable {
     var createdAt: Date
 
     /// Computed scheduled date/time from startDate + timeOfDay
-    var scheduledAt: Date {
+    nonisolated var scheduledAt: Date {
         let parts = timeOfDay.split(separator: ":").compactMap { Int($0) }
         guard parts.count >= 2 else { return startDate }
         return Calendar.current.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: startDate) ?? startDate

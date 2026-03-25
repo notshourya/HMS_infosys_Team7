@@ -37,9 +37,9 @@ struct AdminBillingView: View {
                     // Revenue Summary
                     VStack(spacing: 16) {
                         HStack(spacing: 20) {
-                            revenueStat(label: "Total Revenue", value: "$\(dataStore.totalRevenue)", color: .green)
-                            revenueStat(label: "Pending", value: "\(dataStore.billingRecords.filter { $0.status == .pending }.count)", color: .orange)
-                            revenueStat(label: "Transactions", value: "\(dataStore.billingRecords.count)", color: .blue)
+                            revenueStat(label: "Total Revenue", value: "$\(String(describing: dataStore.totalRevenue))", color: .green)
+                            revenueStat(label: "Pending", value: "\(String(describing: dataStore.billingRecords.filter { $0.status == .pending }.count))", color: .orange)
+                            revenueStat(label: "Transactions", value: "\(String(describing: dataStore.billingRecords.count))", color: .blue)
                         }
                     }
                     .padding(16)
@@ -137,7 +137,7 @@ struct AdminBillingView: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 4) {
-                Text("$\(record.amount)")
+                Text("$\(String(describing: record.amount))")
                     .font(.headline.monospacedDigit())
                 Text(record.status.rawValue.capitalized)
                     .font(.caption2.bold())

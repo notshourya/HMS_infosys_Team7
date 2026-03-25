@@ -66,7 +66,7 @@ enum AppointmentStatus: String, Codable {
     case cancelled
     case rescheduled
 
-    var displayName: String {
+    nonisolated var displayName: String {
         switch self {
         case .pending: "Pending"
         case .confirmed: "Confirmed"

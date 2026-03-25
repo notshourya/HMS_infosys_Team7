@@ -25,7 +25,7 @@ struct PostAuthLoadingView: View {
         ZStack {
             // Background
             RadialGradient(
-                colors: [Color.accent(for: auth.userRole ?? .patient).opacity(0.15), Color(.systemGroupedBackground)],
+                colors: [Color.accent(for: auth.userRole).opacity(0.15), Color(.systemGroupedBackground)],
                 center: .center,
                 startRadius: 10,
                 endRadius: 600
@@ -39,9 +39,9 @@ struct PostAuthLoadingView: View {
 
             VStack(spacing: 24) {
                 // Animated icon
-                Image(systemName: (auth.userRole ?? .patient).icon)
+                Image(systemName: auth.userRole.icon)
                     .font(.system(size: 56))
-                    .foregroundStyle(Color.accent(for: auth.userRole ?? .patient).gradient)
+                    .foregroundStyle(Color.accent(for: auth.userRole).gradient)
                     .symbolEffect(.pulse, options: .repeating)
                     .opacity(hasAppeared ? 1 : 0)
                     .scaleEffect(hasAppeared ? 1 : 0.5)
@@ -66,7 +66,7 @@ struct PostAuthLoadingView: View {
                         .fill(.ultraThinMaterial)
                         .overlay(alignment: .leading) {
                             Capsule()
-                                .fill(Color.accent(for: auth.userRole ?? .patient).gradient)
+                                .fill(Color.accent(for: auth.userRole).gradient)
                                 .frame(width: geo.size.width * progress)
                         }
                         .clipShape(Capsule())

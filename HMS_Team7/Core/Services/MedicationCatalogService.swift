@@ -74,7 +74,7 @@ actor MedicationCatalogService {
 }
 
 private extension URL {
-    func appending(queryItems: [URLQueryItem]) -> URL {
+    nonisolated func appending(queryItems: [URLQueryItem]) -> URL {
         guard var comps = URLComponents(url: self, resolvingAgainstBaseURL: false) else { return self }
         comps.queryItems = (comps.queryItems ?? []) + queryItems
         return comps.url ?? self

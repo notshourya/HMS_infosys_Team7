@@ -14,18 +14,6 @@ struct DoctorPatientsHubView: View {
     var body: some View {
         NavigationStack {
             DoctorPatientsView(embedded: true)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        NavigationLink {
-                            DoctorPrescriptionsView(embedded: true)
-                        } label: {
-                            Image(systemName: "list.clipboard")
-                                .font(.body)
-                                .foregroundStyle(accentColor)
-                        }
-                        .accessibilityLabel("Prescriptions")
-                    }
-                }
         }
     }
 }

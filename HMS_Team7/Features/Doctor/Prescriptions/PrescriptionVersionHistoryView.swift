@@ -73,6 +73,11 @@ struct PrescriptionVersionHistoryView: View {
                         .animateOnAppear(delay: 0)
                     }
 
+                    // Prescription Details
+                    let latest = versionChain.last ?? prescription
+                    prescriptionDetailSection(for: latest)
+                        .animateOnAppear(delay: 0.05)
+
                     // Version timeline
                     VStack(alignment: .leading, spacing: 0) {
                         SectionHeader(title: "Version History", icon: "clock.arrow.circlepath")
@@ -133,14 +138,171 @@ struct PrescriptionVersionHistoryView: View {
                 }
             }
             .sheet(isPresented: $showAmendSheet) {
-                if let patient = dataStore.patient(for: prescription.patientId),
-                   let appointment = dataStore.appointments.first(where: { $0.id == prescription.appointmentId }) {
+                if let patient = dataStore.patient(for: prescription.patientId) {
                     PrescriptionUploadView(
                         patient: patient,
-                        appointment: appointment,
-                        parentPrescription: prescription
+                        parentPrescription: versionChain.last ?? prescription
                     )
                 }
+            }
+        }
+    }
+
+    // MARK: - Prescription Detail Section
+
+    @ViewBuilder
+    private func prescriptionDetailSection(for rx: HMSPrescription) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Prescription Details", icon: "doc.text.fill")
+                .padding(.horizontal, 20)
+
+            // Diagnosis & Notes
+            if let diagnosis = rx.diagnosis, !diagnosis.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "stethoscope")
+                        .foregroundStyle(accentColor.gradient)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Diagnosis")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                        Text(diagnosis)
+                            .font(.subheadline)
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .glassCard()
+                .padding(.horizontal, 20)
+            }
+
+            if let notes = rx.doctorNotes, !notes.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "text.quote")
+                        .foregroundStyle(Color.purple.gradient)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Doctor Notes")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                        Text(notes)
+                            .font(.subheadline)
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .glassCard()
+                .padding(.horizontal, 20)
+            }
+
+            // Medications
+            if !rx.medications.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Image(systemName: "pills.fill")
+                            .foregroundStyle(accentColor.gradient)
+                        Text("Medications")
+                            .font(.subheadline.bold())
+                        Spacer()
+                        Text("\(rx.medications.count)")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+
+                    Divider().padding(.leading, 14)
+
+                    ForEach(Array(rx.medications.enumerated()), id: \.element.id) { idx, med in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .top) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(med.medicationName)
+                                        .font(.subheadline.bold())
+                                    Text("\(med.dosage) · \(med.frequency)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    if let days = med.durationDays {
+                                        Text("\(days) days\(med.totalQuantity.map { " · \($0) units" } ?? "")")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    if let instr = med.instructions, !instr.isEmpty {
+                                        Text(instr)
+                                            .font(.caption)
+                                            .foregroundStyle(.orange)
+                                            .padding(.top, 2)
+                                    }
+                                }
+                                Spacer()
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+
+                        if idx < rx.medications.count - 1 {
+                            Divider().padding(.leading, 14)
+                        }
+                    }
+                }
+                .glassCard()
+                .padding(.horizontal, 20)
+            }
+
+            // Lab Tests
+            if !rx.labTests.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Image(systemName: "testtube.2")
+                            .foregroundStyle(Color.purple.gradient)
+                        Text("Ordered Lab Tests")
+                            .font(.subheadline.bold())
+                        Spacer()
+                        Text("\(rx.labTests.count)")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+
+                    Divider().padding(.leading, 14)
+
+                    ForEach(Array(rx.labTests.enumerated()) as [(offset: Int, element: PrescriptionLabTest)], id: \.element.id) { idx, test in
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(test.testName)
+                                    .font(.subheadline.bold())
+                                if let instr = test.instructions, !instr.isEmpty {
+                                    Text(instr)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+
+                        if idx < rx.labTests.count - 1 {
+                            Divider().padding(.leading, 14)
+                        }
+                    }
+                }
+                .glassCard()
+                .padding(.horizontal, 20)
+            }
+
+            if rx.medications.isEmpty && rx.labTests.isEmpty && rx.diagnosis == nil && rx.doctorNotes == nil {
+                HStack(spacing: 10) {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    Text("No structured details available for this version.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(14)
+                .glassCard()
+                .padding(.horizontal, 20)
             }
         }
     }

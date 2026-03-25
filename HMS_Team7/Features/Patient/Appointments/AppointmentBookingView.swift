@@ -697,10 +697,9 @@ struct AppointmentBookingView: View {
 
     @ViewBuilder
     private func doctorCard(_ doctor: HMSDoctor) -> some View {
-        let dept = dataStore.department(for: doctor.departmentId)
         let isSelected = selectedDoctor?.id == doctor.id
         let cardColor = departmentColor(
-            dept ?? Department(
+            dataStore.department(for: doctor.departmentId) ?? Department(
                 id: UUID(),
                 name: "",
                 description: nil,
@@ -757,7 +756,7 @@ struct AppointmentBookingView: View {
 
                 // Tags — stacked vertically to show full text
                 VStack(spacing: 4) {
-                    if let dept {
+                    if let dept = dataStore.department(for: doctor.departmentId) {
                         Text(dept.name)
                             .font(.system(size: 9, weight: .semibold))
                             .padding(.horizontal, 6)
@@ -934,7 +933,6 @@ struct AppointmentBookingView: View {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 48))
                     .foregroundStyle(.green.gradient)
-                    .accessibilityHidden(true)
                     .accessibilityHidden(true)
 
                 Text("Share Medical History?")
@@ -1136,7 +1134,7 @@ struct AppointmentBookingView: View {
 
     private func submitBooking() async {
         guard let slot = selectedSlot,
-              let dept = selectedDepartment,
+              let selectedDepartment,
               let patientId = auth.currentUserId,
               let accessToken = auth.currentAccessToken,
               let baseURL = SupabaseConfig.url else {

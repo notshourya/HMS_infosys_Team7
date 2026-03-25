@@ -102,7 +102,10 @@ actor GeminiExtractionService {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.timeoutInterval = 30
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        // Use a fresh ephemeral session to avoid stale HTTP/2 connection reuse (-1005 / EMSGSIZE)
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse,
               httpResponse.statusCode == 200 else {
@@ -133,7 +136,9 @@ actor GeminiExtractionService {
         ]
 
         let listURL = URL(string: "https://generativelanguage.googleapis.com/v1beta/models?key=\(apiKey)")!
-        guard let (data, _) = try? await URLSession.shared.data(from: listURL),
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, _) = try? await session.data(from: listURL),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let models = json["models"] as? [[String: Any]] else {
             // Can't list models — fall back to a known good default

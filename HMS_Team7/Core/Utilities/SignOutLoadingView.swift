@@ -14,7 +14,7 @@ struct SignOutLoadingView: View {
     @State private var hasAppeared = false
 
     private var roleColor: Color {
-        Color.accent(for: auth.userRole ?? .patient)
+        Color.accent(for: auth.userRole)
     }
 
     private let scene: SKScene = {

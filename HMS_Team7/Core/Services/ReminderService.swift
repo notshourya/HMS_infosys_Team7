@@ -85,6 +85,8 @@ class ReminderService: ObservableObject {
         case .denied:
             isPermissionGranted = false
             throw ReminderError.notificationPermissionDenied
+        case .ephemeral:
+            isPermissionGranted = true
         @unknown default:
             break
         }
@@ -116,7 +118,7 @@ class ReminderService: ObservableObject {
             // Generate time slots
             let timeSlots = generateTimeSlots(frequencyPerDay: freqPerDay)
 
-            for (index, timeSlot) in timeSlots.enumerated() {
+            for (_, timeSlot) in timeSlots.enumerated() {
                 let reminder = HMSReminder(
                     id: UUID(),
                     patientId: patientId,

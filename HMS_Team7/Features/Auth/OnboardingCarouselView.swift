@@ -234,7 +234,7 @@ struct OnboardingCarouselView: View {
                     Color(.systemGroupedBackground)
                 ],
                 center: .top, startRadius: 0,
-                endRadius: UIScreen.main.bounds.height * 0.85
+                endRadius: ((UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.bounds.height ?? 800) * 0.85
             )
             .ignoresSafeArea()
             .animation(animation, value: currentPage)
