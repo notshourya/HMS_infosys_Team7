@@ -17,12 +17,13 @@ struct PatientContentView: View {
     @State private var selectedTab: PatientTab = .dashboard
 
     enum PatientTab: String, CaseIterable {
-        case dashboard, appointments, health, search
+        case dashboard, appointments, bills, health, search
 
         var title: String {
             switch self {
             case .dashboard: "Dashboard"
             case .appointments: "Appointments"
+            case .bills: "Bills"
             case .health: "Health"
             case .search: "Search"
             }
@@ -32,6 +33,7 @@ struct PatientContentView: View {
             switch self {
             case .dashboard: "heart.text.clipboard"
             case .appointments: "calendar.badge.clock"
+            case .bills: "creditcard.fill"
             case .health: "cross.case.fill"
             case .search: "magnifyingglass"
             }
@@ -46,6 +48,10 @@ struct PatientContentView: View {
 
             Tab(PatientTab.appointments.title, systemImage: PatientTab.appointments.icon, value: .appointments) {
                 PatientAppointmentsView()
+            }
+
+            Tab(PatientTab.bills.title, systemImage: PatientTab.bills.icon, value: .bills) {
+                PatientBillsView()
             }
 
             Tab(PatientTab.health.title, systemImage: PatientTab.health.icon, value: .health) {
