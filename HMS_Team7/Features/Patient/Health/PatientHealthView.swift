@@ -794,7 +794,6 @@ struct PatientHealthView: View {
         case .processing: .purple
         case .completed: .green
         case .cancelled: .red
-        default: .gray
         }
     }
 

@@ -21,11 +21,29 @@ struct DoctorPatientRecordsView: View {
     @State private var showLabResultDetail: HMSLabTest? = nil
     private let accentColor: Color = .teal
 
+    // Patient-specific lab data (fetched on appear since dataStore holds doctor's own data)
+    @State private var patientLabTests: [HMSLabTest] = []
+    @State private var patientLabResults: [HMSLabResult] = []
+    @State private var isLoadingLabData = false
+
+    // Show prescription detail / new prescription
+    @State private var showPrescriptionDetail: HMSPrescription? = nil
+    @State private var showNewPrescription = false
+
     enum RecordTab: String, CaseIterable {
         case overview = "Overview"
         case prescriptions = "Prescriptions"
         case labResults = "Lab Results"
         case history = "History"
+
+        var icon: String {
+            switch self {
+            case .overview: "person.text.rectangle"
+            case .prescriptions: "doc.text.fill"
+            case .labResults: "testtube.2"
+            case .history: "clock.arrow.circlepath"
+            }
+        }
     }
 
     var body: some View {
@@ -55,32 +73,6 @@ struct DoctorPatientRecordsView: View {
                 .padding(.bottom, 8)
                 .animateOnAppear(delay: 0)
 
-                // MARK: - Record Tabs
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(RecordTab.allCases, id: \.self) { tab in
-                            Button {
-                                withAnimation(.spring(response: 0.3)) { selectedTab = tab }
-                            } label: {
-                                Text(tab.rawValue)
-                                    .font(.caption.bold())
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .foregroundStyle(selectedTab == tab ? .white : .primary)
-                                    .background {
-                                        if selectedTab == tab {
-                                            Capsule().glassEffect(.clear.tint(accentColor), in: .capsule)
-                                        } else {
-                                            Capsule().glassEffect(in: .capsule)
-                                        }
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                }
-                .animateOnAppear(delay: 0.1)
 
                 // MARK: - Content
                 switch selectedTab {
@@ -109,29 +101,98 @@ struct DoctorPatientRecordsView: View {
         }
         .navigationTitle("Patient Record")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                tabActionButton
+                tabSwitcherMenu
+            }
+        }
         .sheet(item: $showAccessRequestSheet) { test in
             LabResultAccessRequestSheet(test: test, patient: patient)
         }
         .sheet(item: $showLabResultDetail) { test in
             DoctorLabResultDetailSheet(test: test, patient: patient)
         }
+        .sheet(isPresented: $showNewPrescription) {
+            PrescriptionUploadView(patient: patient)
+        }
+        .sheet(item: $showPrescriptionDetail) { rx in
+            PrescriptionVersionHistoryView(prescription: rx)
+        }
+        .task {
+            await fetchPatientLabData()
+        }
+    }
+
+    // MARK: - Tab Action Button
+
+    @ViewBuilder
+    private var tabActionButton: some View {
+        switch selectedTab {
+        case .overview:
+            EmptyView()
+        case .prescriptions:
+            Button { showNewPrescription = true } label: {
+                Image(systemName: "plus.circle")
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(accentColor)
+            }
+        case .labResults:
+            Button {
+                Task { await fetchPatientLabData() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(accentColor)
+            }
+        case .history:
+            EmptyView()
+        }
+    }
+
+    // MARK: - Tab Switcher Menu
+
+    private var tabSwitcherMenu: some View {
+        Menu {
+            ForEach(RecordTab.allCases, id: \.self) { tab in
+                Button {
+                    withAnimation(.spring(response: 0.3)) { selectedTab = tab }
+                } label: {
+                    Label(tab.rawValue, systemImage: tab.icon)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: selectedTab.icon)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2)
+            }
+            .foregroundStyle(accentColor)
+        }
+    }
+
+    // MARK: - Fetch Patient Lab Data
+
+    @MainActor
+    private func fetchPatientLabData() async {
+        guard let accessToken = auth.currentAccessToken else { return }
+        isLoadingLabData = true
+        do {
+            async let testsFetch = LabResultService.shared.fetchLabTests(patientId: patient.id, accessToken: accessToken)
+            async let resultsFetch = LabResultService.shared.fetchLabResultSummaries(patientId: patient.id, accessToken: accessToken)
+            let (tests, results) = try await (testsFetch, resultsFetch)
+            patientLabTests = tests
+            patientLabResults = results
+        } catch {
+            // Silently fail — RLS may block access
+        }
+        isLoadingLabData = false
     }
 
     // MARK: - Overview
 
     private var overviewSection: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // Quick Stats
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    DashboardStatPill(icon: "calendar", label: "Appointments", value: "\(dataStore.appointmentsForPatient(patient.id).count)", color: .blue)
-                    DashboardStatPill(icon: "doc.text.fill", label: "Prescriptions", value: "\(dataStore.prescriptionsForPatient(patient.id).count)", color: .teal)
-                    DashboardStatPill(icon: "testtube.2", label: "Shared Results", value: "\(dataStore.labTestsForPatient(patient.id).filter { $0.sendToDoctor }.count)", color: .purple)
-                }
-                .padding(.horizontal, 20)
-            }
-            .animateOnAppear(delay: 0.15)
-
             // Recent Appointments
             VStack(alignment: .leading, spacing: 12) {
                 SectionHeader(title: "Recent Appointments", icon: "calendar")
@@ -214,38 +275,47 @@ struct DoctorPatientRecordsView: View {
             } else {
                 ForEach(rxs) { rx in
                     let doctor = dataStore.doctor(for: rx.doctorId)
-                    HStack(spacing: 12) {
-                        VStack(spacing: 4) {
-                            Image(systemName: "doc.text.fill")
-                                .font(.title3)
-                                .foregroundStyle(rx.status == .active ? accentColor.gradient : Color.gray.gradient)
-                        }
-                        .frame(width: 36)
+                    Button {
+                        showPrescriptionDetail = rx
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(spacing: 4) {
+                                Image(systemName: "doc.text.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(rx.status == .active ? accentColor.gradient : Color.gray.gradient)
+                            }
+                            .frame(width: 36)
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Prescription v\(rx.version)")
-                                .font(.headline)
-                            Text("By Dr. \(doctor?.name ?? "Unknown")")
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Prescription v\(rx.version)")
+                                    .font(.headline)
+                                Text("By Dr. \(doctor?.name ?? "Unknown")")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text("Valid until: \(rx.validUntil.mediumDateString)")
+                                    .font(.caption)
+                                    .foregroundStyle(rx.status == .expired ? .red : .secondary)
+                            }
+
+                            Spacer()
+
+                            Text(rx.status.rawValue.capitalized)
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule().fill(rx.status == .active ? Color.green.opacity(0.2) : Color.gray.opacity(0.2))
+                                )
+
+                            Image(systemName: "chevron.right")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text("Valid until: \(rx.validUntil.mediumDateString)")
-                                .font(.caption)
-                                .foregroundStyle(rx.status == .expired ? .red : .secondary)
+                                .foregroundStyle(.tertiary)
                         }
-
-                        Spacer()
-
-                        Text(rx.status.rawValue.capitalized)
-                            .font(.caption2.bold())
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(
-                                Capsule().fill(rx.status == .active ? Color.green.opacity(0.2) : Color.gray.opacity(0.2))
-                            )
+                        .padding(14)
+                        .glassCard()
+                        .padding(.horizontal, 20)
                     }
-                    .padding(14)
-                    .glassCard()
-                    .padding(.horizontal, 20)
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -259,19 +329,33 @@ struct DoctorPatientRecordsView: View {
             SectionHeader(title: "Shared Lab Results", icon: "testtube.2")
                 .padding(.horizontal, 20)
 
-            let tests = dataStore.labTestsForPatient(patient.id)
-                .filter { $0.prescribingDoctorId == auth.currentUserId }
+            if isLoadingLabData {
+                HStack(spacing: 10) {
+                    ProgressView().scaleEffect(0.8)
+                    Text("Loading lab results…").font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(20)
+            }
+
+            let tests = patientLabTests
+                .filter { test in
+                    // Only show completed results that were shared with this doctor
+                    test.status == .completed &&
+                    test.sendToDoctor &&
+                    patientLabResults.contains { $0.labTestId == test.id && $0.doctorKey != nil }
+                }
                 .sorted { $0.scheduledDate > $1.scheduledDate }
 
-            if tests.isEmpty {
+            if tests.isEmpty && !isLoadingLabData {
                 EmptyStateView(
                     icon: "testtube.2",
-                    title: "No Lab Tests",
-                    message: "No lab tests have been ordered for this patient yet."
+                    title: "No Shared Results",
+                    message: "No lab results have been shared with you for this patient."
                 )
             } else {
                 ForEach(tests) { test in
-                    let result = dataStore.labResults.first { $0.labTestId == test.id }
+                    let result = patientLabResults.first { $0.labTestId == test.id }
                     let myRequests = dataStore.labResultAccessRequests.filter {
                         $0.labTestId == test.id && $0.doctorId == (auth.currentUserId ?? UUID())
                     }
@@ -472,7 +556,7 @@ struct DoctorPatientRecordsView: View {
         }
 
         // Lab Tests (only results shared with doctor)
-        for test in dataStore.labTestsForPatient(patient.id).filter({ $0.sendToDoctor }) {
+        for test in patientLabTests.filter({ $0.sendToDoctor }) {
             events.append(TimelineEvent(
                 date: test.scheduledDate,
                 icon: "testtube.2",
@@ -493,7 +577,6 @@ struct DoctorPatientRecordsView: View {
         case .processing: "gearshape.2.fill"
         case .completed: "checkmark.circle.fill"
         case .cancelled: "xmark.circle.fill"
-        default: "questionmark.circle"
         }
     }
 
@@ -503,7 +586,6 @@ struct DoctorPatientRecordsView: View {
         case .processing: .purple
         case .completed: .green
         case .cancelled: .red
-        default: .gray
         }
     }
 }
@@ -519,16 +601,22 @@ struct DoctorLabResultDetailSheet: View {
     let test: HMSLabTest
     let patient: HMSPatient
 
+    @EnvironmentObject var pdfExportService: PDFExportService
+
     // Decryption state
+    @State private var fullResult: HMSLabResult?
     @State private var decryptedTemplate: LabReportTemplate?
     @State private var isDecrypting = false
     @State private var decryptError: String?
     @State private var hasLoggedView = false
-    @State private var expandedSections: Set<UUID> = []
 
     // PDF QuickLook
     @State private var pdfPreviewURL: URL?
     @State private var isLoadingPDF = false
+    @State private var decryptedPDFData: Data?
+
+    // Fetched lab result (doctor may not have it in dataStore)
+    @State private var fetchedLabResult: HMSLabResult?
 
     // Doctor Notes
     @State private var doctorNotes: [DoctorLabNote] = []
@@ -538,6 +626,11 @@ struct DoctorLabResultDetailSheet: View {
     @State private var noteText = ""
     @State private var isSavingNote = false
     @State private var noteError: String?
+
+    /// Resolve the lab result from fetched or dataStore fallback
+    private var labResult: HMSLabResult? {
+        fetchedLabResult ?? dataStore.labResults.first { $0.labTestId == test.id }
+    }
 
     var body: some View {
         NavigationStack {
@@ -568,9 +661,13 @@ struct DoctorLabResultDetailSheet: View {
                         .glassCard()
                         .padding(.horizontal, 20)
                     } else if let template = decryptedTemplate {
+                        // Report metadata header
+                        doctorReportMetadataHeader(template: template)
+                            .animateOnAppear(delay: 0.05)
+
                         // Summary cards
                         doctorSummaryCards(template: template)
-                            .animateOnAppear(delay: 0.05)
+                            .animateOnAppear(delay: 0.08)
 
                         // Imaging or parametric results
                         if LabPanelLibrary.isImaging(test.testName) {
@@ -578,7 +675,7 @@ struct DoctorLabResultDetailSheet: View {
                                 .animateOnAppear(delay: 0.1)
                         } else {
                             ForEach(template.sections) { section in
-                                doctorParameterSection(section: section)
+                                doctorParameterTableSection(section: section)
                             }
                             .animateOnAppear(delay: 0.1)
                         }
@@ -592,8 +689,7 @@ struct DoctorLabResultDetailSheet: View {
                         .padding(.horizontal, 20)
 
                         // PDF button
-                        let result = dataStore.labResults.first { $0.labTestId == test.id }
-                        if result?.pdfStoragePath != nil {
+                        if labResult?.pdfStoragePath != nil {
                             Button {
                                 Task { await loadPDF() }
                             } label: {
@@ -618,8 +714,7 @@ struct DoctorLabResultDetailSheet: View {
 
                     } else if let decryptError {
                         // Fallback to legacy
-                        let result = dataStore.labResults.first { $0.labTestId == test.id }
-                        if let params = result?.resultSummary, !params.isEmpty {
+                        if let params = labResult?.resultSummary, !params.isEmpty {
                             legacyDoctorResultsView(parameters: params)
                         } else {
                             HStack(spacing: 8) {
@@ -646,12 +741,27 @@ struct DoctorLabResultDetailSheet: View {
             .navigationTitle("Lab Result")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if decryptedTemplate != nil {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            Task { await exportPDF() }
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                 }
             }
             .quickLookPreview($pdfPreviewURL)
             .task {
+                // Fetch the lab result directly (doctor's dataStore may not have it)
+                if fetchedLabResult == nil, let token = auth.currentAccessToken {
+                    fetchedLabResult = try? await LabResultService.shared.fetchLabResult(
+                        labTestId: test.id, accessToken: token
+                    )
+                }
                 await decryptResult()
                 await loadDoctorNotes()
             }
@@ -681,75 +791,157 @@ struct DoctorLabResultDetailSheet: View {
         .padding(.horizontal, 20)
     }
 
-    // MARK: - Parameter Sections
+    // MARK: - Report Metadata Header
 
     @ViewBuilder
-    private func doctorParameterSection(section: LabReportSection) -> some View {
-        let isExpanded = expandedSections.contains(section.id)
-        let sectionAbnormal = section.parameters.filter(\.flag.isAbnormal).count
+    private func doctorReportMetadataHeader(template: LabReportTemplate) -> some View {
+        let hasMetadata = template.labName != nil || template.labNumber != nil ||
+            template.department != nil || template.reportedBy != nil ||
+            template.verifiedBy != nil || template.pathologist != nil
 
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                    if isExpanded { expandedSections.remove(section.id) }
-                    else { expandedSections.insert(section.id) }
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    Text(section.title).font(.subheadline.bold()).foregroundColor(.primary)
+        if hasMetadata {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "building.2.fill").foregroundStyle(.blue.gradient)
+                    Text(template.labName ?? template.panelName)
+                        .font(.subheadline.bold())
                     Spacer()
-                    if sectionAbnormal > 0 {
-                        Text("\(sectionAbnormal) abnormal")
-                            .font(.caption2.bold()).foregroundStyle(.orange)
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Capsule().fill(Color.orange.opacity(0.15)))
-                    } else {
-                        Text("All normal").font(.caption2).foregroundStyle(.green)
+                    if let dept = template.department {
+                        Text(dept)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.blue.opacity(0.1)))
                     }
-                    Image(systemName: "chevron.right")
-                        .font(.caption.bold()).foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
-            }
-            .buttonStyle(.plain)
 
-            if isExpanded {
-                Divider().padding(.leading, 16)
-                ForEach(Array(section.parameters.enumerated()), id: \.element.id) { idx, param in
-                    HStack(spacing: 12) {
-                        Image(systemName: param.flag.icon)
-                            .foregroundStyle(param.flag.color.gradient)
-                            .frame(width: 20)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(param.name).font(.subheadline.bold())
-                            if let range = param.referenceRange {
-                                Text("Ref: \(range)").font(.caption2).foregroundStyle(.tertiary)
+                let metaRows: [(String, String?)] = [
+                    ("Lab No.", template.labNumber),
+                    ("Technician", template.reportedBy),
+                    ("Verified By", template.verifiedBy),
+                    ("Pathologist", template.pathologist),
+                ]
+                let visibleRows = metaRows.filter { $0.1 != nil }
+
+                if !visibleRows.isEmpty {
+                    Divider()
+                    LazyVGrid(columns: [
+                        GridItem(.flexible(), alignment: .leading),
+                        GridItem(.flexible(), alignment: .leading)
+                    ], spacing: 6) {
+                        ForEach(visibleRows, id: \.0) { label, value in
+                            HStack(spacing: 4) {
+                                Text(label).font(.caption).foregroundStyle(.tertiary)
+                                Text(value ?? "").font(.caption.bold()).foregroundStyle(.secondary)
                             }
                         }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 1) {
-                            HStack(spacing: 3) {
-                                Text(param.value.displayString)
-                                    .font(.subheadline.bold().monospacedDigit())
-                                    .foregroundStyle(param.flag.color)
-                                if let unit = param.unit, !unit.isEmpty {
-                                    Text(unit).font(.caption2).foregroundStyle(.secondary)
-                                }
-                            }
-                            if param.flag != .normal {
-                                Text(param.flag.displayName)
-                                    .font(.caption2.bold())
-                                    .foregroundStyle(param.flag.color)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    if idx < section.parameters.count - 1 {
-                        Divider().padding(.leading, 48)
                     }
                 }
-                .padding(.bottom, 8)
+            }
+            .padding(14)
+            .glassCard()
+            .padding(.horizontal, 20)
+        }
+    }
+
+    // MARK: - Parameter Table Section
+
+    @ViewBuilder
+    private func doctorParameterTableSection(section: LabReportSection) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Section title bar
+            HStack(spacing: 10) {
+                Text(section.title.uppercased())
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                let sectionAbnormal = section.parameters.filter(\.flag.isAbnormal).count
+                if sectionAbnormal > 0 {
+                    Text("\(sectionAbnormal) abnormal")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.orange.opacity(0.15)))
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color(.secondarySystemGroupedBackground).opacity(0.5))
+
+            // Column headers
+            HStack(spacing: 0) {
+                Text("PARAMETER").frame(maxWidth: .infinity, alignment: .leading)
+                Text("RESULT").frame(width: 80, alignment: .trailing)
+                Text("REF RANGE").frame(width: 82, alignment: .trailing)
+            }
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(.tertiary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+
+            Divider().padding(.leading, 14)
+
+            // Parameter rows
+            ForEach(Array(section.parameters.enumerated()), id: \.element.id) { idx, param in
+                HStack(spacing: 0) {
+                    // Flag + Name
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(param.flag.color.opacity(param.flag.isAbnormal ? 0.3 : 0.1))
+                            .frame(width: 8, height: 8)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(param.name)
+                                .font(.system(size: 12, weight: .medium))
+                                .lineLimit(2)
+                            if let method = param.method, !method.isEmpty {
+                                Text(method)
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    // Value + unit
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(param.value.displayString)
+                            .font(.system(size: 12, weight: .bold).monospacedDigit())
+                            .foregroundStyle(param.flag.isAbnormal ? param.flag.color : .primary)
+                        if let unit = param.unit, !unit.isEmpty {
+                            Text(unit).font(.system(size: 9)).foregroundStyle(.tertiary)
+                        }
+                    }
+                    .frame(width: 80, alignment: .trailing)
+
+                    // Reference range + badge
+                    VStack(alignment: .trailing, spacing: 2) {
+                        if let range = param.referenceRange, !range.isEmpty {
+                            Text(range)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.trailing)
+                        }
+                        if param.flag.isAbnormal {
+                            Text(param.flag.displayName)
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(param.flag.color))
+                        }
+                    }
+                    .frame(width: 82, alignment: .trailing)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+
+                if idx < section.parameters.count - 1 {
+                    Divider().padding(.leading, 30)
+                }
             }
         }
         .glassCard()
@@ -805,23 +997,73 @@ struct DoctorLabResultDetailSheet: View {
 
     @ViewBuilder
     private func legacyDoctorResultsView(parameters: [LabResultParameter]) -> some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Text("TEST RESULTS").font(.caption.bold()).foregroundStyle(.secondary)
+                Spacer()
+                let abnormalCount = parameters.filter { $0.flag != nil && $0.flag != .normal }.count
+                if abnormalCount > 0 {
+                    Text("\(abnormalCount) abnormal")
+                        .font(.caption2.bold()).foregroundStyle(.orange)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(Color.orange.opacity(0.15)))
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(Color(.secondarySystemGroupedBackground).opacity(0.5))
+
+            HStack(spacing: 0) {
+                Text("PARAMETER").frame(maxWidth: .infinity, alignment: .leading)
+                Text("RESULT").frame(width: 80, alignment: .trailing)
+                Text("REF RANGE").frame(width: 82, alignment: .trailing)
+            }
+            .font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+            .padding(.horizontal, 14).padding(.vertical, 6)
+
+            Divider().padding(.leading, 14)
+
             ForEach(Array(parameters.enumerated()), id: \.offset) { idx, param in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(param.testParameter).font(.subheadline.bold())
-                        if let range = param.referenceRange {
-                            Text("Ref: \(range)").font(.caption2).foregroundStyle(.secondary)
+                let isAbnormal = param.flag != nil && param.flag != .normal
+                let flagColor: Color = {
+                    switch param.flag {
+                    case .high: return .orange; case .low: return .blue
+                    case .critical: return .red; case .normal, nil: return .green
+                    }
+                }()
+
+                HStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Circle().fill(flagColor.opacity(isAbnormal ? 0.3 : 0.1)).frame(width: 8, height: 8)
+                        Text(param.testParameter).font(.system(size: 12, weight: .medium)).lineLimit(2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(param.value).font(.system(size: 12, weight: .bold).monospacedDigit())
+                            .foregroundStyle(isAbnormal ? flagColor : .primary)
+                        if let unit = param.unit, !unit.isEmpty {
+                            Text(unit).font(.system(size: 9)).foregroundStyle(.tertiary)
                         }
                     }
-                    Spacer()
-                    HStack(spacing: 4) {
-                        Text(param.value).font(.subheadline.bold().monospacedDigit())
-                        if let unit = param.unit { Text(unit).font(.caption2) }
+                    .frame(width: 80, alignment: .trailing)
+
+                    VStack(alignment: .trailing, spacing: 2) {
+                        if let range = param.referenceRange, !range.isEmpty {
+                            Text(range).font(.system(size: 10)).foregroundStyle(.secondary)
+                                .lineLimit(2).multilineTextAlignment(.trailing)
+                        }
+                        if isAbnormal, let flag = param.flag {
+                            Text(flag.rawValue.capitalized)
+                                .font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(Capsule().fill(flagColor))
+                        }
                     }
+                    .frame(width: 82, alignment: .trailing)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                if idx < parameters.count - 1 { Divider().padding(.leading, 16) }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+
+                if idx < parameters.count - 1 { Divider().padding(.leading, 30) }
             }
         }
         .glassCard()
@@ -929,8 +1171,35 @@ struct DoctorLabResultDetailSheet: View {
     // MARK: - Decryption
 
     @MainActor
+    private func loadFullResultIfNeeded() async {
+        if let existing = fullResult {
+            syncFullResultIntoStore(existing)
+            return
+        }
+        guard let accessToken = auth.currentAccessToken else { return }
+        do {
+            if let fetched = try await LabResultService.shared.fetchLabResult(
+                labTestId: test.id,
+                accessToken: accessToken
+            ) {
+                fullResult = fetched
+                syncFullResultIntoStore(fetched)
+            }
+        } catch {}
+    }
+
+    @MainActor
+    private func syncFullResultIntoStore(_ result: HMSLabResult) {
+        if let idx = dataStore.labResults.firstIndex(where: { $0.id == result.id }) {
+            dataStore.labResults[idx] = result
+        } else {
+            dataStore.labResults.insert(result, at: 0)
+        }
+    }
+
+    @MainActor
     private func decryptResult() async {
-        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+        guard let result = labResult,
               result.isEncrypted,
               let ciphertextBase64 = result.resultCiphertext,
               let ciphertextData = Data(base64Encoded: ciphertextBase64),
@@ -958,13 +1227,6 @@ struct DoctorLabResultDetailSheet: View {
             decoder.dateDecodingStrategy = .iso8601
             let template = try decoder.decode(LabReportTemplate.self, from: decryptedData)
             decryptedTemplate = template
-
-            // Auto-expand abnormal sections
-            for section in template.sections {
-                if section.parameters.contains(where: \.flag.isAbnormal) {
-                    expandedSections.insert(section.id)
-                }
-            }
             isDecrypting = false
 
             // Log doctor_viewed audit event
@@ -989,7 +1251,7 @@ struct DoctorLabResultDetailSheet: View {
 
     @MainActor
     private func loadPDF() async {
-        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+        guard let result = labResult,
               let storagePath = result.pdfStoragePath,
               let accessToken = auth.currentAccessToken,
               let userId = auth.currentUserId
@@ -1017,11 +1279,50 @@ struct DoctorLabResultDetailSheet: View {
         isLoadingPDF = false
     }
 
+    // MARK: - Export PDF
+
+    @MainActor
+    private func exportPDF() async {
+        // If we already have decrypted PDF data cached, use it
+        if let cached = decryptedPDFData {
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("export_doctor_\(test.id).pdf")
+            try? cached.write(to: tmpURL)
+            pdfExportService.sharePDF(url: tmpURL)
+            return
+        }
+
+        // Download and decrypt the attached PDF
+        guard let result = labResult,
+              let storagePath = result.pdfStoragePath,
+              let accessToken = auth.currentAccessToken,
+              let userId = auth.currentUserId,
+              let keyStr = result.doctorKey,
+              let wrap = LabEncryptionHelper.decodeKeyWrap(keyStr)
+        else { return }
+
+        do {
+            let encryptedData = try await LabResultService.shared.downloadFromStorage(
+                path: storagePath, accessToken: accessToken
+            )
+            let pdfData = try cryptoService.decryptFromRecipientWrap(
+                ciphertext: encryptedData,
+                encryptedKeys: [userId: wrap],
+                ourUserId: userId
+            )
+            decryptedPDFData = pdfData
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("export_doctor_\(test.id).pdf")
+            try pdfData.write(to: tmpURL)
+            pdfExportService.sharePDF(url: tmpURL)
+        } catch {}
+    }
+
     // MARK: - Doctor Notes
 
     @MainActor
     private func loadDoctorNotes() async {
-        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+        guard let result = labResult,
               let accessToken = auth.currentAccessToken,
               let userId = auth.currentUserId
         else { return }
@@ -1054,7 +1355,7 @@ struct DoctorLabResultDetailSheet: View {
 
     @MainActor
     private func saveNote() async {
-        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+        guard let result = labResult,
               let accessToken = auth.currentAccessToken,
               let doctorId = auth.currentUserId
         else { return }

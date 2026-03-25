@@ -1183,12 +1183,17 @@ private final class AuthSessionCacheStore {
 private final class WebAuthPresentationProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        if let keyWindow = scenes.flatMap(\.windows).first(where: \.isKeyWindow) {
-            return keyWindow
+        if let keyWindow = scenes.flatMap(\.windows).first(where: \.isKeyWindow), let windowScene = keyWindow.windowScene {
+            return ASPresentationAnchor(windowScene: windowScene)
         }
-        if let fallbackWindow = scenes.first?.windows.first {
-            return fallbackWindow
+        if let fallbackWindow = scenes.first?.windows.first, let windowScene = fallbackWindow.windowScene {
+            return ASPresentationAnchor(windowScene: windowScene)
         }
-        return ASPresentationAnchor()
+        // As a fallback for unexpected cases, return the first scene's anchor or a new anchor
+        if let windowScene = scenes.first {
+            return ASPresentationAnchor(windowScene: windowScene)
+        }
+        // This fallback should never be hit under normal conditions, but avoids using the deprecated init
+        fatalError("No connected UIWindowScene available for Web Authentication presentation.")
     }
 }

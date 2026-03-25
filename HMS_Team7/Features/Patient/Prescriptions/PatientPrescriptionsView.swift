@@ -247,7 +247,7 @@ struct PatientPrescriptionDetailSheet: View {
     @State private var isGeneratingSummary = false
     @State private var summaryError: String? = nil
 
-    private let accentColor: Color = .teal
+    private let accentColor: Color = .blue
 
     private var suggestsFollowUp: Bool {
         let lower = doctorNotes.lowercased()

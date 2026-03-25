@@ -148,7 +148,7 @@ struct OnboardingHealthView: View {
                         isRequesting = true
                         authError = nil
                         Task {
-                            await healthKitService.requestAuthorization()
+                            _ = await healthKitService.requestAuthorization()
                             await MainActor.run {
                                 isRequesting = false
                                 if let err = healthKitService.authorizationError {

@@ -101,7 +101,7 @@ struct PrescriptionPencilView: View {
         return renderer.image { ctx in
             UIColor.white.setFill()
             ctx.fill(bounds)
-            state.canvas.drawing.image(from: bounds, scale: UIScreen.main.scale).draw(in: bounds)
+            state.canvas.drawing.image(from: bounds, scale: (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.scale ?? 2).draw(in: bounds)
         }
     }
 }

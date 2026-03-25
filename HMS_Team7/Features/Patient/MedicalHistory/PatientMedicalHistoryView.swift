@@ -429,7 +429,6 @@ struct PatientMedicalHistoryView: View {
         case .processing: "Processing"
         case .completed: "Completed"
         case .cancelled: "Cancelled"
-        default: "Unknown"
         }
     }
 
@@ -508,7 +507,7 @@ struct PatientMedicalHistoryView: View {
         case .cancelled: .red
         case .rescheduled: .orange
         case .declined: .red
-        default: .blue
+        case .pending, .confirmed, .inProgress, .followUpPending: .blue
         }
     }
 
@@ -518,7 +517,7 @@ struct PatientMedicalHistoryView: View {
         case .cancelled: "xmark.circle.fill"
         case .rescheduled: "arrow.triangle.2.circlepath"
         case .declined: "minus.circle.fill"
-        default: "calendar"
+        case .pending, .confirmed, .inProgress, .followUpPending: "calendar"
         }
     }
 
@@ -528,7 +527,7 @@ struct PatientMedicalHistoryView: View {
         case .cancelled: "Cancelled Visit"
         case .rescheduled: "Rescheduled Visit"
         case .declined: "Declined Visit"
-        default: "Visit"
+        case .pending, .confirmed, .inProgress, .followUpPending: "Visit"
         }
     }
 }

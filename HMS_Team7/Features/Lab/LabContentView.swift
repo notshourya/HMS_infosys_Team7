@@ -284,18 +284,14 @@ struct LabQueueView: View {
 
     private func silentRefresh() async {
         guard let token = auth.currentAccessToken, !isRefreshing else { return }
-        async let labRefresh: () = {
-            do {
-                try await dataStore.refreshLabStaffData(accessToken: token)
-                await MainActor.run { lastRefreshed = Date() }
-            } catch {}
-        }()
-        async let notifRefresh: () = {
+        async let labRefresh: Void = dataStore.refreshLabStaffData(accessToken: token)
+        async let notifRefresh: Void = {
             if let userId = auth.currentUserId {
                 await notifService.load(userId: userId, accessToken: token)
             }
         }()
-        _ = await (labRefresh, notifRefresh)
+        _ = try? await (labRefresh, notifRefresh)
+        await MainActor.run { lastRefreshed = Date() }
     }
 }
 
@@ -732,7 +728,6 @@ struct LabTestDetailView: View {
             case .processing: return ("In Progress", .teal)
             case .completed:  return ("Completed", .green)
             case .cancelled:  return ("Cancelled", .red)
-            default:          return ("Unknown", .secondary)
             }
         }()
         return Text(label)
@@ -1013,9 +1008,6 @@ struct LabTestDetailView: View {
                 .frame(maxWidth: .infinity)
                 .padding(16)
                 .glassCard()
-
-            default:
-                EmptyView()
             }
         }
         .padding(.horizontal, 20)
@@ -1213,7 +1205,7 @@ struct LabHistoryView: View {
         isLoading = true
         loadError = nil
         do {
-            try await dataStore.refreshLabStaffData(accessToken: token)
+            try await dataStore.refreshLabStaffData(accessToken: token, includeHistory: true)
         } catch {
             loadError = "Could not load history."
         }

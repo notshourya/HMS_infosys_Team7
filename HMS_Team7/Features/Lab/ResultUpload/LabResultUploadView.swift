@@ -14,6 +14,7 @@ import SwiftUI
 import VisionKit
 import UniformTypeIdentifiers
 import PDFKit
+import QuickLook
 
 // MARK: - Draft persistence
 
@@ -190,9 +191,12 @@ struct LabResultUploadView: View {
                     guard let data = try? Data(contentsOf: url) else { return }
                     if url.pathExtension.lowercased() == "pdf" {
                         pdfData = data
-                        // Render first page → Gemini for template fill
-                        if let img = pdfFirstPageImage(from: data) {
-                            scannedImage = img
+                        // Render all pages → Gemini for template fill
+                        let pages = pdfPageImages(from: data)
+                        if pages.count == 1 {
+                            scannedImage = pages.first
+                        } else if !pages.isEmpty {
+                            Task { await processWithGeminiMultiPage(pages) }
                         }
                     } else if let img = UIImage(data: data) {
                         scannedImage = img
@@ -485,42 +489,49 @@ struct LabResultUploadView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: "Report Details", icon: "doc.text.fill")
             VStack(spacing: 10) {
-                HStack {
-                    Text("Panel").font(.subheadline).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
-                    TextField("Panel name", text: $template.panelName)
-                        .font(.subheadline).textFieldStyle(.plain)
-                }
+                reportDetailRow("Panel", text: $template.panelName, placeholder: "Panel name")
                 Divider()
-                HStack {
-                    Text("Lab").font(.subheadline).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
-                    TextField("Lab name (optional)", text: Binding(
-                        get: { template.labName ?? "" },
-                        set: { template.labName = $0.isEmpty ? nil : $0 }
-                    ))
-                    .font(.subheadline).textFieldStyle(.plain)
-                }
+                reportDetailOptionalRow("Lab", binding: optionalBinding(\.labName), placeholder: "Lab / hospital name")
                 Divider()
-                HStack {
-                    Text("Reported by").font(.subheadline).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
-                    TextField("Lab technician name (optional)", text: Binding(
-                        get: { template.reportedBy ?? "" },
-                        set: { template.reportedBy = $0.isEmpty ? nil : $0 }
-                    ))
-                    .font(.subheadline).textFieldStyle(.plain)
-                }
+                reportDetailOptionalRow("Lab No.", binding: optionalBinding(\.labNumber), placeholder: "Accession / sample ID")
                 Divider()
-                HStack {
-                    Text("Notes").font(.subheadline).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
-                    TextField("Lab notes (optional)", text: Binding(
-                        get: { template.labNotes ?? "" },
-                        set: { template.labNotes = $0.isEmpty ? nil : $0 }
-                    ))
-                    .font(.subheadline).textFieldStyle(.plain)
-                }
+                reportDetailOptionalRow("Department", binding: optionalBinding(\.department), placeholder: "e.g. Haematology")
+                Divider()
+                reportDetailOptionalRow("Technician", binding: optionalBinding(\.reportedBy), placeholder: "Lab technician name")
+                Divider()
+                reportDetailOptionalRow("Verified By", binding: optionalBinding(\.verifiedBy), placeholder: "Checking doctor")
+                Divider()
+                reportDetailOptionalRow("Pathologist", binding: optionalBinding(\.pathologist), placeholder: "Signing pathologist")
+                Divider()
+                reportDetailOptionalRow("Notes", binding: optionalBinding(\.labNotes), placeholder: "Lab notes")
             }
             .padding(14)
             .glassCard()
         }
+    }
+
+    private func reportDetailRow(_ label: String, text: Binding<String>, placeholder: String) -> some View {
+        HStack {
+            Text(label).font(.subheadline).foregroundStyle(.secondary).frame(width: 90, alignment: .leading)
+            TextField(placeholder, text: text)
+                .font(.subheadline).textFieldStyle(.plain)
+        }
+    }
+
+    private func reportDetailOptionalRow(_ label: String, binding: Binding<String>, placeholder: String) -> some View {
+        HStack {
+            Text(label).font(.subheadline).foregroundStyle(.secondary).frame(width: 90, alignment: .leading)
+            TextField(placeholder, text: binding)
+                .font(.subheadline).textFieldStyle(.plain)
+        }
+    }
+
+    /// Creates a Binding<String> for an optional String property on the template.
+    private func optionalBinding(_ keyPath: WritableKeyPath<LabReportTemplate, String?>) -> Binding<String> {
+        Binding<String>(
+            get: { template[keyPath: keyPath] ?? "" },
+            set: { template[keyPath: keyPath] = $0.isEmpty ? nil : $0 }
+        )
     }
 
     // MARK: - Section helpers
@@ -567,7 +578,7 @@ struct LabResultUploadView: View {
                         Button("Delete Section", role: .destructive) {
                             let idx: Int = sectionIndex
                             withAnimation(.spring(response: 0.3)) {
-                                template.sections.remove(at: idx)
+                                _ = template.sections.remove(at: idx)
                             }
                         }
                     }
@@ -613,7 +624,7 @@ struct LabResultUploadView: View {
                 Button("Delete Section", role: .destructive) {
                     let idx: Int = sectionIndex
                     withAnimation(.spring(response: 0.3)) {
-                        template.sections.remove(at: idx)
+                        _ = template.sections.remove(at: idx)
                     }
                 }
             }
@@ -801,7 +812,6 @@ struct LabResultUploadView: View {
 
     // MARK: - Add section button
 
-    @ViewBuilder
     // MARK: - Auto-flag (deterministic + critical thresholds)
 
     private func autoFlag(value: Double, referenceRange: String, paramName: String = "") -> LabParamFlag {
@@ -883,35 +893,76 @@ struct LabResultUploadView: View {
     // MARK: - PDF → UIImage
 
     private func pdfFirstPageImage(from data: Data) -> UIImage? {
-        guard let doc = PDFDocument(data: data),
-              let page = doc.page(at: 0) else { return nil }
-        let pageRect = page.bounds(for: .mediaBox)
-        let scale: CGFloat = 2.0  // 2× for good OCR quality
-        let size = CGSize(width: pageRect.width * scale, height: pageRect.height * scale)
-        return page.thumbnail(of: size, for: .mediaBox)
+        return pdfPageImages(from: data, maxPages: 1).first
+    }
+
+    /// Renders up to `maxPages` pages from a PDF into UIImages (2× scale for OCR quality).
+    private func pdfPageImages(from data: Data, maxPages: Int = 5) -> [UIImage] {
+        guard let doc = PDFDocument(data: data) else { return [] }
+        let count = min(doc.pageCount, maxPages)
+        var images: [UIImage] = []
+        for i in 0..<count {
+            guard let page = doc.page(at: i) else { continue }
+            let pageRect = page.bounds(for: .mediaBox)
+            let scale: CGFloat = 2.0
+            let size = CGSize(width: pageRect.width * scale, height: pageRect.height * scale)
+            images.append(page.thumbnail(of: size, for: .mediaBox))
+        }
+        return images
     }
 
     // MARK: - Gemini scan
 
     @MainActor
     private func processWithGemini(_ image: UIImage) async {
+        await processWithGeminiMultiPage([image])
+    }
+
+    @MainActor
+    private func processWithGeminiMultiPage(_ images: [UIImage]) async {
         withAnimation { isGeminiProcessing = true }
 
         // Collect expected parameter names from the current template
         let expectedParams = template.sections.flatMap(\.parameters).map(\.name).filter { !$0.isEmpty }
 
         do {
-            let aiParams = try await GeminiExtractionService.shared.extractLabResults(from: image, expectedParams: expectedParams)
-            applyGeminiResults(aiParams)
+            let result = try await GeminiExtractionService.shared.extractLabResults(from: images, expectedParams: expectedParams)
+            applyGeminiResults(result.parameters)
+            applyGeminiMetadata(result)
         } catch GeminiExtractionService.GeminiError.notConfigured {
             // Silently skip — no API key configured
         } catch {
-            geminiError = error.localizedDescription
+            let urlCode = (error as? URLError)?.code.rawValue
+            let detail = urlCode != nil ? " (URLError \(urlCode!))" : ""
+            print("[Gemini-Lab] processWithGemini error: \(error)\(detail)")
+            geminiError = "\(error.localizedDescription)\(detail)"
             showGeminiError = true
         }
 
         withAnimation { isGeminiProcessing = false }
         scannedImage = nil
+    }
+
+    /// Applies extracted metadata to the report template (only fills empty fields).
+    private func applyGeminiMetadata(_ result: AILabExtractionResult) {
+        if template.labName == nil || template.labName?.isEmpty == true {
+            template.labName = result.labName
+        }
+        if template.labNumber == nil || template.labNumber?.isEmpty == true {
+            template.labNumber = result.labNumber
+        }
+        if template.reportedBy == nil || template.reportedBy?.isEmpty == true {
+            template.reportedBy = result.reportedBy
+        }
+        if template.verifiedBy == nil || template.verifiedBy?.isEmpty == true {
+            template.verifiedBy = result.verifiedBy
+        }
+        if template.pathologist == nil || template.pathologist?.isEmpty == true {
+            template.pathologist = result.pathologist
+        }
+        if template.department == nil || template.department?.isEmpty == true {
+            template.department = result.department
+        }
     }
 
     private func applyGeminiResults(_ aiParams: [AILabParameter]) {
@@ -1020,6 +1071,7 @@ struct LabResultReviewView: View {
     @State private var uploadComplete = false
     @State private var errorMessage: String?
     @State private var showError = false
+    @State private var pdfPreviewURL: URL?
 
     private let accentColor: Color = .teal
 
@@ -1156,11 +1208,24 @@ struct LabResultReviewView: View {
 
     // MARK: - Document preview
 
+    @ViewBuilder
     private func documentPreviewCard(_ data: Data) -> some View {
+        let pageCount = PDFDocument(data: data)?.pageCount
+
         VStack(alignment: .leading, spacing: 10) {
-            Label("Attached Document", systemImage: "doc.fill")
-                .font(.subheadline.bold())
-                .foregroundStyle(.secondary)
+            HStack {
+                Label("Attached Document", systemImage: "doc.fill")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if let count = pageCount, count > 1 {
+                    Text("\(count) pages")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(.blue.opacity(0.15)))
+                        .foregroundStyle(.blue)
+                }
+            }
 
             if let thumbnail = pdfThumbnail(from: data) {
                 Image(uiImage: thumbnail)
@@ -1169,14 +1234,27 @@ struct LabResultReviewView: View {
                     .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+                    .overlay(alignment: .bottom) {
+                        Text("Long press to view full document")
+                            .font(.caption2)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(.bottom, 8)
+                    }
             } else if let img = UIImage(data: data) {
-                // It's an image, not a PDF
                 Image(uiImage: img)
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+                    .overlay(alignment: .bottom) {
+                        Text("Long press to view full image")
+                            .font(.caption2)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(.bottom, 8)
+                    }
             } else {
                 HStack(spacing: 10) {
                     Image(systemName: "doc.fill").font(.title2).foregroundStyle(.blue.gradient)
@@ -1188,6 +1266,17 @@ struct LabResultReviewView: View {
         }
         .padding(14)
         .glassCard()
+        .onLongPressGesture {
+            openPDFPreview(data)
+        }
+        .quickLookPreview($pdfPreviewURL)
+    }
+
+    private func openPDFPreview(_ data: Data) {
+        let ext = PDFDocument(data: data) != nil ? "pdf" : "jpg"
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("lab_report_preview.\(ext)")
+        try? data.write(to: tempURL)
+        pdfPreviewURL = tempURL
     }
 
     private func pdfThumbnail(from data: Data) -> UIImage? {
@@ -1297,9 +1386,10 @@ struct LabResultReviewView: View {
         .glassCard()
     }
 
+    @ViewBuilder
     private func resultRow(_ param: LabReportParameter) -> some View {
         let isAbnormal = param.flag.isAbnormal
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             // Left flag accent bar
             RoundedRectangle(cornerRadius: 2)
                 .fill(isAbnormal ? param.flag.color : Color.clear)
@@ -1455,21 +1545,27 @@ struct LabResultReviewView: View {
                 userId: labStaffId, accessToken: accessToken
             ) { recipientKeys[labStaffId] = labPub }
 
-            let encryptResult = recipientKeys.isEmpty
-                ? try { let (ct, _) = try cryptoService.encrypt(data: templateJSON); return (ciphertext: ct, encryptedKeys: [UUID: RecipientKeyWrap]()) }()
-                : try cryptoService.encryptForRecipients(data: templateJSON, recipientPublicKeys: recipientKeys)
+            // Encrypt template and get the symmetric key
+            let (templateCiphertext, symmetricKey) = try cryptoService.encrypt(data: templateJSON)
 
-            let ciphertextBase64  = encryptResult.ciphertext.base64EncodedString()
-            let allKeys           = encryptResult.encryptedKeys
+            // Wrap the symmetric key for each recipient
+            var allKeys: [UUID: RecipientKeyWrap] = [:]
+            for (recipientId, publicKeyData) in recipientKeys {
+                let wrap = try cryptoService.wrapKeyForRecipient(symmetricKey: symmetricKey, recipientPublicKeyData: publicKeyData)
+                allKeys[recipientId] = wrap
+            }
+
+            let ciphertextBase64  = templateCiphertext.base64EncodedString()
             let patientKeyStr     = allKeys[labTest.patientId].flatMap(LabEncryptionHelper.encodeKeyWrap)
             let doctorKeyStr      = allKeys[labTest.prescribingDoctorId].flatMap(LabEncryptionHelper.encodeKeyWrap)
             let labKeyStr         = allKeys[labStaffId].flatMap(LabEncryptionHelper.encodeKeyWrap)
 
+            // Encrypt PDF with the SAME symmetric key so the same key wraps work for both
             var pdfStoragePath: String? = nil
             if let pdf = pdfData, !pdf.isEmpty {
-                let pdfEncrypt = try cryptoService.encryptForRecipients(data: pdf, recipientPublicKeys: recipientKeys)
-                let path = "\(labTest.patientId.uuidString)/\(labTest.id.uuidString).pdf.enc"
-                try await LabResultService.shared.uploadToStorage(path: path, data: pdfEncrypt.ciphertext, accessToken: accessToken)
+                let pdfCiphertext = try cryptoService.encrypt(data: pdf, symmetricKey: symmetricKey)
+                let path = "\(labTest.patientId.uuidString.lowercased())/\(labTest.id.uuidString.lowercased()).pdf.enc"
+                try await LabResultService.shared.uploadToStorage(path: path, data: pdfCiphertext, accessToken: accessToken)
                 pdfStoragePath = path
             }
 
@@ -2026,20 +2122,26 @@ struct ImagingResultUploadView: View {
                 recipientKeys[labStaffId] = labPub
             }
 
-            let encryptResult = recipientKeys.isEmpty
-                ? try { let (ct, _) = try cryptoService.encrypt(data: templateJSON); return (ciphertext: ct, encryptedKeys: [UUID: RecipientKeyWrap]()) }()
-                : try cryptoService.encryptForRecipients(data: templateJSON, recipientPublicKeys: recipientKeys)
+            // Encrypt template and get the symmetric key
+            let (templateCiphertext2, symmetricKey2) = try cryptoService.encrypt(data: templateJSON)
 
-            let allKeys      = encryptResult.encryptedKeys
-            let patientKeyStr = allKeys[labTest.patientId].flatMap(LabEncryptionHelper.encodeKeyWrap)
-            let doctorKeyStr  = allKeys[labTest.prescribingDoctorId].flatMap(LabEncryptionHelper.encodeKeyWrap)
-            let labKeyStr     = allKeys[labStaffId].flatMap(LabEncryptionHelper.encodeKeyWrap)
+            // Wrap the symmetric key for each recipient
+            var allKeys2: [UUID: RecipientKeyWrap] = [:]
+            for (recipientId, publicKeyData) in recipientKeys {
+                let wrap = try cryptoService.wrapKeyForRecipient(symmetricKey: symmetricKey2, recipientPublicKeyData: publicKeyData)
+                allKeys2[recipientId] = wrap
+            }
 
+            let patientKeyStr = allKeys2[labTest.patientId].flatMap(LabEncryptionHelper.encodeKeyWrap)
+            let doctorKeyStr  = allKeys2[labTest.prescribingDoctorId].flatMap(LabEncryptionHelper.encodeKeyWrap)
+            let labKeyStr     = allKeys2[labStaffId].flatMap(LabEncryptionHelper.encodeKeyWrap)
+
+            // Encrypt PDF with the SAME symmetric key
             var pdfStoragePath: String? = nil
             if let pdf = pdfData, !pdf.isEmpty {
-                let pdfEncrypt = try cryptoService.encryptForRecipients(data: pdf, recipientPublicKeys: recipientKeys)
-                let path = "\(labTest.patientId.uuidString)/\(labTest.id.uuidString).pdf.enc"
-                try await LabResultService.shared.uploadToStorage(path: path, data: pdfEncrypt.ciphertext, accessToken: accessToken)
+                let pdfCiphertext = try cryptoService.encrypt(data: pdf, symmetricKey: symmetricKey2)
+                let path = "\(labTest.patientId.uuidString.lowercased())/\(labTest.id.uuidString.lowercased()).pdf.enc"
+                try await LabResultService.shared.uploadToStorage(path: path, data: pdfCiphertext, accessToken: accessToken)
                 pdfStoragePath = path
             }
 
@@ -2048,7 +2150,7 @@ struct ImagingResultUploadView: View {
                 labTestId: labTest.id,
                 patientId: labTest.patientId,
                 prescribingDoctorId: labTest.sendToDoctor ? labTest.prescribingDoctorId : nil,
-                ciphertextBase64: encryptResult.ciphertext.base64EncodedString(),
+                ciphertextBase64: templateCiphertext2.base64EncodedString(),
                 patientKey: patientKeyStr,
                 doctorKey: doctorKeyStr,
                 labKey: labKeyStr,

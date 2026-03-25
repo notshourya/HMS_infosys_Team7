@@ -583,11 +583,11 @@ actor MockDatabaseService: HMSDatabaseService {
 ///   - SUPABASE_PASSWORD_RESET_REDIRECT_URL (optional, defaults to hms-team7://auth/reset)
 /// Set them via `HMS_Team7/Config/LocalSecrets.xcconfig` (gitignored).
 struct SupabaseConfig {
-    private static func rawInfoValue(_ key: String) -> String {
+    private nonisolated static func rawInfoValue(_ key: String) -> String {
         (Bundle.main.object(forInfoDictionaryKey: key) as? String) ?? "<nil>"
     }
 
-    private static func infoValue(_ key: String) -> String? {
+    private nonisolated static func infoValue(_ key: String) -> String? {
         guard let raw = Bundle.main.object(forInfoDictionaryKey: key) as? String else { return nil }
         var value = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -599,19 +599,19 @@ struct SupabaseConfig {
         return value.isEmpty ? nil : value
     }
 
-    static let url: URL? = {
+    nonisolated static let url: URL? = {
         guard let urlString = infoValue("SUPABASE_URL") else { return nil }
         return URL(string: urlString)
     }()
 
-    static let anonKey: String = infoValue("SUPABASE_ANON_KEY") ?? ""
-    static let geminiApiKey: String = infoValue("GEMINI_API_KEY") ?? ""
-    static let oauthRedirectURL: URL? = {
+    nonisolated static let anonKey: String = infoValue("SUPABASE_ANON_KEY") ?? ""
+    nonisolated static let geminiApiKey: String = infoValue("GEMINI_API_KEY") ?? ""
+    nonisolated static let oauthRedirectURL: URL? = {
         guard let redirect = infoValue("SUPABASE_OAUTH_REDIRECT_URL") else { return nil }
         return URL(string: redirect)
     }()
-    static let oauthCallbackScheme: String? = oauthRedirectURL?.scheme
-    static let passwordResetRedirectURL: URL = {
+    nonisolated static let oauthCallbackScheme: String? = oauthRedirectURL?.scheme
+    nonisolated static let passwordResetRedirectURL: URL = {
         guard let redirect = infoValue("SUPABASE_PASSWORD_RESET_REDIRECT_URL"),
               let parsed = URL(string: redirect) else {
             return URL(string: "hms-team7://auth/reset")!
@@ -619,11 +619,11 @@ struct SupabaseConfig {
         return parsed
     }()
 
-    static var isConfigured: Bool {
+    nonisolated static var isConfigured: Bool {
         url != nil && !anonKey.isEmpty
     }
 
-    static var debugSummary: String {
+    nonisolated static var debugSummary: String {
         let parsedURL = url?.absoluteString ?? "<nil>"
         let parsedRedirect = oauthRedirectURL?.absoluteString ?? "<nil>"
         let parsedPasswordResetRedirect = passwordResetRedirectURL.absoluteString
@@ -632,7 +632,7 @@ struct SupabaseConfig {
     }
 
     // Storage buckets
-    static let prescriptionsBucket = "prescriptions"
-    static let medicalRecordsBucket = "medical-records"
-    static let labResultsBucket = "lab-results"
+    nonisolated static let prescriptionsBucket = "prescriptions"
+    nonisolated static let medicalRecordsBucket = "medical-records"
+    nonisolated static let labResultsBucket = "lab-results"
 }

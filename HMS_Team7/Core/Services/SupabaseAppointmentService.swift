@@ -15,7 +15,7 @@ enum SupabaseAppointmentClientError: Error, LocalizedError {
     case conflict
     case network(String)
 
-    var errorDescription: String? {
+    nonisolated var errorDescription: String? {
         switch self {
         case .notConfigured:
             return "Supabase is not configured."
@@ -58,10 +58,12 @@ actor SupabaseAppointmentService {
 
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        decoder.dateDecodingStrategy = .custom { [iso8601] decoder in
+        decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let raw = try container.decode(String.self)
-            if let withFraction = iso8601.date(from: raw) {
+            let primary = ISO8601DateFormatter()
+            primary.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let withFraction = primary.date(from: raw) {
                 return withFraction
             }
             let fallback = ISO8601DateFormatter()
@@ -713,7 +715,7 @@ private struct AvailabilityRecord: Decodable {
     let status: String
 }
 
-private struct BookAppointmentRPCPayload: Encodable {
+private struct BookAppointmentRPCPayload: Encodable, Sendable {
     let pDoctorId: UUID
     let pStartsAt: String
     let pEndsAt: String
@@ -721,36 +723,36 @@ private struct BookAppointmentRPCPayload: Encodable {
     let pNotes: String?
 }
 
-private struct CancelAppointmentRPCPayload: Encodable {
+private struct CancelAppointmentRPCPayload: Encodable, Sendable {
     let pAppointmentId: UUID
     let pReason: String?
 }
 
-private struct RescheduleAppointmentRPCPayload: Encodable {
+private struct RescheduleAppointmentRPCPayload: Encodable, Sendable {
     let pAppointmentId: UUID
     let pNewSlotId: UUID
     let pReason: String?
 }
 
-private struct RequestAppointmentRescheduleRPCPayload: Encodable {
+private struct RequestAppointmentRescheduleRPCPayload: Encodable, Sendable {
     let pAppointmentId: UUID
     let pDoctorName: String
     let pReason: String?
 }
 
-private struct UpdateAppointmentPayload: Encodable {
+private struct UpdateAppointmentPayload: Encodable, Sendable {
     let status: String
     let notes: String?
 }
 
-private struct AppointmentStatusContext: Decodable {
+private struct AppointmentStatusContext: Decodable, Sendable {
     let id: UUID
     let patientId: UUID
     let doctorId: UUID
     let startsAt: Date
 }
 
-private struct InAppNotificationInsertPayload: Encodable {
+private struct InAppNotificationInsertPayload: Encodable, Sendable {
     let userId: UUID
     let type: String
     let title: String
@@ -758,11 +760,11 @@ private struct InAppNotificationInsertPayload: Encodable {
     let payload: NotificationPayload
 }
 
-private struct NotificationPayload: Encodable {
+private struct NotificationPayload: Encodable, Sendable {
     let appointmentId: UUID
     let doctorId: UUID?
 }
 
-private struct AppointmentIDOnly: Decodable {
+private struct AppointmentIDOnly: Decodable, Sendable {
     let id: UUID
 }
