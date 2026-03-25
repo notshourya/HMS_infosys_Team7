@@ -508,7 +508,7 @@ class HMSDataStore: ObservableObject {
     func refreshPatientPrescriptionsAndLabData(accessToken: String, patientId: UUID) async throws {
         async let rxFetch          = PrescriptionService.shared.fetchPrescriptions(patientId: patientId, accessToken: accessToken)
         async let labTestFetch     = LabResultService.shared.fetchLabTests(patientId: patientId, accessToken: accessToken)
-        async let labResultFetch   = LabResultService.shared.fetchLabResults(patientId: patientId, accessToken: accessToken)
+        async let labResultFetch   = LabResultService.shared.fetchLabResultSummaries(patientId: patientId, accessToken: accessToken)
         async let accessReqFetch   = LabResultService.shared.fetchAccessRequests(patientId: patientId, accessToken: accessToken)
 
         let (rxList, labTestList, labResultList, accessReqList) = try await (
@@ -527,14 +527,21 @@ class HMSDataStore: ObservableObject {
         self.prescriptions = rxList
     }
 
-    func refreshLabStaffData(accessToken: String) async throws {
-        async let labTestFetch  = LabResultService.shared.fetchAllLabTests(accessToken: accessToken)
+    func refreshLabStaffData(accessToken: String, includeHistory: Bool = false) async throws {
+        async let labTestFetch  = includeHistory
+            ? LabResultService.shared.fetchAllLabTests(accessToken: accessToken)
+            : LabResultService.shared.fetchActiveLabTests(accessToken: accessToken)
         async let deptFetch     = supabaseAppointments.fetchDepartments(accessToken: accessToken)
         async let docFetch      = supabaseAppointments.fetchDoctors(accessToken: accessToken)
 
         let (labTestList, depts, docs) = try await (labTestFetch, deptFetch, docFetch)
 
-        self.labTests    = labTestList
+        if includeHistory {
+            self.labTests = labTestList
+        } else {
+            let cachedHistory = self.labTests.filter { $0.status == .completed || $0.status == .cancelled }
+            self.labTests = mergeLabTests(active: labTestList, cachedHistory: cachedHistory)
+        }
         self.departments = mergeDepartmentKeywords(existing: self.departments, incoming: depts)
         self.doctors     = docs
 
@@ -833,6 +840,19 @@ class HMSDataStore: ObservableObject {
             merged[patient.id] = patient
         }
         return merged.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private func mergeLabTests(active: [HMSLabTest], cachedHistory: [HMSLabTest]) -> [HMSLabTest] {
+        var merged = Dictionary(uniqueKeysWithValues: cachedHistory.map { ($0.id, $0) })
+        for test in active {
+            merged[test.id] = test
+        }
+        return merged.values.sorted { lhs, rhs in
+            if lhs.updatedAt != rhs.updatedAt {
+                return lhs.updatedAt > rhs.updatedAt
+            }
+            return lhs.createdAt > rhs.createdAt
+        }
     }
 
     private static func emptyPatient() -> HMSPatient {

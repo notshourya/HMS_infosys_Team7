@@ -520,6 +520,7 @@ struct DoctorLabResultDetailSheet: View {
     let patient: HMSPatient
 
     // Decryption state
+    @State private var fullResult: HMSLabResult?
     @State private var decryptedTemplate: LabReportTemplate?
     @State private var isDecrypting = false
     @State private var decryptError: String?
@@ -592,7 +593,7 @@ struct DoctorLabResultDetailSheet: View {
                         .padding(.horizontal, 20)
 
                         // PDF button
-                        let result = dataStore.labResults.first { $0.labTestId == test.id }
+                        let result = fullResult ?? dataStore.labResults.first { $0.labTestId == test.id }
                         if result?.pdfStoragePath != nil {
                             Button {
                                 Task { await loadPDF() }
@@ -618,7 +619,7 @@ struct DoctorLabResultDetailSheet: View {
 
                     } else if let decryptError {
                         // Fallback to legacy
-                        let result = dataStore.labResults.first { $0.labTestId == test.id }
+                        let result = fullResult ?? dataStore.labResults.first { $0.labTestId == test.id }
                         if let params = result?.resultSummary, !params.isEmpty {
                             legacyDoctorResultsView(parameters: params)
                         } else {
@@ -652,6 +653,7 @@ struct DoctorLabResultDetailSheet: View {
             }
             .quickLookPreview($pdfPreviewURL)
             .task {
+                await loadFullResultIfNeeded()
                 await decryptResult()
                 await loadDoctorNotes()
             }
@@ -929,8 +931,38 @@ struct DoctorLabResultDetailSheet: View {
     // MARK: - Decryption
 
     @MainActor
+    private func loadFullResultIfNeeded() async {
+        if let existing = fullResult {
+            syncFullResultIntoStore(existing)
+            return
+        }
+        guard let accessToken = auth.currentAccessToken else { return }
+        do {
+            if let fetched = try await LabResultService.shared.fetchLabResult(
+                labTestId: test.id,
+                accessToken: accessToken
+            ) {
+                fullResult = fetched
+                syncFullResultIntoStore(fetched)
+            }
+        } catch {}
+    }
+
+    @MainActor
+    private func syncFullResultIntoStore(_ result: HMSLabResult) {
+        if let idx = dataStore.labResults.firstIndex(where: { $0.id == result.id }) {
+            dataStore.labResults[idx] = result
+        } else {
+            dataStore.labResults.insert(result, at: 0)
+        }
+    }
+
+    @MainActor
     private func decryptResult() async {
-        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+        if fullResult == nil {
+            await loadFullResultIfNeeded()
+        }
+        guard let result = fullResult ?? dataStore.labResults.first(where: { $0.labTestId == test.id }),
               result.isEncrypted,
               let ciphertextBase64 = result.resultCiphertext,
               let ciphertextData = Data(base64Encoded: ciphertextBase64),
@@ -989,7 +1021,10 @@ struct DoctorLabResultDetailSheet: View {
 
     @MainActor
     private func loadPDF() async {
-        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+        if fullResult == nil {
+            await loadFullResultIfNeeded()
+        }
+        guard let result = fullResult ?? dataStore.labResults.first(where: { $0.labTestId == test.id }),
               let storagePath = result.pdfStoragePath,
               let accessToken = auth.currentAccessToken,
               let userId = auth.currentUserId
@@ -1021,7 +1056,10 @@ struct DoctorLabResultDetailSheet: View {
 
     @MainActor
     private func loadDoctorNotes() async {
-        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+        if fullResult == nil {
+            await loadFullResultIfNeeded()
+        }
+        guard let result = fullResult ?? dataStore.labResults.first(where: { $0.labTestId == test.id }),
               let accessToken = auth.currentAccessToken,
               let userId = auth.currentUserId
         else { return }
@@ -1054,7 +1092,10 @@ struct DoctorLabResultDetailSheet: View {
 
     @MainActor
     private func saveNote() async {
-        guard let result = dataStore.labResults.first(where: { $0.labTestId == test.id }),
+        if fullResult == nil {
+            await loadFullResultIfNeeded()
+        }
+        guard let result = fullResult ?? dataStore.labResults.first(where: { $0.labTestId == test.id }),
               let accessToken = auth.currentAccessToken,
               let doctorId = auth.currentUserId
         else { return }

@@ -1201,7 +1201,7 @@ struct LabHistoryView: View {
         isLoading = true
         loadError = nil
         do {
-            try await dataStore.refreshLabStaffData(accessToken: token)
+            try await dataStore.refreshLabStaffData(accessToken: token, includeHistory: true)
         } catch {
             loadError = "Could not load history."
         }

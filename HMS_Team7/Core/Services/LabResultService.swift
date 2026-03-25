@@ -37,6 +37,10 @@ actor LabResultService {
         "home_collection_status,collector_id,collector_assigned_at,en_route_at," +
         "arrived_at,sample_collected_at,delivered_to_lab_at,created_at,updated_at"
 
+    private let labResultSummarySelect =
+        "id,lab_test_id,patient_id,prescribing_doctor_id,result_summary,doctor_key," +
+        "pdf_storage_path,delivered_to_patient_at,delivered_to_doctor_at,created_at"
+
     /// Patient: fetch their own tests (includes cancelled so they can see history)
     func fetchLabTests(patientId: UUID, accessToken: String) async throws -> [HMSLabTest] {
         let url = try restURL(
@@ -51,6 +55,15 @@ actor LabResultService {
         let url = try restURL(
             table: "lab_tests",
             query: "select=\(labTestSelect)&order=urgency.desc,created_at.asc"
+        )
+        return try await get(url: url, accessToken: accessToken)
+    }
+
+    /// Lab staff: fetch only queue-relevant tests for frequent polling.
+    func fetchActiveLabTests(accessToken: String) async throws -> [HMSLabTest] {
+        let url = try restURL(
+            table: "lab_tests",
+            query: "select=\(labTestSelect)&status=in.(pending,processing)&order=urgency.desc,created_at.asc"
         )
         return try await get(url: url, accessToken: accessToken)
     }
@@ -236,8 +249,11 @@ actor LabResultService {
 
     // MARK: - Fetch Results
 
-    func fetchLabResults(patientId: UUID, accessToken: String) async throws -> [HMSLabResult] {
-        let url = try restURL(table: "lab_results", query: "select=*&patient_id=eq.\(patientId)&order=created_at.desc")
+    func fetchLabResultSummaries(patientId: UUID, accessToken: String) async throws -> [HMSLabResult] {
+        let url = try restURL(
+            table: "lab_results",
+            query: "select=\(labResultSummarySelect)&patient_id=eq.\(patientId)&order=created_at.desc"
+        )
         return try await get(url: url, accessToken: accessToken)
     }
 
