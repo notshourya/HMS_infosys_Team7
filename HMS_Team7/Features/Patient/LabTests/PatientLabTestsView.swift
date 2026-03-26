@@ -1359,7 +1359,9 @@ struct LabTestDetailSheet: View {
 
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
-            let template = try decoder.decode(LabReportTemplate.self, from: decryptedData)
+            var template = try decoder.decode(LabReportTemplate.self, from: decryptedData)
+            // Remap flat single-section templates into proper named sections
+            template = LabPanelLibrary.reorganizeSections(template, testName: test.testName)
             decryptedTemplate = template
             isDecrypting = false
 

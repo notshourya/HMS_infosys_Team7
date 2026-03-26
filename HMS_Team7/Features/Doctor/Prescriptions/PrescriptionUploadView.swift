@@ -798,9 +798,11 @@ struct PrescriptionUploadView: View {
             // Run Gemini extraction and scan upload concurrently.
             // Gemini reads the image directly — no intermediate OCR step.
             async let geminiTask: AIExtractedData? = GeminiExtractionService.shared.extract(from: image)
+            let capturedToken = auth.currentAccessToken
+            let capturedUserId = auth.currentUserId
             async let uploadTask: (String, String)? = {
-                guard let token = auth.currentAccessToken,
-                      let userId = auth.currentUserId else { return nil }
+                guard let token = capturedToken,
+                      let userId = capturedUserId else { return nil }
                 let tempId = UUID()
                 return try? await PrescriptionScanService.shared.uploadScan(
                     image: image,

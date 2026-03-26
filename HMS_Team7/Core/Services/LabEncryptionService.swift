@@ -344,6 +344,68 @@ enum LabPanelLibrary {
             flag: .normal
         )
     }
+
+    // MARK: - Post-decrypt Section Reorganization
+
+    /// When a decoded template has a single flat "TEST RESULTS" / "Results" section,
+    /// this function redistributes its parameters into the proper named sections defined
+    /// by the panel library, matching parameters by name (case-insensitive fuzzy match).
+    /// Already-sectioned templates are returned unchanged.
+    static func reorganizeSections(
+        _ template: LabReportTemplate,
+        testName: String
+    ) -> LabReportTemplate {
+        // Only reorganize if the template looks "flat" (single generic section)
+        let genericTitles = ["test results", "results", "result", "parameters", "all results", "test result"]
+        guard template.sections.count == 1,
+              let flatSection = template.sections.first,
+              genericTitles.contains(flatSection.title.trimmingCharacters(in: .whitespaces).lowercased())
+        else { return template }
+
+        // Get the expected section structure from the panel library
+        let panelTemplate = LabPanelLibrary.template(for: testName)
+        guard panelTemplate.sections.count > 1 else { return template }
+
+        var flatParams = flatSection.parameters  // all params to distribute
+        var rebuiltSections: [LabReportSection] = []
+
+        for panelSection in panelTemplate.sections {
+            // Collect params that fuzzy-match any name in this panel section
+            let sectionNames = Set(panelSection.parameters.map { $0.name.lowercased() })
+            var matched: [LabReportParameter] = []
+            var remaining: [LabReportParameter] = []
+
+            for p in flatParams {
+                let pLower = p.name.lowercased()
+                // Accept if parameter name contains or is contained by a panel param name
+                let hits = sectionNames.filter { panelName in
+                    pLower.contains(panelName) || panelName.contains(pLower)
+                }
+                if hits.isEmpty {
+                    remaining.append(p)
+                } else {
+                    matched.append(p)
+                }
+            }
+            flatParams = remaining  // only unmatched params carry forward
+
+            if !matched.isEmpty {
+                rebuiltSections.append(LabReportSection(title: panelSection.title, parameters: matched))
+            }
+        }
+
+        // Any leftover params go into an "Other" section
+        if !flatParams.isEmpty {
+            rebuiltSections.append(LabReportSection(title: "Other", parameters: flatParams))
+        }
+
+        // Fall back to original if nothing matched
+        guard !rebuiltSections.isEmpty else { return template }
+
+        var updated = template
+        updated.sections = rebuiltSections
+        return updated
+    }
 }
 
 // MARK: - Prescription Lab Test Catalog

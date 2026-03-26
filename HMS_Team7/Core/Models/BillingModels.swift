@@ -200,11 +200,13 @@ struct InvoiceTotalRow: Codable, Identifiable, Sendable {
 
 // MARK: - AnyCodable (minimal)
 
-struct AnyCodable: Codable, Sendable {
-    let value: Any
+nonisolated struct AnyCodable: @unchecked Sendable {
+    var value: Any
 
     init(_ value: Any) { self.value = value }
+}
 
+nonisolated extension AnyCodable: Codable {
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         if container.decodeNil() {
@@ -249,3 +251,19 @@ struct AnyCodable: Codable, Sendable {
     }
 }
 
+/// Lightweight appointment info fetched for the bill detail card.
+nonisolated struct BillAppointmentBrief: Sendable {
+    let id: UUID
+    let scheduledAt: Date
+    let timeSlot: String?
+    let doctorId: UUID
+}
+
+nonisolated extension BillAppointmentBrief: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case id
+        case scheduledAt = "scheduled_date"
+        case timeSlot    = "time_slot"
+        case doctorId    = "doctor_id"
+    }
+}

@@ -34,12 +34,14 @@ struct PatientBillDetailView: View {
                     VStack(spacing: 14) {
                         headerCard
                             .animateOnAppear(delay: 0)
-                        itemsCard
-                            .animateOnAppear(delay: 0.06)
-                        totalCard
+                        if model.appointment != nil || model.invoice != nil {
+                            bookingDetailsCard
+                                .animateOnAppear(delay: 0.06)
+                        }
+                        itemsAndTotalCard
                             .animateOnAppear(delay: 0.12)
                         payCard
-                            .animateOnAppear(delay: 0.18)
+                            .animateOnAppear(delay: 0.24)
                     }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 16)
@@ -102,13 +104,24 @@ struct PatientBillDetailView: View {
 
             if let bill = model.bill {
                 Divider().opacity(0.4)
-                HStack {
+                HStack(spacing: 16) {
                     Label(
                         bill.createdAt.formatted(.dateTime.hour().minute()),
                         systemImage: "clock"
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                    if let paidAt = model.invoice?.paidAt {
+                        Spacer()
+                        Label(
+                            "Paid " + paidAt.formatted(.dateTime.day().month(.abbreviated).year().hour().minute()),
+                            systemImage: "checkmark.circle.fill"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                    }
+
                     Spacer()
                 }
             }
@@ -117,9 +130,98 @@ struct PatientBillDetailView: View {
         .glassCard()
     }
 
-    // MARK: - Items Card
+    // MARK: - Booking Details Card
 
-    private var itemsCard: some View {
+    @ViewBuilder
+    private var bookingDetailsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "calendar.badge.checkmark")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.teal.gradient)
+                    .accessibilityHidden(true)
+                Text("Booking Details")
+                    .font(.headline.bold())
+            }
+
+            if let appt = model.appointment {
+                Divider().opacity(0.4)
+
+                // Doctor
+                if let name = model.doctorName, !name.isEmpty {
+                    infoRow(
+                        icon: "stethoscope",
+                        label: "Doctor",
+                        value: name,
+                        color: .blue
+                    )
+                }
+
+                // Appointment Date
+                infoRow(
+                    icon: "calendar",
+                    label: "Booked On",
+                    value: appt.scheduledAt.formatted(.dateTime.day().month(.wide).year()),
+                    color: .indigo
+                )
+
+                // Slot Time
+                let slotStr = appt.timeSlot
+                    ?? appt.scheduledAt.formatted(.dateTime.hour().minute())
+                infoRow(
+                    icon: "clock",
+                    label: "Slot",
+                    value: slotStr,
+                    color: .orange
+                )
+            }
+
+            if let inv = model.invoice {
+                Divider().opacity(0.4)
+
+                // Invoice number
+                infoRow(
+                    icon: "doc.text",
+                    label: "Invoice #",
+                    value: inv.invoiceNumber,
+                    color: .purple
+                )
+
+                // Paid At
+                infoRow(
+                    icon: "checkmark.seal.fill",
+                    label: "Paid At",
+                    value: inv.paidAt.formatted(.dateTime.day().month(.abbreviated).year().hour().minute()),
+                    color: .green
+                )
+            }
+        }
+        .padding(16)
+        .glassCard()
+    }
+
+    // Reusable label-value row
+    private func infoRow(icon: String, label: String, value: String, color: Color) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.caption)
+                .foregroundStyle(color.gradient)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    // MARK: - Items + Total Card (unified)
+
+    private var itemsAndTotalCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Image(systemName: "list.bullet.rectangle")
@@ -139,7 +241,6 @@ struct PatientBillDetailView: View {
                     if index > 0 { Divider() }
 
                     HStack(alignment: .top, spacing: 12) {
-                        // Type pill
                         Text(itemTypeLabel(item.itemType))
                             .font(.caption2.bold())
                             .padding(.horizontal, 8)
@@ -164,26 +265,26 @@ struct PatientBillDetailView: View {
                     }
                 }
             }
-        }
-        .padding(16)
-        .glassCard()
-    }
 
-    // MARK: - Total Card
+            // Total — merged at the bottom of the same card
+            Rectangle()
+                .fill(.separator)
+                .frame(height: 1)
+                .padding(.horizontal, -16) // bleed to card edges
 
-    private var totalCard: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Total")
-                    .font(.headline.bold())
-                Text("All items combined")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Total")
+                        .font(.title3.bold())
+                    Text("All items combined")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(model.money(model.total))
+                    .font(.largeTitle.bold().monospacedDigit())
+                    .foregroundStyle(accentColor.gradient)
             }
-            Spacer()
-            Text(model.money(model.total))
-                .font(.title2.bold().monospacedDigit())
-                .foregroundStyle(accentColor.gradient)
         }
         .padding(16)
         .glassCard()
@@ -295,6 +396,11 @@ final class PatientBillDetailViewModel: ObservableObject {
     @Published var isLoading: Bool = false
     @Published var errorMessage: String?
 
+    // Enriched detail fields
+    @Published var appointment: BillAppointmentBrief?
+    @Published var invoice: ConsultationInvoice?
+    @Published var doctorName: String?
+
     @Published var isPaying: Bool = false
     @Published var paymentMessage: String?
 
@@ -323,9 +429,24 @@ final class PatientBillDetailViewModel: ObservableObject {
 
         do {
             let service = try SupabaseBillingService(accessTokenProvider: { accessToken })
-            bill = try await service.fetchBill(billId: billId)
+            bill  = try await service.fetchBill(billId: billId)
             items = try await service.fetchBillItems(billId: billId)
             total = try await service.computeBillTotal(billId: billId)
+
+            // Fetch appointment brief (doctor name + slot)
+            if let consultationId = bill?.consultationId {
+                appointment = try? await service.fetchAppointmentBrief(appointmentId: consultationId)
+                // Resolve doctor name from profiles using doctorId
+                if let doctorId = appointment?.doctorId {
+                    doctorName = try? await service.fetchDoctorName(byId: doctorId)
+                }
+            }
+
+            // Fetch invoice (paidAt) only when bill is paid
+            if bill?.status == .paid {
+                invoice = try? await service.fetchInvoice(billId: billId)
+            }
+
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription

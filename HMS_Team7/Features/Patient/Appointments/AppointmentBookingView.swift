@@ -1257,7 +1257,7 @@ struct AppointmentBookingView: View {
 
     private func submitBooking() async {
         guard let slot = selectedSlot,
-              let selectedDepartment,
+              selectedDepartment != nil,
               let patientId = auth.currentUserId,
               let accessToken = auth.currentAccessToken,
               let baseURL = SupabaseConfig.url else {

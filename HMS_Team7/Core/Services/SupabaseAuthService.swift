@@ -17,6 +17,65 @@ struct SupabaseAuthSession: Sendable {
     let refreshToken: String?
 }
 
+struct StaffEmployeeSession: Sendable {
+    let authId: UUID
+    let profileId: UUID?
+    let email: String?
+    let fullName: String?
+    let role: String?
+    let employeeCode: String?
+    let accessToken: String
+    let refreshToken: String?
+    let isActive: Bool?
+}
+
+// MARK: - Public DTOs (Extension Trick for Swift 6 Concurrency)
+
+nonisolated struct SupabaseOAuthUser: Sendable {
+    let id: String
+    let email: String?
+    let userMetadata: SupabaseOAuthUserMetadata?
+}
+
+nonisolated extension SupabaseOAuthUser: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case id
+        case email
+        case userMetadata = "user_metadata"
+    }
+}
+
+nonisolated struct SupabaseOAuthUserMetadata: Sendable {
+    let fullName: String?
+    let name: String?
+}
+
+nonisolated extension SupabaseOAuthUserMetadata: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case fullName = "full_name"
+        case name
+    }
+}
+
+nonisolated struct SupabaseProfileRecord: Sendable {
+    let id: UUID
+    let email: String?
+    let role: String?
+    let fullName: String?
+    let isOnboarded: Bool?
+    let isActive: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case email
+        case role
+        case fullName = "full_name"
+        case isOnboarded = "is_onboarded"
+        case isActive = "is_active"
+    }
+}
+nonisolated extension SupabaseProfileRecord: Decodable {}
+
 enum SupabaseAuthClientError: Error, LocalizedError {
     case notConfigured
     case invalidOAuthRedirect
@@ -51,6 +110,8 @@ enum SupabaseAuthClientError: Error, LocalizedError {
         }
     }
 }
+
+// MARK: - Main Actor Service
 
 actor SupabaseAuthService {
     static let shared = SupabaseAuthService()
@@ -362,31 +423,34 @@ actor SupabaseAuthService {
     }
 
     func googleAuthorizeURL(redirectTo: URL) throws -> URL {
-        guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
-            Logger.auth.error("[SupabaseAuthService] googleAuthorizeURL not configured. \(SupabaseConfig.debugSummary, privacy: .public)")
-            throw SupabaseAuthClientError.notConfigured
+            guard let baseURL = SupabaseConfig.url, !SupabaseConfig.anonKey.isEmpty else {
+                // FIX: Use a Task to safely hop to the Main Actor just for the log
+                Task { @MainActor in
+                    Logger.auth.error("[SupabaseAuthService] googleAuthorizeURL not configured. \(SupabaseConfig.debugSummary, privacy: .public)")
+                }
+                throw SupabaseAuthClientError.notConfigured
+            }
+
+            let endpoint = baseURL
+                .appendingPathComponent("auth")
+                .appendingPathComponent("v1")
+                .appendingPathComponent("authorize")
+
+            var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
+            components?.queryItems = [
+                URLQueryItem(name: "provider", value: "google"),
+                URLQueryItem(name: "redirect_to", value: redirectTo.absoluteString),
+                URLQueryItem(name: "flow_type", value: "implicit"),
+                URLQueryItem(name: "prompt", value: "select_account"),
+                URLQueryItem(name: "scope", value: "email profile")
+            ]
+
+            guard let url = components?.url else {
+                throw SupabaseAuthClientError.invalidResponse
+            }
+            return url
         }
-
-        let endpoint = baseURL
-            .appendingPathComponent("auth")
-            .appendingPathComponent("v1")
-            .appendingPathComponent("authorize")
-
-        var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
-        components?.queryItems = [
-            URLQueryItem(name: "provider", value: "google"),
-            URLQueryItem(name: "redirect_to", value: redirectTo.absoluteString),
-            URLQueryItem(name: "flow_type", value: "implicit"),
-            URLQueryItem(name: "prompt", value: "select_account"),
-            URLQueryItem(name: "scope", value: "email profile")
-        ]
-
-        guard let url = components?.url else {
-            throw SupabaseAuthClientError.invalidResponse
-        }
-        return url
-    }
-
+    
     func completeOAuthSignIn(from callbackURL: URL) async throws -> SupabaseAuthSession {
         let params = parseOAuthParams(from: callbackURL)
         guard let accessToken = params["access_token"], !accessToken.isEmpty else {
@@ -973,262 +1037,212 @@ actor SupabaseAuthService {
             throw SupabaseAuthClientError.network("Failed to update password (HTTP \(http.statusCode)).")
         }
     }
-}
+    
+    // MARK: - Private DTOs (Nested inside the Actor)
 
-private struct SignInPayload: Encodable {
-    let email: String
-    let password: String
-}
-
-private struct SignOutPayload: Encodable {
-    let scope: String
-}
-
-private struct StaffLoginFunctionPayload: Encodable {
-    let employeeCode: String
-    let password: String
-
-    enum CodingKeys: String, CodingKey {
-        case employeeCode = "employee_code"
-        case password
-    }
-}
-
-private struct StaffForgotPasswordPayload: Encodable {
-    let employeeCode: String
-    let redirectTo: String
-
-    enum CodingKeys: String, CodingKey {
-        case employeeCode = "employee_code"
-        case redirectTo = "redirect_to"
-    }
-}
-
-private struct SupabaseDepartmentInsertPayload: Encodable {
-    let id: UUID
-    let name: String
-    let description: String?
-    let departmentType: DepartmentType
-    let isActive: Bool
-    let symptomKeywords: [String]
-
-    init(from department: Department) {
-        self.id = department.id
-        self.name = department.name
-        self.description = department.description
-        self.departmentType = department.departmentType
-        self.isActive = department.isActive
-        self.symptomKeywords = department.symptomKeywords
+    private struct SignInPayload: Encodable {
+        let email: String
+        let password: String
     }
 
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case description
-        case departmentType = "department_type"
-        case isActive = "is_active"
-        case symptomKeywords = "symptom_keywords"
-    }
-}
-
-struct StaffEmployeeSession: Sendable {
-    let authId: UUID
-    let profileId: UUID?
-    let email: String?
-    let fullName: String?
-    let role: String?
-    let employeeCode: String?
-    let accessToken: String
-    let refreshToken: String?
-    let isActive: Bool?
-}
-
-private struct StaffLoginFunctionResponse: Decodable {
-    let accessToken: String?
-    let refreshToken: String?
-    let authId: UUID?
-    let profileId: UUID?
-    let email: String?
-    let fullName: String?
-    let role: String?
-    let employeeCode: String?
-    let isActive: Bool?
-    let otpRequired: Bool?
-    let sessionToken: String?
-
-    enum CodingKeys: String, CodingKey {
-        case accessToken = "access_token"
-        case refreshToken = "refresh_token"
-        case authId = "auth_id"
-        case userId = "user_id"
-        case id
-        case profileId = "profile_id"
-        case email
-        case fullName = "full_name"
-        case role
-        case employeeCode = "employee_code"
-        case isActive = "is_active"
-        case otpRequired = "otp_required"
-        case sessionToken = "session_token"
+    private struct SignOutPayload: Encodable {
+        let scope: String
     }
 
-    nonisolated init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        accessToken = try container.decodeIfPresent(String.self, forKey: .accessToken)
-        refreshToken = try container.decodeIfPresent(String.self, forKey: .refreshToken)
-        email = try container.decodeIfPresent(String.self, forKey: .email)
-        fullName = try container.decodeIfPresent(String.self, forKey: .fullName)
-        role = try container.decodeIfPresent(String.self, forKey: .role)
-        employeeCode = try container.decodeIfPresent(String.self, forKey: .employeeCode)
-        isActive = try container.decodeIfPresent(Bool.self, forKey: .isActive)
-        otpRequired = try container.decodeIfPresent(Bool.self, forKey: .otpRequired)
-        sessionToken = try container.decodeIfPresent(String.self, forKey: .sessionToken)
+    private struct StaffLoginFunctionPayload: Encodable {
+        let employeeCode: String
+        let password: String
 
-        let authIdRaw = try container.decodeIfPresent(String.self, forKey: .authId)
-            ?? (try container.decodeIfPresent(String.self, forKey: .userId))
-            ?? (try container.decodeIfPresent(String.self, forKey: .id))
-        if let authIdRaw {
-            authId = UUID(uuidString: authIdRaw)
-        } else {
-            authId = nil
-        }
-
-        if let profileRaw = try container.decodeIfPresent(String.self, forKey: .profileId) {
-            profileId = UUID(uuidString: profileRaw)
-        } else {
-            profileId = nil
+        enum CodingKeys: String, CodingKey {
+            case employeeCode = "employee_code"
+            case password
         }
     }
-}
 
-private struct TokenResponse: Decodable {
-    let accessToken: String
-    let refreshToken: String?
-    let user: UserResponse
+    private struct StaffForgotPasswordPayload: Encodable {
+        let employeeCode: String
+        let redirectTo: String
 
-    enum CodingKeys: String, CodingKey {
-        case accessToken = "access_token"
-        case refreshToken = "refresh_token"
-        case user
+        enum CodingKeys: String, CodingKey {
+            case employeeCode = "employee_code"
+            case redirectTo = "redirect_to"
+        }
     }
-}
 
-private struct UserResponse: Decodable {
-    let id: String
-    let email: String
-}
+    private struct SupabaseDepartmentInsertPayload: Encodable {
+        let id: UUID
+        let name: String
+        let description: String?
+        let departmentType: DepartmentType
+        let isActive: Bool
+        let symptomKeywords: [String]
 
-private struct SupabaseErrorResponse: Decodable {
-    let message: String?
-    let error: String?
+        init(from department: Department) {
+            self.id = department.id
+            self.name = department.name
+            self.description = department.description
+            self.departmentType = department.departmentType
+            self.isActive = department.isActive
+            self.symptomKeywords = department.symptomKeywords
+        }
 
-    var errorDescription: String {
-        message ?? error ?? "Supabase auth request failed."
+        enum CodingKeys: String, CodingKey {
+            case id
+            case name
+            case description
+            case departmentType = "department_type"
+            case isActive = "is_active"
+            case symptomKeywords = "symptom_keywords"
+        }
     }
-}
 
-struct SupabaseOAuthUser: Decodable {
-    let id: String
-    let email: String?
-    let userMetadata: SupabaseOAuthUserMetadata?
+    private struct StaffLoginFunctionResponse: Decodable {
+        let accessToken: String?
+        let refreshToken: String?
+        let authId: UUID?
+        let profileId: UUID?
+        let email: String?
+        let fullName: String?
+        let role: String?
+        let employeeCode: String?
+        let isActive: Bool?
+        let otpRequired: Bool?
+        let sessionToken: String?
 
-    enum CodingKeys: String, CodingKey {
-        case id
-        case email
-        case userMetadata = "user_metadata"
+        enum CodingKeys: String, CodingKey {
+            case accessToken = "access_token"
+            case refreshToken = "refresh_token"
+            case authId = "auth_id"
+            case userId = "user_id"
+            case id
+            case profileId = "profile_id"
+            case email
+            case fullName = "full_name"
+            case role
+            case employeeCode = "employee_code"
+            case isActive = "is_active"
+            case otpRequired = "otp_required"
+            case sessionToken = "session_token"
+        }
+
+        nonisolated init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            accessToken = try container.decodeIfPresent(String.self, forKey: .accessToken)
+            refreshToken = try container.decodeIfPresent(String.self, forKey: .refreshToken)
+            email = try container.decodeIfPresent(String.self, forKey: .email)
+            fullName = try container.decodeIfPresent(String.self, forKey: .fullName)
+            role = try container.decodeIfPresent(String.self, forKey: .role)
+            employeeCode = try container.decodeIfPresent(String.self, forKey: .employeeCode)
+            isActive = try container.decodeIfPresent(Bool.self, forKey: .isActive)
+            otpRequired = try container.decodeIfPresent(Bool.self, forKey: .otpRequired)
+            sessionToken = try container.decodeIfPresent(String.self, forKey: .sessionToken)
+
+            let authIdRaw = try container.decodeIfPresent(String.self, forKey: .authId)
+                ?? (try container.decodeIfPresent(String.self, forKey: .userId))
+                ?? (try container.decodeIfPresent(String.self, forKey: .id))
+            if let authIdRaw {
+                authId = UUID(uuidString: authIdRaw)
+            } else {
+                authId = nil
+            }
+
+            if let profileRaw = try container.decodeIfPresent(String.self, forKey: .profileId) {
+                profileId = UUID(uuidString: profileRaw)
+            } else {
+                profileId = nil
+            }
+        }
     }
-}
 
-struct SupabaseOAuthUserMetadata: Decodable {
-    let fullName: String?
-    let name: String?
+    private struct TokenResponse: Decodable {
+        let accessToken: String
+        let refreshToken: String?
+        let user: UserResponse
 
-    enum CodingKeys: String, CodingKey {
-        case fullName = "full_name"
-        case name
+        enum CodingKeys: String, CodingKey {
+            case accessToken = "access_token"
+            case refreshToken = "refresh_token"
+            case user
+        }
     }
-}
 
-struct SupabaseProfileRecord: Decodable {
-    let id: UUID
-    let email: String?
-    let role: String?
-    let fullName: String?
-    let isOnboarded: Bool?
-    let isActive: Bool?
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case email
-        case role
-        case fullName = "full_name"
-        case isOnboarded = "is_onboarded"
-        case isActive = "is_active"
+    private struct UserResponse: Decodable {
+        let id: String
+        let email: String
     }
-}
 
-private struct CreateProfilePayload: Encodable {
-    let id: String
-    let email: String
-    let role: String
-    let fullName: String?
-    let phone: String?
-    let isOnboarded: Bool
-    let isActive: Bool
+    private struct SupabaseErrorResponse: Decodable {
+        let message: String?
+        let error: String?
 
-    enum CodingKeys: String, CodingKey {
-        case id
-        case email
-        case role
-        case fullName = "full_name"
-        case phone
-        case isOnboarded = "is_onboarded"
-        case isActive = "is_active"
+        nonisolated var errorDescription: String {
+            message ?? error ?? "Supabase auth request failed."
+        }
     }
-}
 
-private struct CreatePatientAccountPayload: Encodable {
-    let userId: String
-    let dob: String?
-    let gender: String?
-    let emergencyContact: String?
+    private struct CreateProfilePayload: Encodable {
+        let id: String
+        let email: String
+        let role: String
+        let fullName: String?
+        let phone: String?
+        let isOnboarded: Bool
+        let isActive: Bool
 
-    enum CodingKeys: String, CodingKey {
-        case userId = "user_id"
-        case dob
-        case gender
-        case emergencyContact = "emergency_contact"
+        enum CodingKeys: String, CodingKey {
+            case id
+            case email
+            case role
+            case fullName = "full_name"
+            case phone
+            case isOnboarded = "is_onboarded"
+            case isActive = "is_active"
+        }
     }
-}
 
-private struct RichPatientAccountPayload: Encodable {
-    let userId: String
-    let dob: String?
-    let gender: String?
-    let emergencyContact: String?
-    let emergencyContactName: String?
-    let emergencyContactPhone: String?
-    let bloodType: String?
-    let heightCm: Double?
-    let weightKg: Double?
-    let allergies: [String]
-    let existingConditions: [String]
-    let currentMedications: [String]
-    let hasUploadedRecords: Bool
+    private struct CreatePatientAccountPayload: Encodable {
+        let userId: String
+        let dob: String?
+        let gender: String?
+        let emergencyContact: String?
 
-    enum CodingKeys: String, CodingKey {
-        case userId = "user_id"
-        case dob
-        case gender
-        case emergencyContact = "emergency_contact"
-        case emergencyContactName = "emergency_contact_name"
-        case emergencyContactPhone = "emergency_contact_phone"
-        case bloodType = "blood_type"
-        case heightCm = "height_cm"
-        case weightKg = "weight_kg"
-        case allergies
-        case existingConditions = "existing_conditions"
-        case currentMedications = "current_medications"
-        case hasUploadedRecords = "has_uploaded_records"
+        enum CodingKeys: String, CodingKey {
+            case userId = "user_id"
+            case dob
+            case gender
+            case emergencyContact = "emergency_contact"
+        }
+    }
+
+    private struct RichPatientAccountPayload: Encodable {
+        let userId: String
+        let dob: String?
+        let gender: String?
+        let emergencyContact: String?
+        let emergencyContactName: String?
+        let emergencyContactPhone: String?
+        let bloodType: String?
+        let heightCm: Double?
+        let weightKg: Double?
+        let allergies: [String]
+        let existingConditions: [String]
+        let currentMedications: [String]
+        let hasUploadedRecords: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case userId = "user_id"
+            case dob
+            case gender
+            case emergencyContact = "emergency_contact"
+            case emergencyContactName = "emergency_contact_name"
+            case emergencyContactPhone = "emergency_contact_phone"
+            case bloodType = "blood_type"
+            case heightCm = "height_cm"
+            case weightKg = "weight_kg"
+            case allergies
+            case existingConditions = "existing_conditions"
+            case currentMedications = "current_medications"
+            case hasUploadedRecords = "has_uploaded_records"
+        }
     }
 }

@@ -18,10 +18,11 @@ final class SpeechRecognitionService {
     var isListening = false
     var errorMessage: String?
 
+    private let locale = Locale(identifier: "en-US")
     private var recognitionTask: SFSpeechRecognitionTask?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var speechRecognizer: SFSpeechRecognizer?
     private let audioEngine = AVAudioEngine()
-    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
 
     var isAvailable: Bool {
         speechRecognizer?.isAvailable ?? false
@@ -36,7 +37,7 @@ final class SpeechRecognitionService {
     }
 
     func startListening() {
-        guard let speechRecognizer, speechRecognizer.isAvailable else {
+        guard let speechRecognizer = makeSpeechRecognizer(), speechRecognizer.isAvailable else {
             errorMessage = "Speech recognition is not available on this device."
             return
         }
@@ -69,6 +70,8 @@ final class SpeechRecognitionService {
             isListening = true
             errorMessage = nil
         } catch {
+            inputNode.removeTap(onBus: 0)
+            recognitionRequest = nil
             errorMessage = "Could not start audio engine."
             return
         }
@@ -88,11 +91,27 @@ final class SpeechRecognitionService {
 
     func stopListening() {
         audioEngine.stop()
+        audioEngine.reset()
         audioEngine.inputNode.removeTap(onBus: 0)
         recognitionRequest?.endAudio()
         recognitionTask?.cancel()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         recognitionRequest = nil
         recognitionTask = nil
         isListening = false
+    }
+
+    func teardown() {
+        stopListening()
+        speechRecognizer = nil
+    }
+
+    private func makeSpeechRecognizer() -> SFSpeechRecognizer? {
+        if let speechRecognizer {
+            return speechRecognizer
+        }
+        let recognizer = SFSpeechRecognizer(locale: locale)
+        speechRecognizer = recognizer
+        return recognizer
     }
 }

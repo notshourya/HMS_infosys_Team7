@@ -31,7 +31,8 @@ enum SupabaseAppointmentClientError: Error, LocalizedError {
     }
 }
 
-struct SupabaseAppointmentRecord: Codable, Sendable {
+// 1. Definition is only Sendable
+nonisolated struct SupabaseAppointmentRecord: Sendable {
     let id: UUID
     let patientId: UUID
     let doctorId: UUID
@@ -43,6 +44,9 @@ struct SupabaseAppointmentRecord: Codable, Sendable {
     let createdAt: Date
     let updatedAt: Date
 }
+
+// 2. Codable conformance moved to an extension to force nonisolated synthesis
+nonisolated extension SupabaseAppointmentRecord: Codable {}
 
 actor SupabaseAppointmentService {
     static let shared = SupabaseAppointmentService()
@@ -666,6 +670,95 @@ actor SupabaseAppointmentService {
         formatter.timeZone = TimeZone(secondsFromGMT: 0) // Slots stored as nominal UTC
         return formatter
     }
+    
+    // MARK: - DTOs
+
+    private struct DepartmentRecord: Decodable {
+        let id: UUID
+        let name: String
+        let description: String?
+    }
+
+    private struct ProfileRecord: Decodable {
+        let id: UUID
+        let fullName: String?
+        let isActive: Bool?
+    }
+
+    private struct StaffRecord: Decodable {
+        let userId: UUID
+        let departmentId: UUID?
+        let designation: String?
+        let licenseNo: String?
+    }
+
+    private struct PatientAccountRecord: Decodable {
+        let userId: UUID
+        let dob: Date?
+        let gender: String?
+        let bloodType: String?
+    }
+
+    private struct AvailabilityRecord: Decodable {
+        let doctorId: UUID
+        let startTime: Date
+        let endTime: Date
+        let status: String
+    }
+
+    private struct BookAppointmentRPCPayload: Encodable, Sendable {
+        let pDoctorId: UUID
+        let pStartsAt: String
+        let pEndsAt: String
+        let pReason: String?
+        let pNotes: String?
+    }
+
+    private struct CancelAppointmentRPCPayload: Encodable, Sendable {
+        let pAppointmentId: UUID
+        let pReason: String?
+    }
+
+    private struct RescheduleAppointmentRPCPayload: Encodable, Sendable {
+        let pAppointmentId: UUID
+        let pNewSlotId: UUID
+        let pReason: String?
+    }
+
+    private struct RequestAppointmentRescheduleRPCPayload: Encodable, Sendable {
+        let pAppointmentId: UUID
+        let pDoctorName: String
+        let pReason: String?
+    }
+
+    private struct UpdateAppointmentPayload: Encodable, Sendable {
+        let status: String
+        let notes: String?
+    }
+
+    private struct AppointmentStatusContext: Decodable, Sendable {
+        let id: UUID
+        let patientId: UUID
+        let doctorId: UUID
+        let startsAt: Date
+    }
+
+    private struct InAppNotificationInsertPayload: Encodable, Sendable {
+        let userId: UUID
+        let type: String
+        let title: String
+        let body: String
+        let payload: NotificationPayload
+    }
+
+    private struct NotificationPayload: Encodable, Sendable {
+        let appointmentId: UUID
+        let doctorId: UUID?
+    }
+
+    private struct AppointmentIDOnly: Decodable, Sendable {
+        let id: UUID
+    }
 }
 
 private extension SupabaseAppointmentService {
@@ -679,93 +772,4 @@ private extension SupabaseAppointmentService {
             .filter { $0.count >= 3 }
         return Array(Set(tokens)).sorted()
     }
-}
-
-// MARK: - DTOs
-
-private struct DepartmentRecord: Decodable {
-    let id: UUID
-    let name: String
-    let description: String?
-}
-
-private struct ProfileRecord: Decodable {
-    let id: UUID
-    let fullName: String?
-    let isActive: Bool?
-}
-
-private struct StaffRecord: Decodable {
-    let userId: UUID
-    let departmentId: UUID?
-    let designation: String?
-    let licenseNo: String?
-}
-
-private struct PatientAccountRecord: Decodable {
-    let userId: UUID
-    let dob: Date?
-    let gender: String?
-    let bloodType: String?
-}
-
-private struct AvailabilityRecord: Decodable {
-    let doctorId: UUID
-    let startTime: Date
-    let endTime: Date
-    let status: String
-}
-
-private struct BookAppointmentRPCPayload: Encodable, Sendable {
-    let pDoctorId: UUID
-    let pStartsAt: String
-    let pEndsAt: String
-    let pReason: String?
-    let pNotes: String?
-}
-
-private struct CancelAppointmentRPCPayload: Encodable, Sendable {
-    let pAppointmentId: UUID
-    let pReason: String?
-}
-
-private struct RescheduleAppointmentRPCPayload: Encodable, Sendable {
-    let pAppointmentId: UUID
-    let pNewSlotId: UUID
-    let pReason: String?
-}
-
-private struct RequestAppointmentRescheduleRPCPayload: Encodable, Sendable {
-    let pAppointmentId: UUID
-    let pDoctorName: String
-    let pReason: String?
-}
-
-private struct UpdateAppointmentPayload: Encodable, Sendable {
-    let status: String
-    let notes: String?
-}
-
-private struct AppointmentStatusContext: Decodable, Sendable {
-    let id: UUID
-    let patientId: UUID
-    let doctorId: UUID
-    let startsAt: Date
-}
-
-private struct InAppNotificationInsertPayload: Encodable, Sendable {
-    let userId: UUID
-    let type: String
-    let title: String
-    let body: String
-    let payload: NotificationPayload
-}
-
-private struct NotificationPayload: Encodable, Sendable {
-    let appointmentId: UUID
-    let doctorId: UUID?
-}
-
-private struct AppointmentIDOnly: Decodable, Sendable {
-    let id: UUID
 }

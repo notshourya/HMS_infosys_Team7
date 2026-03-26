@@ -80,7 +80,7 @@ actor LabResultService {
     func fetchActiveLabTests(accessToken: String) async throws -> [HMSLabTest] {
         let url = try restURL(
             table: "lab_tests",
-            query: "select=\(labTestSelect)&status=in.(pending,processing)&order=urgency.desc,created_at.asc"
+            query: "select=\(labTestSelect)&status=in.(pending,booked,processing)&order=urgency.desc,created_at.asc"
         )
         return try await get(url: url, accessToken: accessToken)
     }
@@ -171,7 +171,7 @@ actor LabResultService {
     func fetchHomeCollectionTests(accessToken: String) async throws -> [HMSLabTest] {
         let url = try restURL(
             table: "lab_tests",
-            query: "select=\(labTestSelect)&collection_type=eq.home&status=in.(pending,processing)&order=created_at.asc"
+            query: "select=\(labTestSelect)&collection_type=eq.home&status=in.(pending,booked,processing)&order=created_at.asc"
         )
         return try await get(url: url, accessToken: accessToken)
     }
@@ -180,7 +180,7 @@ actor LabResultService {
     func fetchCollectorTests(collectorId: UUID, accessToken: String) async throws -> [HMSLabTest] {
         let url = try restURL(
             table: "lab_tests",
-            query: "select=\(labTestSelect)&collector_id=eq.\(collectorId)&status=in.(pending,processing)&order=created_at.asc"
+            query: "select=\(labTestSelect)&collector_id=eq.\(collectorId)&status=in.(pending,booked,processing)&order=created_at.asc"
         )
         return try await get(url: url, accessToken: accessToken)
     }

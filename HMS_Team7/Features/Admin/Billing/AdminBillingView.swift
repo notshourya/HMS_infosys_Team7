@@ -27,7 +27,7 @@ struct AdminBillingInvoice: Identifiable, Sendable {
 
 @MainActor
 @Observable
-final class AdminBillingViewModel {
+final class AdminBillingViewModel { 
     var invoices: [AdminBillingInvoice] = []
     var isLoading = false
     var error: String?
@@ -67,25 +67,8 @@ struct AdminBillingView: View {
     @EnvironmentObject var auth: AuthService
 
     @State private var vm = AdminBillingViewModel()
-    @State private var selectedFilter: BillFilter = .all
 
     private let accentColor: Color = .teal
-
-    enum BillFilter: String, CaseIterable {
-        case all       = "All"
-        case completed = "Completed"
-        case pending   = "Pending"
-        case refunded  = "Refunded"
-    }
-
-    private var filteredInvoices: [AdminBillingInvoice] {
-        switch selectedFilter {
-        case .all:       return vm.invoices
-        case .completed: return vm.invoices.filter { $0.billStatus == .paid }
-        case .pending:   return vm.invoices.filter { $0.billStatus == .open }
-        case .refunded:  return vm.invoices.filter { $0.billStatus == .cancelled }
-        }
-    }
 
     var body: some View {
         NavigationStack {
@@ -108,32 +91,6 @@ struct AdminBillingView: View {
                     .padding(.horizontal, 20)
                     .animateOnAppear(delay: 0)
 
-                    // ── Filter pills ───────────────────────────────────────
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(BillFilter.allCases, id: \.self) { filter in
-                                Button {
-                                    withAnimation(.spring(response: 0.3)) { selectedFilter = filter }
-                                } label: {
-                                    Text(filter.rawValue)
-                                        .font(.caption.bold())
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 8)
-                                        .foregroundStyle(selectedFilter == filter ? .white : .primary)
-                                        .background {
-                                            if selectedFilter == filter {
-                                                Capsule().glassEffect(.clear.tint(accentColor), in: .capsule)
-                                            } else {
-                                                Capsule().glassEffect(in: .capsule)
-                                            }
-                                        }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                    }
-                    .animateOnAppear(delay: 0.05)
 
                     // ── Bill list ──────────────────────────────────────────
                     if vm.isLoading {
@@ -144,7 +101,7 @@ struct AdminBillingView: View {
                         EmptyStateView(icon: "exclamationmark.triangle", title: "Error", message: err)
                             .padding(.top, 20)
 
-                    } else if filteredInvoices.isEmpty {
+                    } else if vm.invoices.isEmpty {
                         EmptyStateView(
                             icon: "creditcard",
                             title: "No Records",
@@ -154,7 +111,7 @@ struct AdminBillingView: View {
 
                     } else {
                         LazyVStack(spacing: 12) {
-                            ForEach(Array(filteredInvoices.enumerated()), id: \.element.id) { index, invoice in
+                            ForEach(Array(vm.invoices.enumerated()), id: \.element.id) { index, invoice in
                                 NavigationLink(destination: AdminPatientBillDetailView(invoice: invoice)) {
                                     billCard(invoice)
                                         .animateOnAppear(delay: 0.05 + Double(index) * 0.04)

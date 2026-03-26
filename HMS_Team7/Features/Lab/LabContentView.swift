@@ -290,8 +290,9 @@ struct LabQueueView: View {
     private func silentRefresh() async {
         guard let token = auth.currentAccessToken, !isRefreshing else { return }
         async let labRefresh: Void = dataStore.refreshLabStaffData(accessToken: token)
+        let capturedUserId = auth.currentUserId
         async let notifRefresh: Void = {
-            if let userId = auth.currentUserId {
+            if let userId = capturedUserId {
                 await notifService.load(userId: userId, accessToken: token)
             }
         }()

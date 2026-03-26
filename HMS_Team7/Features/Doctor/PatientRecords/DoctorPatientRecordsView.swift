@@ -614,6 +614,7 @@ struct DoctorLabResultDetailSheet: View {
     @State private var pdfPreviewURL: URL?
     @State private var isLoadingPDF = false
     @State private var decryptedPDFData: Data?
+    @State private var pdfError: String?
 
     // Fetched lab result (doctor may not have it in dataStore)
     @State private var fetchedLabResult: HMSLabResult?
@@ -688,25 +689,8 @@ struct DoctorLabResultDetailSheet: View {
                         }
                         .padding(.horizontal, 20)
 
-                        // PDF button
-                        if labResult?.pdfStoragePath != nil {
-                            Button {
-                                Task { await loadPDF() }
-                            } label: {
-                                HStack {
-                                    if isLoadingPDF { ProgressView().tint(.white) }
-                                    else { Image(systemName: "doc.fill") }
-                                    Text("View PDF Report").font(.headline.weight(.semibold))
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
-                            .controlSize(.large)
-                            .buttonStyle(.glassProminent)
-                            .tint(Color.blue.gradient)
-                            .disabled(isLoadingPDF)
-                            .padding(.horizontal, 20)
-                            .animateOnAppear(delay: 0.15)
-                        }
+                        // PDF button — inside decryption success only if decryptedTemplate shown
+                        // (actual shared button is rendered outside this block below)
 
                         // Doctor Notes section
                         doctorNotesEditorSection
@@ -724,6 +708,38 @@ struct DoctorLabResultDetailSheet: View {
                             .padding(16)
                             .glassCard()
                             .padding(.horizontal, 20)
+                        }
+                    }
+
+                    // Attachment button — always shown when pdfStoragePath is available,
+                    // regardless of whether structured decryption succeeded
+                    if labResult?.pdfStoragePath != nil {
+                        VStack(spacing: 8) {
+                            Button {
+                                Task { await loadPDF() }
+                            } label: {
+                                HStack {
+                                    if isLoadingPDF { ProgressView().tint(.white) }
+                                    else { Image(systemName: attachmentIcon) }
+                                    Text(isLoadingPDF ? "Loading…" : "View Attached File")
+                                        .font(.headline.weight(.semibold))
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .controlSize(.large)
+                            .buttonStyle(.glassProminent)
+                            .tint(Color.blue.gradient)
+                            .disabled(isLoadingPDF)
+                            .padding(.horizontal, 20)
+                            .animateOnAppear(delay: 0.15)
+
+                            if let err = pdfError {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                                    Text(err).font(.caption2).foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 20)
+                            }
                         }
                     }
 
@@ -764,6 +780,10 @@ struct DoctorLabResultDetailSheet: View {
                 }
                 await decryptResult()
                 await loadDoctorNotes()
+                // Auto-load attachment if available
+                if labResult?.pdfStoragePath != nil, decryptedPDFData == nil {
+                    await loadPDF()
+                }
             }
         }
     }
@@ -849,14 +869,13 @@ struct DoctorLabResultDetailSheet: View {
 
     @ViewBuilder
     private func doctorParameterTableSection(section: LabReportSection) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Section title bar
-            HStack(spacing: 10) {
-                Text(section.title.uppercased())
-                    .font(.caption.bold())
-                    .foregroundStyle(.secondary)
-                Spacer()
-                let sectionAbnormal = section.parameters.filter(\.flag.isAbnormal).count
+        let sectionAbnormal = section.parameters.filter(\.flag.isAbnormal).count
+        VStack(alignment: .leading, spacing: 6) {
+            // Section title sits OUTSIDE the glass card (matches patient side)
+            HStack(alignment: .center, spacing: 8) {
+                Text(section.title)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.primary)
                 if sectionAbnormal > 0 {
                     Text("\(sectionAbnormal) abnormal")
                         .font(.caption2.bold())
@@ -865,89 +884,102 @@ struct DoctorLabResultDetailSheet: View {
                         .padding(.vertical, 3)
                         .background(Capsule().fill(Color.orange.opacity(0.15)))
                 }
+                Spacer()
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Color(.secondarySystemGroupedBackground).opacity(0.5))
+            .padding(.horizontal, 40)
+            .padding(.top, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Column headers
-            HStack(spacing: 0) {
-                Text("PARAMETER").frame(maxWidth: .infinity, alignment: .leading)
-                Text("RESULT").frame(width: 80, alignment: .trailing)
-                Text("REF RANGE").frame(width: 82, alignment: .trailing)
-            }
-            .font(.system(size: 9, weight: .semibold))
-            .foregroundStyle(.tertiary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-
-            Divider().padding(.leading, 14)
-
-            // Parameter rows
-            ForEach(Array(section.parameters.enumerated()), id: \.element.id) { idx, param in
+            VStack(alignment: .leading, spacing: 0) {
+                // Column headers
                 HStack(spacing: 0) {
-                    // Flag + Name
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(param.flag.color.opacity(param.flag.isAbnormal ? 0.3 : 0.1))
-                            .frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(param.name)
-                                .font(.system(size: 12, weight: .medium))
-                                .lineLimit(2)
-                            if let method = param.method, !method.isEmpty {
-                                Text(method)
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
+                    Text("PARAMETER").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("RESULT").frame(width: 80, alignment: .trailing)
+                    Text("REF RANGE").frame(width: 82, alignment: .trailing)
+                }
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+
+                Divider().padding(.leading, 14)
+
+                // Parameter rows
+                ForEach(Array(section.parameters.enumerated()), id: \.element.id) { idx, param in
+                    HStack(spacing: 0) {
+                        // Flag dot + name
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(param.flag.color.opacity(param.flag.isAbnormal ? 0.3 : 0.1))
+                                .frame(width: 8, height: 8)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(param.name)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .lineLimit(2)
+                                if let method = param.method, !method.isEmpty {
+                                    Text(method)
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
+                                }
                             }
                         }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                    // Value + unit
-                    VStack(alignment: .trailing, spacing: 1) {
-                        Text(param.value.displayString)
-                            .font(.system(size: 12, weight: .bold).monospacedDigit())
-                            .foregroundStyle(param.flag.isAbnormal ? param.flag.color : .primary)
-                        if let unit = param.unit, !unit.isEmpty {
-                            Text(unit).font(.system(size: 9)).foregroundStyle(.tertiary)
+                        // Value + unit (with inline flag badge like patient side)
+                        VStack(alignment: .trailing, spacing: 1) {
+                            HStack(spacing: 4) {
+                                if param.flag.isAbnormal {
+                                    Text(param.flag.displayName.components(separatedBy: " ").first ?? "")
+                                        .font(.system(size: 8, weight: .bold))
+                                        .foregroundStyle(param.flag.color)
+                                        .padding(.horizontal, 4).padding(.vertical, 1)
+                                        .background(Capsule().fill(param.flag.color.opacity(0.15)))
+                                }
+                                Text(param.value.displayString)
+                                    .font(.system(size: 12, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(param.flag.isAbnormal ? param.flag.color : .primary)
+                            }
+                            if let unit = param.unit, !unit.isEmpty {
+                                Text(unit).font(.system(size: 9)).foregroundStyle(.tertiary)
+                            }
                         }
-                    }
-                    .frame(width: 80, alignment: .trailing)
+                        .frame(width: 80, alignment: .trailing)
 
-                    // Reference range + badge
-                    VStack(alignment: .trailing, spacing: 2) {
-                        if let range = param.referenceRange, !range.isEmpty {
-                            Text(range)
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.trailing)
+                        // Reference range + flag badge
+                        VStack(alignment: .trailing, spacing: 2) {
+                            if let range = param.referenceRange, !range.isEmpty {
+                                Text(range)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.trailing)
+                            }
+                            if param.flag.isAbnormal {
+                                Text(param.flag.displayName)
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(param.flag.color))
+                            }
                         }
-                        if param.flag.isAbnormal {
-                            Text(param.flag.displayName)
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(param.flag.color))
-                        }
+                        .frame(width: 82, alignment: .trailing)
                     }
-                    .frame(width: 82, alignment: .trailing)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
 
-                if idx < section.parameters.count - 1 {
-                    Divider().padding(.leading, 30)
+                    if idx < section.parameters.count - 1 {
+                        Divider().padding(.leading, 30)
+                    }
                 }
             }
+            .glassCard()
+            .padding(.horizontal, 20)
+            .padding(.bottom, 4)
         }
-        .glassCard()
-        .padding(.horizontal, 20)
-        .padding(.bottom, 4)
     }
+
 
     // MARK: - Imaging View
 
@@ -1225,7 +1257,9 @@ struct DoctorLabResultDetailSheet: View {
             )
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
-            let template = try decoder.decode(LabReportTemplate.self, from: decryptedData)
+            var template = try decoder.decode(LabReportTemplate.self, from: decryptedData)
+            // Remap flat single-section templates into proper named sections
+            template = LabPanelLibrary.reorganizeSections(template, testName: test.testName)
             decryptedTemplate = template
             isDecrypting = false
 
@@ -1247,7 +1281,18 @@ struct DoctorLabResultDetailSheet: View {
         }
     }
 
-    // MARK: - Load PDF
+    // MARK: - Attachment helpers
+
+    /// SF Symbol to show on the attachment button based on file type
+    private var attachmentIcon: String {
+        guard let path = labResult?.pdfStoragePath?.lowercased() else { return "doc.fill" }
+        if path.hasSuffix(".jpg") || path.hasSuffix(".jpeg") || path.hasSuffix(".png") || path.hasSuffix(".heic") {
+            return "photo.fill"
+        }
+        return "doc.fill"
+    }
+
+    // MARK: - Load attached file (PDF or image)
 
     @MainActor
     private func loadPDF() async {
@@ -1255,29 +1300,46 @@ struct DoctorLabResultDetailSheet: View {
               let storagePath = result.pdfStoragePath,
               let accessToken = auth.currentAccessToken,
               let userId = auth.currentUserId
-        else { return }
+        else {
+            pdfError = "No attachment available or not signed in."
+            return
+        }
 
+        pdfError = nil
         isLoadingPDF = true
+        defer { isLoadingPDF = false }
+
         do {
             let encryptedData = try await LabResultService.shared.downloadFromStorage(
                 path: storagePath, accessToken: accessToken
             )
+
             guard let keyStr = result.doctorKey,
                   let wrap = LabEncryptionHelper.decodeKeyWrap(keyStr)
-            else { isLoadingPDF = false; return }
+            else {
+                pdfError = "File encrypted — key not available for your account."
+                return
+            }
 
-            let pdfData = try cryptoService.decryptFromRecipientWrap(
+            let fileData = try cryptoService.decryptFromRecipientWrap(
                 ciphertext: encryptedData,
                 encryptedKeys: [userId: wrap],
                 ourUserId: userId
             )
+            decryptedPDFData = fileData
+
+            // Infer correct extension so QuickLook opens images as images
+            let ext = (storagePath as NSString).pathExtension.lowercased()
+            let safeExt = ext.isEmpty ? "pdf" : ext
             let tmpURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("doctor_\(test.id).pdf")
-            try pdfData.write(to: tmpURL)
+                .appendingPathComponent("doctor_\(test.id).\(safeExt)")
+            try fileData.write(to: tmpURL)
             pdfPreviewURL = tmpURL
-        } catch {}
-        isLoadingPDF = false
+        } catch {
+            pdfError = "File load failed: \(error.localizedDescription)"
+        }
     }
+
 
     // MARK: - Export PDF
 

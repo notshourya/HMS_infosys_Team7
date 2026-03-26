@@ -21,6 +21,64 @@ enum SupabaseBillingError: Error, LocalizedError {
     }
 }
 
+// MARK: - Edge Function response (Extension Trick applied)
+
+nonisolated struct StripePaymentIntentResponse: Sendable {
+    let billId: UUID
+    let paymentId: UUID?
+    let stripePaymentIntentId: String
+    let clientSecret: String
+    let amount: Int
+    let currency: String
+}
+
+nonisolated extension StripePaymentIntentResponse: Codable {
+    enum CodingKeys: String, CodingKey {
+        case billId = "bill_id"
+        case paymentId = "payment_id"
+        case stripePaymentIntentId = "stripe_payment_intent_id"
+        case clientSecret = "client_secret"
+        case amount
+        case currency
+    }
+}
+
+// MARK: - Billing item model (Extension Trick applied)
+
+/// Represents one line-item in a medication bill sent to the create_medication_bill RPC.
+struct MedicationBillItem: Sendable {
+    let referenceId: UUID
+    let description: String
+    let quantity: Int
+    let unitPrice: Decimal
+}
+
+extension MedicationBillItem: Encodable {
+    enum CodingKeys: String, CodingKey {
+        case referenceId = "reference_id"
+        case description
+        case quantity
+        case unitPrice   = "unit_price"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(referenceId.uuidString.lowercased(), forKey: .referenceId)
+        try container.encode(description, forKey: .description)
+        try container.encode(quantity, forKey: .quantity)
+        // Encode Decimal as a Double so JSON is a number, not a string
+        try container.encode(NSDecimalNumber(decimal: unitPrice).doubleValue, forKey: .unitPrice)
+    }
+}
+
+// MARK: - Logger (Removed unsafe flag)
+
+private extension Logger {
+    nonisolated static let billing = Logger(subsystem: "HMS", category: "Billing")
+}
+
+// MARK: - Service Actor
+
 /// Read-only billing queries + safe RPC calls + Edge Function calls.
 /// IMPORTANT: The app must never directly insert/update/delete billing tables.
 actor SupabaseBillingService {
@@ -157,6 +215,45 @@ actor SupabaseBillingService {
             URLQueryItem(name: "limit", value: "1"),
         ])
         return results.first
+    }
+
+    /// Returns the invoice for a bill (only exists once the bill is paid).
+    func fetchInvoice(billId: UUID) async throws -> ConsultationInvoice? {
+        let rows: [ConsultationInvoice] = try await get(path: "/rest/v1/invoices", queryItems: [
+            URLQueryItem(name: "bill_id", value: "eq.\(billId.uuidString.lowercased())"),
+            URLQueryItem(name: "select", value: "id,bill_id,invoice_number,final_amount,items_snapshot_json,paid_at,created_at"),
+            URLQueryItem(name: "limit", value: "1"),
+        ])
+        return rows.first
+    }
+
+    /// Fetches lightweight appointment info needed for the bill detail card.
+    func fetchAppointmentBrief(appointmentId: UUID) async throws -> BillAppointmentBrief? {
+        let rows: [BillAppointmentBrief] = try await get(path: "/rest/v1/appointments", queryItems: [
+            URLQueryItem(name: "id", value: "eq.\(appointmentId.uuidString.lowercased())"),
+            URLQueryItem(name: "select", value: "id,scheduled_date,time_slot,doctor_id"),
+            URLQueryItem(name: "limit", value: "1"),
+        ])
+        return rows.first
+    }
+
+    /// Looks up a doctor's full_name from profiles by their profile id (used for doctor_id on appointments).
+    func fetchDoctorName(byId profileId: UUID) async throws -> String? {
+        struct Row: Decodable { let fullName: String?; enum CodingKeys: String, CodingKey { case fullName = "full_name" } }
+        // Try by profile id first, then fall back to user_id
+        var rows: [Row] = try await get(path: "/rest/v1/profiles", queryItems: [
+            URLQueryItem(name: "id", value: "eq.\(profileId.uuidString.lowercased())"),
+            URLQueryItem(name: "select", value: "full_name"),
+            URLQueryItem(name: "limit", value: "1"),
+        ])
+        if rows.isEmpty {
+            rows = try await get(path: "/rest/v1/profiles", queryItems: [
+                URLQueryItem(name: "user_id", value: "eq.\(profileId.uuidString.lowercased())"),
+                URLQueryItem(name: "select", value: "full_name"),
+                URLQueryItem(name: "limit", value: "1"),
+            ])
+        }
+        return rows.first?.fullName
     }
 
     /// Creates a ₹200 consultation bill for an appointment and returns the new bill's UUID.
@@ -331,154 +428,101 @@ actor SupabaseBillingService {
             throw SupabaseBillingError.http(http.statusCode, body)
         }
 
-        let decoder = JSONDecoder.supabase
+        let decoder = supabaseJSONDecoder()
         do {
             return try decoder.decode(T.self, from: data)
         } catch {
-            // Some RPCs may return a raw number or string; try decoding from raw.
             Logger.billing.error("[SupabaseBilling] Decode failed: \(error.localizedDescription, privacy: .public)")
             throw error
         }
     }
-}
 
-// MARK: - Edge Function response
+    // MARK: - Private Actor DTOs & Factory Methods
 
-struct StripePaymentIntentResponse: Codable, Sendable {
-    let billId: UUID
-    let paymentId: UUID?
-    let stripePaymentIntentId: String
-    let clientSecret: String
-    let amount: Int
-    let currency: String
-
-    enum CodingKeys: String, CodingKey {
-        case billId = "bill_id"
-        case paymentId = "payment_id"
-        case stripePaymentIntentId = "stripe_payment_intent_id"
-        case clientSecret = "client_secret"
-        case amount
-        case currency
-    }
-}
-
-// MARK: - Billing item model
-
-/// Represents one line-item in a medication bill sent to the create_medication_bill RPC.
-struct MedicationBillItem: Encodable, Sendable {
-    let referenceId: UUID
-    let description: String
-    let quantity: Int
-    let unitPrice: Decimal
-
-    enum CodingKeys: String, CodingKey {
-        case referenceId = "reference_id"
-        case description
-        case quantity
-        case unitPrice   = "unit_price"
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(referenceId.uuidString.lowercased(), forKey: .referenceId)
-        try container.encode(description, forKey: .description)
-        try container.encode(quantity, forKey: .quantity)
-        // Encode Decimal as a Double so JSON is a number, not a string
-        try container.encode(NSDecimalNumber(decimal: unitPrice).doubleValue, forKey: .unitPrice)
-    }
-}
-
-// MARK: - Decoder helpers
-
-private struct UUIDWrapper: Decodable, Sendable {
-    let value: UUID
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let string = try container.decode(String.self)
-        guard let uuid = UUID(uuidString: string) else {
-            throw DecodingError.dataCorruptedError(
-                in: container,
-                debugDescription: "Expected UUID string, got: \(string)"
-            )
-        }
-        value = uuid
-    }
-}
-
-private struct DecimalNumberWrapper: Decodable {
-    let value: NSDecimalNumber
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let s = try? container.decode(String.self) {
-            value = NSDecimalNumber(string: s)
-            return
-        }
-        if let d = try? container.decode(Double.self) {
-            value = NSDecimalNumber(value: d)
-            return
-        }
-        value = NSDecimalNumber(string: "0")
-    }
-}
-
-private extension JSONDecoder {
-    static var supabase: JSONDecoder {
+    private func supabaseJSONDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { d in
             let c = try d.singleValueContainer()
             let s = try c.decode(String.self)
-            // Supabase typically returns ISO8601 with fractional seconds.
-            if let date = ISO8601DateFormatter.supabase.date(from: s) {
+            
+            let fWithFractional = ISO8601DateFormatter()
+            fWithFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = fWithFractional.date(from: s) {
+                return date
+            }
+            
+            let fFallback = ISO8601DateFormatter()
+            fFallback.formatOptions = [.withInternetDateTime]
+            if let date = fFallback.date(from: s) {
                 return date
             }
             throw DecodingError.dataCorruptedError(in: c, debugDescription: "Invalid date: \(s)")
         }
         return decoder
     }
-}
 
-private extension ISO8601DateFormatter {
-    static let supabase: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-}
+    private struct UUIDWrapper: Decodable, Sendable {
+        let value: UUID
 
-private extension Logger {
-    static let billing = Logger(subsystem: "HMS", category: "Billing")
-}
-
-private struct AdminInvoiceFetchRow: Decodable, Sendable {
-    let id: UUID
-    let billId: UUID?
-    let patientId: UUID
-    let invoiceNumber: String
-    let finalAmount: Decimal
-    let itemsSnapshotJSON: [AnyCodable]
-    let paidAt: Date?
-    let createdAt: Date
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case billId = "bill_id"
-        case patientId = "patient_id"
-        case invoiceNumber = "invoice_number"
-        case finalAmount = "final_amount"
-        case itemsSnapshotJSON = "items_snapshot_json"
-        case paidAt = "paid_at"
-        case createdAt = "created_at"
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let string = try container.decode(String.self)
+            guard let uuid = UUID(uuidString: string) else {
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "Expected UUID string, got: \(string)"
+                )
+            }
+            value = uuid
+        }
     }
-}
 
-private struct AdminInvoiceProfileLookupRow: Decodable, Sendable {
-    let id: UUID
-    let fullName: String?
+    private struct DecimalNumberWrapper: Decodable {
+        let value: NSDecimalNumber
 
-    enum CodingKeys: String, CodingKey {
-        case id
-        case fullName = "full_name"
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let s = try? container.decode(String.self) {
+                value = NSDecimalNumber(string: s)
+                return
+            }
+            if let d = try? container.decode(Double.self) {
+                value = NSDecimalNumber(value: d)
+                return
+            }
+            value = NSDecimalNumber(string: "0")
+        }
+    }
+
+    private struct AdminInvoiceFetchRow: Decodable, Sendable {
+        let id: UUID
+        let billId: UUID?
+        let patientId: UUID
+        let invoiceNumber: String
+        let finalAmount: Decimal
+        let itemsSnapshotJSON: [AnyCodable]
+        let paidAt: Date?
+        let createdAt: Date
+
+        enum CodingKeys: String, CodingKey {
+            case id
+            case billId = "bill_id"
+            case patientId = "patient_id"
+            case invoiceNumber = "invoice_number"
+            case finalAmount = "final_amount"
+            case itemsSnapshotJSON = "items_snapshot_json"
+            case paidAt = "paid_at"
+            case createdAt = "created_at"
+        }
+    }
+
+    private struct AdminInvoiceProfileLookupRow: Decodable, Sendable {
+        let id: UUID
+        let fullName: String?
+
+        enum CodingKeys: String, CodingKey {
+            case id
+            case fullName = "full_name"
+        }
     }
 }

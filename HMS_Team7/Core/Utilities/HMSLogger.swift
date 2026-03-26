@@ -11,14 +11,14 @@ import Foundation
 import os
 
 extension Logger {
-    private static let subsystem = Bundle.main.bundleIdentifier ?? "com.hms.team7"
+    nonisolated private static let subsystem = Bundle.main.bundleIdentifier ?? "com.hms.team7"
 
-    static let auth       = Logger(subsystem: subsystem, category: "Auth")
-    static let calendar   = Logger(subsystem: subsystem, category: "Calendar")
-    static let consent    = Logger(subsystem: subsystem, category: "Consent")
-    static let inventory  = Logger(subsystem: subsystem, category: "Inventory")
-    static let ml         = Logger(subsystem: subsystem, category: "MLInsight")
-    static let pdf        = Logger(subsystem: subsystem, category: "PDFExport")
-    static let reminder   = Logger(subsystem: subsystem, category: "Reminder")
-    static let summary    = Logger(subsystem: subsystem, category: "Summary")
+    nonisolated static let auth       = Logger(subsystem: subsystem, category: "Auth")
+    nonisolated static let calendar   = Logger(subsystem: subsystem, category: "Calendar")
+    nonisolated static let consent    = Logger(subsystem: subsystem, category: "Consent")
+    nonisolated static let inventory  = Logger(subsystem: subsystem, category: "Inventory")
+    nonisolated static let ml         = Logger(subsystem: subsystem, category: "MLInsight")
+    nonisolated static let pdf        = Logger(subsystem: subsystem, category: "PDFExport")
+    nonisolated static let reminder   = Logger(subsystem: subsystem, category: "Reminder")
+    nonisolated static let summary    = Logger(subsystem: subsystem, category: "Summary")
 }

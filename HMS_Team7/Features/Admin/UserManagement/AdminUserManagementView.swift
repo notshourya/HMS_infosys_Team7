@@ -310,7 +310,7 @@ final class AdminPatientStatisticsViewModel: ObservableObject {
         return try decoder.decode([PatientVisit].self, from: data)
     }
 
-    private static let dateFormatter: DateFormatter = {
+    nonisolated private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -318,13 +318,13 @@ final class AdminPatientStatisticsViewModel: ObservableObject {
         return formatter
     }()
 
-    private static let timestampFormatter: ISO8601DateFormatter = {
+    nonisolated(unsafe) private static let timestampFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
     }()
 
-    private static let fallbackTimestampFormatter: ISO8601DateFormatter = {
+    nonisolated(unsafe) private static let fallbackTimestampFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         return formatter

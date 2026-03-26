@@ -179,6 +179,9 @@ struct AISymptomAssistantView: View {
                     inputText = newValue
                 }
             }
+            .onDisappear {
+                speechService.teardown()
+            }
         }
     }
 
