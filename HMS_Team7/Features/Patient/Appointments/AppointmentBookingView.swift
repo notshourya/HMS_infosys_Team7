@@ -13,6 +13,9 @@
 //
 
 import SwiftUI
+#if canImport(StripePaymentSheet)
+import StripePaymentSheet
+#endif
 
 struct AppointmentBookingView: View {
     @EnvironmentObject var dataStore: HMSDataStore
@@ -120,6 +123,15 @@ struct AppointmentBookingView: View {
     @State private var submitErrorMessage: String?
     @State private var isLoadingSlots: Bool = false
     @State private var slotLoadError: String?
+
+    // MARK: - Payment State (Flow 1 — Appointment Booking)
+    @State private var paymentErrorMessage: String?
+    @State private var isCreatingBill: Bool = false
+#if canImport(StripePaymentSheet)
+    /// Set to a ready-to-present PaymentSheet; cleared in the completion handler.
+    @State private var paymentSheetTrigger: PaymentSheet?
+    @State private var showPaymentSheet: Bool = false
+#endif
 
     private let accentColor: Color = .blue
 
@@ -264,6 +276,20 @@ struct AppointmentBookingView: View {
             selectedSlot = nil
             Task { await reloadDoctorSlots() }
         }
+#if canImport(StripePaymentSheet)
+        // Stripe's SwiftUI modifier handles all VC hierarchy concerns internally,
+        // preventing PaymentSheetError.alreadyPresented on iOS 26.
+        .paymentSheet(
+            isPresented: $showPaymentSheet,
+            paymentSheet: paymentSheetTrigger ?? PaymentSheet(
+                paymentIntentClientSecret: "",
+                configuration: PaymentSheet.Configuration()
+            )
+        ) { result in
+            paymentSheetTrigger = nil
+            handlePaymentSheetResult(result)
+        }
+#endif
     }
 
     // MARK: - Follow-Up Banner
@@ -1073,31 +1099,40 @@ struct AppointmentBookingView: View {
                 .padding(.horizontal, 20)
                 .animateOnAppear(delay: 0)
 
-                // Confirm button
+                // Pay & Confirm button
                 Button {
-                    Task { await submitBooking() }
+                    Task { await startPaymentAndBook() }
                 } label: {
                     HStack {
-                        if isSubmitting {
+                        if isCreatingBill || isSubmitting {
                             ProgressView()
                                 .tint(.white)
                         } else {
-                            Image(systemName: "paperplane.fill")
+                            Image(systemName: "creditcard.fill")
                         }
-                        Text(isSubmitting ? "Submitting..." : "Confirm Booking")
-                            .font(.headline.weight(.semibold))
+                        Text(
+                            isCreatingBill ? "Preparing payment…" :
+                            isSubmitting   ? "Booking…" :
+                                            "Pay ₹200 & Confirm"
+                        )
+                        .font(.headline.weight(.semibold))
                     }
                     .frame(maxWidth: .infinity)
                 }
                 .controlSize(.large)
                 .buttonStyle(.glassProminent)
                 .tint(accentColor.gradient)
-                .disabled(isSubmitting)
+                .disabled(isCreatingBill || isSubmitting)
                 .padding(.horizontal, 20)
                 .animateOnAppear(delay: 0.15)
 
                 if let submitErrorMessage {
                     ErrorTextView(message: submitErrorMessage)
+                        .padding(.horizontal, 20)
+                }
+
+                if let paymentErrorMessage {
+                    ErrorTextView(message: paymentErrorMessage)
                         .padding(.horizontal, 20)
                 }
 
@@ -1129,6 +1164,94 @@ struct AppointmentBookingView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(label): \(value)")
     }
+
+    // MARK: - Payment-Gated Booking (Flow 1)
+
+    private func startPaymentAndBook() async {
+        paymentErrorMessage = nil
+        submitErrorMessage  = nil
+
+        guard let patientId    = auth.currentUserId,
+              let accessToken  = auth.currentAccessToken,
+              let selectedSlot else {
+            paymentErrorMessage = "Session expired. Please sign in again."
+            return
+        }
+
+        // Derive a stable appointment UUID from the selected slot.
+        // The actual appointment row is created by book_slot after payment;
+        // we use the slot id as the consultation_id placeholder so the bill
+        // is linked once the appointment is confirmed server-side.
+        let appointmentPlaceholderId = selectedSlot.id
+
+        guard let publishableKey = StripeClientConfig.publishableKey, !publishableKey.isEmpty else {
+            paymentErrorMessage = "Stripe is not configured. Contact support."
+            return
+        }
+
+        // 1. Create the bill (idempotent RPC)
+        isCreatingBill = true
+        let billId: UUID
+        do {
+            let billingService = try SupabaseBillingService(accessTokenProvider: { accessToken })
+            billId = try await billingService.createAppointmentBill(
+                appointmentId: appointmentPlaceholderId,
+                patientId:     patientId
+            )
+        } catch {
+            isCreatingBill = false
+            paymentErrorMessage = "Could not create bill: \(error.localizedDescription)"
+            return
+        }
+        isCreatingBill = false
+
+        // 2. Create Stripe PaymentIntent via Edge Function
+        let clientSecret: String
+        do {
+            let billingService = try SupabaseBillingService(accessTokenProvider: { accessToken })
+            let intentResponse = try await billingService.createStripePaymentIntent(billId: billId)
+            clientSecret = intentResponse.clientSecret
+        } catch {
+            paymentErrorMessage = "Could not start payment: \(error.localizedDescription)"
+            return
+        }
+
+        // 3. Present via Stripe’s SwiftUI modifier — it owns the VC hierarchy
+        //    and never suffers alreadyPresented on iOS 26.
+#if canImport(StripePaymentSheet)
+        // Guard: Stripe crashes if clientSecret is empty at construction time.
+        guard !clientSecret.isEmpty else {
+            paymentErrorMessage = "Unable to initialize payment. Please try again."
+            return
+        }
+
+        var config = PaymentSheet.Configuration()
+        config.merchantDisplayName = "HMS"
+        paymentSheetTrigger = PaymentSheet(
+            paymentIntentClientSecret: clientSecret,
+            configuration: config
+        )
+        showPaymentSheet = true
+#else
+        paymentErrorMessage = "Stripe SDK is not linked in this build."
+#endif
+    }
+
+    // MARK: - Payment Result Handler
+
+#if canImport(StripePaymentSheet)
+    private func handlePaymentSheetResult(_ result: PaymentSheetResult) {
+        switch result {
+        case .completed:
+            // Payment confirmed — book the appointment.
+            Task { await submitBooking() }
+        case .canceled:
+            paymentErrorMessage = "Payment canceled."
+        case .failed(let error):
+            paymentErrorMessage = "Payment failed: \(error.localizedDescription)"
+        }
+    }
+#endif
 
     // MARK: - Submit Booking (book_slot / reschedule_appointment RPCs)
 

@@ -10,6 +10,9 @@
 
 import SwiftUI
 import SwiftData
+#if canImport(StripePaymentSheet)
+import StripePaymentSheet
+#endif
 
 // MARK: - Lab Test Booking View
 
@@ -35,6 +38,16 @@ struct LabTestBookingView: View {
     @State private var bookingResult: BookingResult?
     @State private var errorMessage: String?
     @State private var showError = false
+
+    // Stripe payment state
+    @State private var isCreatingBill = false
+    @State private var paymentErrorMessage: String?
+    @State private var showPaymentSheet = false
+    /// Lab test UUIDs staged for the current payment attempt (assigned before PaymentSheet appears).
+    @State private var pendingLabTests: [HMSLabTest] = []
+#if canImport(StripePaymentSheet)
+    @State private var paymentSheetTrigger: PaymentSheet?
+#endif
 
     private let accentColor: Color = .purple
 
@@ -139,6 +152,18 @@ struct LabTestBookingView: View {
                 Text(errorMessage ?? "An error occurred.")
             }
             .task { loadTestItems() }
+#if canImport(StripePaymentSheet)
+            .paymentSheet(
+                isPresented: $showPaymentSheet,
+                paymentSheet: paymentSheetTrigger ?? PaymentSheet(
+                    paymentIntentClientSecret: "",
+                    configuration: PaymentSheet.Configuration()
+                )
+            ) { result in
+                paymentSheetTrigger = nil
+                handlePaymentSheetResult(result)
+            }
+#endif
         }
     }
 
@@ -259,7 +284,7 @@ struct LabTestBookingView: View {
                     HStack(spacing: 8) {
                         Label(test.estimatedTurnaround, systemImage: "clock.fill")
                         Text("•")
-                        Text("$\(test.price.formatted())")
+                        Text("₹\(test.price.formatted())")
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -503,7 +528,7 @@ struct LabTestBookingView: View {
         }
     }
 
-    // MARK: - Step 4: Payment
+    // MARK: - Step 4: Payment (Stripe)
 
     private var paymentView: some View {
         ScrollView {
@@ -519,7 +544,7 @@ struct LabTestBookingView: View {
                             Text(test.testName)
                                 .font(.subheadline)
                             Spacer()
-                            Text("$\(test.price.formatted())")
+                            Text("₹\(test.price.formatted())")
                                 .font(.subheadline.monospacedDigit())
                         }
                     }
@@ -543,10 +568,10 @@ struct LabTestBookingView: View {
                     }
                     Divider()
                     HStack {
-                        Text("Total")
+                        Text("Lab Test Fee")
                             .font(.headline)
                         Spacer()
-                        Text("$\(totalAmount.formatted())")
+                        Text("₹300")
                             .font(.title3.bold().monospacedDigit())
                             .foregroundStyle(accentColor)
                     }
@@ -556,45 +581,35 @@ struct LabTestBookingView: View {
                 .padding(.horizontal, 20)
                 .animateOnAppear(delay: 0.1)
 
-                // Card form
-                VStack(spacing: 14) {
-                    FloatingTextField(icon: "person.fill", placeholder: "Cardholder Name", text: $paymentCard.cardholderName, accentColor: accentColor)
-                    FloatingTextField(icon: "creditcard", placeholder: "Card Number", text: $paymentCard.cardNumber, accentColor: accentColor)
-                    HStack(spacing: 12) {
-                        FloatingTextField(icon: "calendar", placeholder: "MM/YY", text: .constant("\(paymentCard.expiryMonth)/\(paymentCard.expiryYear)"), accentColor: accentColor)
-                        FloatingTextField(icon: "lock.fill", placeholder: "CVV", text: $paymentCard.cvv, accentColor: accentColor)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .animateOnAppear(delay: 0.15)
-
-                HStack(spacing: 8) {
-                    Image(systemName: "info.circle.fill")
-                        .foregroundStyle(.teal)
-                    Text("This is a simulated payment. No real transactions occur.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 20)
-
-                Button {
-                    Task { await processBooking() }
-                } label: {
-                    HStack {
-                        if isProcessing {
-                            ProgressView().tint(.white)
-                        } else {
-                            Image(systemName: "checkmark.shield.fill")
+                // Pay button
+                VStack(spacing: 8) {
+                    Button {
+                        Task { await startPaymentAndBook() }
+                    } label: {
+                        HStack {
+                            if isCreatingBill {
+                                ProgressView().tint(.white)
+                            } else {
+                                Image(systemName: "creditcard.fill")
+                            }
+                            Text(isCreatingBill ? "Preparing payment…" : "Pay ₹300 & Confirm")
                         }
-                        Text(isProcessing ? "Processing..." : "Pay $\(totalAmount.formatted())")
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity)
+                    .controlSize(.large)
+                    .buttonStyle(.glassProminent)
+                    .tint(Color.green)
+                    .disabled(isCreatingBill || selectedTests.isEmpty)
+                    .padding(.horizontal, 20)
+
+                    if let paymentErrorMessage {
+                        Text(paymentErrorMessage)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 20)
+                    }
                 }
-                .controlSize(.large)
-                .buttonStyle(.glassProminent)
-                .tint(Color.green)
-                .disabled(isProcessing || !paymentCard.isValid)
-                .padding(.horizontal, 20)
+                .animateOnAppear(delay: 0.15)
 
                 Spacer(minLength: 40)
             }
@@ -627,7 +642,7 @@ struct LabTestBookingView: View {
                 if let result = bookingResult {
                     VStack(spacing: 12) {
                         bookingRow(label: "Tests Booked", value: "\(result.testsBooked)")
-                        bookingRow(label: "Total Paid", value: "$\(result.totalAmount.formatted())")
+                        bookingRow(label: "Total Paid", value: "₹300")
                         bookingRow(label: "Date", value: result.scheduledDate.mediumDateString)
                         bookingRow(label: "Collection", value: result.collectionType == .home ? "Home" : "Lab Visit")
                         bookingRow(label: "Transaction", value: result.transactionId)
@@ -763,23 +778,29 @@ struct LabTestBookingView: View {
         return 40.00
     }
 
-    // MARK: - Booking Processing
+    // MARK: - Stripe Payment
 
-    private func processBooking() async {
-        isProcessing = true
-        defer { isProcessing = false }
+    @MainActor
+    private func startPaymentAndBook() async {
+        paymentErrorMessage = nil
+        guard !selectedTests.isEmpty else { return }
 
-        var lastTransactionId = ""
+        let patientId = auth.currentUserId ?? UUID()
+        guard let accessToken = auth.currentAccessToken, !accessToken.isEmpty else {
+            paymentErrorMessage = "Not signed in. Please sign in and try again."
+            return
+        }
 
-        for test in selectedTests {
-            // 1. Create lab test record
-            // Lab collection tests are auto-accepted — patient walks in and gives sample.
-            // Home collection stays pending until lab staff arrives to collect the sample.
-            let isLabCollection = collectionType == .lab
-            let now = Date()
-            let labTest = HMSLabTest(
+        isCreatingBill = true
+        defer { isCreatingBill = false }
+
+        // 1. Build in-memory HMSLabTest records (status = .pending, paymentStatus = .pending)
+        let isLabCollection = collectionType == .lab
+        let now = Date()
+        let labTests: [HMSLabTest] = selectedTests.map { test in
+            HMSLabTest(
                 id: UUID(),
-                patientId: auth.currentUserId ?? UUID(),
+                patientId: patientId,
                 prescriptionId: prescription.id,
                 prescriptionItemId: test.prescriptionItemId,
                 prescribingDoctorId: prescription.doctorId,
@@ -797,43 +818,98 @@ struct LabTestBookingView: View {
                 createdAt: now,
                 updatedAt: now
             )
+        }
+        pendingLabTests = labTests
 
-            // 2. Process payment
-            do {
-                let result = try await paymentService.processLabTestPayment(
-                    card: paymentCard,
-                    labTest: labTest,
-                    amount: test.price
-                )
-                lastTransactionId = result.transactionId
+        // 2. Representative lab test for the bill (first in list)
+        let repTest = labTests[0]
 
-                // 3. Save to Supabase and add to dataStore with paid status
-                var bookedTest = labTest
-                bookedTest.paymentStatus = PaymentStatus.paid
-                if let token = auth.currentAccessToken,
-                   let saved = try? await LabResultService.shared.saveLabTest(bookedTest, accessToken: token) {
-                    bookedTest = saved
-                }
-                dataStore.labTests.append(bookedTest)
+        // 3. Create bill via RPC
+        let billId: UUID
+        do {
+            let billingService = try SupabaseBillingService(accessTokenProvider: { accessToken })
+            billId = try await billingService.createLabBill(labTestId: repTest.id, patientId: patientId)
+        } catch {
+            paymentErrorMessage = "Could not create bill: \(error.localizedDescription)"
+            return
+        }
 
-            } catch {
-                errorMessage = error.localizedDescription
-                showError = true
-                return
+        // 4. Create Stripe PaymentIntent
+        let clientSecret: String
+        do {
+            let billingService = try SupabaseBillingService(accessTokenProvider: { accessToken })
+            let intentResponse = try await billingService.createStripePaymentIntent(billId: billId)
+            clientSecret = intentResponse.clientSecret
+        } catch {
+            paymentErrorMessage = "Could not start payment: \(error.localizedDescription)"
+            return
+        }
+
+        // 5. Present Stripe PaymentSheet
+#if canImport(StripePaymentSheet)
+        guard !clientSecret.isEmpty else {
+            paymentErrorMessage = "Unable to initialize payment. Please try again."
+            return
+        }
+        var config = PaymentSheet.Configuration()
+        config.merchantDisplayName = "HMS"
+        paymentSheetTrigger = PaymentSheet(
+            paymentIntentClientSecret: clientSecret,
+            configuration: config
+        )
+        showPaymentSheet = true
+#else
+        paymentErrorMessage = "Stripe SDK is not linked in this build."
+#endif
+    }
+
+#if canImport(StripePaymentSheet)
+    @MainActor
+    private func handlePaymentSheetResult(_ result: PaymentSheetResult) {
+        switch result {
+        case .completed:
+            Task { await finishLabBooking() }
+        case .canceled:
+            paymentErrorMessage = "Payment canceled."
+            pendingLabTests = []
+        case .failed(let error):
+            paymentErrorMessage = "Payment failed: \(error.localizedDescription)"
+            pendingLabTests = []
+        }
+    }
+#endif
+
+    @MainActor
+    private func finishLabBooking() async {
+        guard !pendingLabTests.isEmpty else { return }
+        defer { pendingLabTests = [] }
+
+        guard let accessToken = auth.currentAccessToken else { return }
+
+        for var labTest in pendingLabTests {
+            // Save to Supabase (status=booked/processing, paymentStatus=paid)
+            labTest.paymentStatus = .paid
+            if let saved = try? await LabResultService.shared.saveLabTest(labTest, accessToken: accessToken) {
+                labTest = saved
+            }
+            dataStore.labTests.append(labTest)
+
+            // Confirm booked status in Supabase
+            if let billingService = try? SupabaseBillingService(accessTokenProvider: { accessToken }) {
+                try? await billingService.confirmLabTestBooked(labTestId: labTest.id)
             }
         }
 
         bookingResult = BookingResult(
-            testsBooked: selectedTests.count,
-            totalAmount: totalAmount,
-            transactionId: lastTransactionId,
+            testsBooked: pendingLabTests.count,
+            totalAmount: 300,
+            transactionId: "STRIPE-LAB",
             scheduledDate: selectedDate,
             collectionType: collectionType
         )
 
-        withAnimation(.spring(response: 0.4)) {
-            step = .confirmation
-        }
+        HapticService.success()
+        withAnimation(.spring(response: 0.4)) { step = .confirmation }
     }
 }
 

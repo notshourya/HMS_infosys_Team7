@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4D9B1A002F8F000100B17A11 /* StripePaymentSheet in Frameworks */ = {isa = PBXBuildFile; productRef = 4D9B1A012F8F000100B17A11 /* StripePaymentSheet */; };
 		4DB84EF82F57F86600B6189D /* HealthKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4DB84EF72F57F86600B6189D /* HealthKit.framework */; };
 		4DB84EFA2F57F87200B6189D /* CryptoKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4DB84EF92F57F87200B6189D /* CryptoKit.framework */; };
 		4DB84EFC2F57F87C00B6189D /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4DB84EFB2F57F87C00B6189D /* Vision.framework */; };
@@ -24,7 +25,7 @@
 		4DB84EFF2F57F88B00B6189D /* PDFKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = PDFKit.framework; path = System/Library/Frameworks/PDFKit.framework; sourceTree = SDKROOT; };
 		4DB84F012F57F89400B6189D /* AppIntents.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppIntents.framework; path = System/Library/Frameworks/AppIntents.framework; sourceTree = SDKROOT; };
 		4DEAF0016A10000100ABCDEF /* HMS_Team7/Config/AppConfig.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = HMS_Team7/Config/AppConfig.xcconfig; sourceTree = "<group>"; };
-		4DEAF0026A10000100ABCDEF /* HMS_Team7/Config/LocalSecrets.example.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = HMS_Team7/Config/LocalSecrets.example.xcconfig; sourceTree = "<group>"; };
+		4DEAF0026A10000100ABCDEF /* HMS_Team7/Config/LocalSecrets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = HMS_Team7/Config/LocalSecrets.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -46,6 +47,7 @@
 				4DB84EFC2F57F87C00B6189D /* Vision.framework in Frameworks */,
 				4DB84F002F57F88B00B6189D /* PDFKit.framework in Frameworks */,
 				4DB84EF82F57F86600B6189D /* HealthKit.framework in Frameworks */,
+				4D9B1A002F8F000100B17A11 /* StripePaymentSheet in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -56,7 +58,7 @@
 			isa = PBXGroup;
 			children = (
 				4DEAF0016A10000100ABCDEF /* HMS_Team7/Config/AppConfig.xcconfig */,
-				4DEAF0026A10000100ABCDEF /* HMS_Team7/Config/LocalSecrets.example.xcconfig */,
+				4DEAF0026A10000100ABCDEF /* HMS_Team7/Config/LocalSecrets.xcconfig */,
 				4D2A0DC62F57545B00983227 /* HMS_Team7 */,
 				4DB84EF62F57F86600B6189D /* Frameworks */,
 				4D2A0DC52F57545B00983227 /* Products */,
@@ -104,6 +106,7 @@
 			);
 			name = HMS_Team7;
 			packageProductDependencies = (
+				4D9B1A012F8F000100B17A11 /* StripePaymentSheet */,
 			);
 			productName = HMS_Team7;
 			productReference = 4D2A0DC42F57545B00983227 /* HMS_Team7.app */;
@@ -133,6 +136,9 @@
 			);
 			mainGroup = 4D2A0DBB2F57545B00983227;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				4D9B1A022F8F000100B17A11 /* XCRemoteSwiftPackageReference "stripe-ios" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 4D2A0DC52F57545B00983227 /* Products */;
 			projectDirPath = "";
@@ -389,6 +395,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		4D9B1A022F8F000100B17A11 /* XCRemoteSwiftPackageReference "stripe-ios" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/stripe/stripe-ios";
+			requirement = {
+				branch = master;
+				kind = branch;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4D9B1A012F8F000100B17A11 /* StripePaymentSheet */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4D9B1A022F8F000100B17A11 /* XCRemoteSwiftPackageReference "stripe-ios" */;
+			productName = StripePaymentSheet;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 4D2A0DBC2F57545B00983227 /* Project object */;
 }

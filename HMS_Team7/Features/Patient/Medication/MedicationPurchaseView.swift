@@ -10,6 +10,9 @@
 
 import SwiftUI
 import SwiftData
+#if canImport(StripePaymentSheet)
+import StripePaymentSheet
+#endif
 
 // MARK: - Medication Purchase View
 
@@ -31,6 +34,14 @@ struct MedicationPurchaseView: View {
     @State private var purchaseResult: PurchaseResult?
     @State private var errorMessage: String?
     @State private var showError = false
+
+    // Stripe payment state
+    @State private var isCreatingBill = false
+    @State private var paymentErrorMessage: String?
+    @State private var showPaymentSheet = false
+#if canImport(StripePaymentSheet)
+    @State private var paymentSheetTrigger: PaymentSheet?
+#endif
 
     private let accentColor: Color = .blue
 
@@ -99,6 +110,10 @@ struct MedicationPurchaseView: View {
         !cartItems.isEmpty
     }
 
+    private var isPayButtonDisabled: Bool {
+        cartItems.isEmpty || isCreatingBill || isProcessing
+    }
+
     // MARK: - Body
 
     var body: some View {
@@ -134,6 +149,18 @@ struct MedicationPurchaseView: View {
                 Text(errorMessage ?? "An error occurred.")
             }
             .task { loadPrescriptionItems() }
+#if canImport(StripePaymentSheet)
+            .paymentSheet(
+                isPresented: $showPaymentSheet,
+                paymentSheet: paymentSheetTrigger ?? PaymentSheet(
+                    paymentIntentClientSecret: "",
+                    configuration: PaymentSheet.Configuration()
+                )
+            ) { result in
+                paymentSheetTrigger = nil
+                handlePaymentSheetResult(result)
+            }
+#endif
         }
     }
 
@@ -239,22 +266,35 @@ struct MedicationPurchaseView: View {
                             .animateOnAppear(delay: 0.1 + Double(index) * 0.05)
                     }
 
-                    // Proceed button
-                    Button {
-                        withAnimation(.spring(response: 0.4)) { step = .cart }
-                    } label: {
-                        HStack {
-                            Image(systemName: "cart.fill")
-                            Text("Review Cart (\(cartItems.count) items)")
+                    // Pay button (Stripe)
+                    VStack(spacing: 8) {
+                        Button {
+                            Task { await startPaymentAndBuy() }
+                        } label: {
+                            HStack {
+                                if isCreatingBill {
+                                    ProgressView().tint(.white)
+                                } else {
+                                    Image(systemName: "creditcard.fill")
+                                }
+                                Text(isCreatingBill ? "Preparing payment…" : "Pay ₹\(cartTotal.formatted())")
+                            }
+                            .frame(maxWidth: .infinity)
                         }
-                        .frame(maxWidth: .infinity)
+                        .controlSize(.large)
+                        .buttonStyle(.glassProminent)
+                        .tint(Color.green)
+                        .disabled(isPayButtonDisabled)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 8)
+
+                        if let paymentErrorMessage {
+                            Text(paymentErrorMessage)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .padding(.horizontal, 20)
+                        }
                     }
-                    .controlSize(.large)
-                    .buttonStyle(.glassProminent)
-                    .tint(accentColor.gradient)
-                    .disabled(!canProceedToCart)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
                 }
 
                 Spacer(minLength: 40)
@@ -303,28 +343,7 @@ struct MedicationPurchaseView: View {
                 Divider()
 
                 VStack(spacing: 12) {
-                    // Stock status
-                    if !item.isAvailable && item.inventoryItem == nil {
-                        HStack {
-                            Image(systemName: "exclamationmark.circle.fill")
-                                .foregroundStyle(.red)
-                            Text("Currently Unavailable")
-                                .font(.caption.bold())
-                                .foregroundStyle(.red)
-                            Spacer()
-                        }
-                    } else if item.availableStock < item.remainingAllowed {
-                        HStack {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                            Text("Limited stock: \(item.availableStock) available")
-                                .font(.caption.bold())
-                                .foregroundStyle(.orange)
-                            Spacer()
-                        }
-                    }
 
-                    // Quantity selector
                     HStack {
                         Text("Quantity:")
                             .font(.subheadline.bold())
@@ -347,25 +366,24 @@ struct MedicationPurchaseView: View {
                                 .contentTransition(.numericText())
 
                             Button {
-                                let maxQty = min(item.remainingAllowed, item.availableStock)
-                                if binding.wrappedValue < maxQty { binding.wrappedValue += 1 }
+                                if binding.wrappedValue < item.remainingAllowed { binding.wrappedValue += 1 }
                             } label: {
                                 Image(systemName: "plus.circle.fill")
                                     .font(.title2)
-                                    .foregroundStyle(binding.wrappedValue < min(item.remainingAllowed, item.availableStock) ? accentColor.gradient : Color.gray.gradient)
+                                    .foregroundStyle(binding.wrappedValue < item.remainingAllowed ? accentColor.gradient : Color.gray.gradient)
                             }
-                            .disabled(binding.wrappedValue >= min(item.remainingAllowed, item.availableStock))
+                            .disabled(binding.wrappedValue >= item.remainingAllowed)
                         }
                     }
 
                     // Price
                     HStack {
-                        Text("Unit price: $\(item.unitPrice.formatted())")
+                        Text("Unit price: ₹\(item.unitPrice.formatted())")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
                         if binding.wrappedValue > 0 {
-                            Text("$\((item.unitPrice * Decimal(binding.wrappedValue)).formatted())")
+                            Text("₹\((item.unitPrice * Decimal(binding.wrappedValue)).formatted())")
                                 .font(.subheadline.bold())
                                 .foregroundStyle(accentColor)
                         }
@@ -422,7 +440,7 @@ struct MedicationPurchaseView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item.name)
                                 .font(.headline)
-                            Text("Qty: \(item.selectedQuantity) × $\(item.unitPrice.formatted())")
+                            Text("Qty: \(item.selectedQuantity) × ₹\(item.unitPrice.formatted())")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             if item.frequencyPerDay > 0 {
@@ -446,7 +464,7 @@ struct MedicationPurchaseView: View {
                     Text("Total")
                         .font(.title3.bold())
                     Spacer()
-                    Text("$\(cartTotal.formatted())")
+                    Text("₹\(cartTotal.formatted())")
                         .font(.title2.bold().monospacedDigit())
                         .foregroundStyle(accentColor)
                 }
@@ -529,7 +547,7 @@ struct MedicationPurchaseView: View {
                         Text("Total Amount")
                             .font(.headline)
                         Spacer()
-                        Text("$\(cartTotal.formatted())")
+                        Text("₹\(cartTotal.formatted())")
                             .font(.title3.bold().monospacedDigit())
                             .foregroundStyle(accentColor)
                     }
@@ -560,7 +578,7 @@ struct MedicationPurchaseView: View {
                         } else {
                             Image(systemName: "checkmark.shield.fill")
                         }
-                        Text(isProcessing ? "Processing..." : "Pay $\(cartTotal.formatted())")
+                        Text(isProcessing ? "Processing..." : "Pay ₹\(cartTotal.formatted())")
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -602,7 +620,7 @@ struct MedicationPurchaseView: View {
                 if let result = purchaseResult {
                     VStack(spacing: 12) {
                         confirmRow(label: "Orders Created", value: "\(result.ordersCreated)")
-                        confirmRow(label: "Total Paid", value: "$\(result.totalAmount.formatted())")
+                        confirmRow(label: "Total Paid", value: "₹\(result.totalAmount.formatted())")
                         confirmRow(label: "Reminders Updated", value: "\(result.remindersUpdated)")
                         ForEach(result.transactionIds, id: \.self) { txn in
                             confirmRow(label: "Transaction", value: txn)
@@ -676,24 +694,36 @@ struct MedicationPurchaseView: View {
         )
         let swiftDataItems = (try? modelContext.fetch(descriptor)) ?? []
 
+        // Helper: resolve price from catalog (cached), falling back to dummyPrice
+        let resolvePrice: (String, [CatalogMedication]) -> Decimal = { name, catalog in
+            if let match = catalog.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }),
+               let price = match.price { return price }
+            return self.dummyPrice(for: name)
+        }
+
         if !swiftDataItems.isEmpty {
-            prescriptionItems = swiftDataItems.map { item in
-                let name = item.medicationName ?? "Unknown"
-                let totalQuantity = item.totalQuantity ?? 0
-                let alreadyOrdered = dataStore.medicationOrders
-                    .filter { $0.prescriptionId == prescriptionId && $0.medicationName == name }
-                    .reduce(0) { $0 + $1.quantityOrdered }
-                let remaining = max(0, totalQuantity - alreadyOrdered)
-                let invCheck = inventoryService.checkAvailability(medicationName: name, quantity: remaining)
-                let stock = invCheck.item?.stockQuantity ?? 0
-                return PurchaseItem(
-                    id: UUID(), prescriptionItemId: item.id, name: name,
-                    dosage: item.dosage ?? "", frequency: item.frequency ?? "",
-                    frequencyPerDay: item.frequencyPerDay ?? 1, durationDays: item.durationDays ?? 0,
-                    prescribedTotal: totalQuantity, alreadyOrdered: alreadyOrdered,
-                    remainingAllowed: remaining, unitPrice: dummyPrice(for: name),
-                    selectedQuantity: 0, inventoryItem: invCheck.item, availableStock: stock
-                )
+            // Fetch catalog prices asynchronously then rebuild items
+            Task {
+                guard let token = auth.currentAccessToken else { return }
+                let catalog = await MedicationCatalogService.shared.catalog(accessToken: token)
+                prescriptionItems = swiftDataItems.map { item in
+                    let name = item.medicationName ?? "Unknown"
+                    let totalQuantity = item.totalQuantity ?? 0
+                    let alreadyOrdered = dataStore.medicationOrders
+                        .filter { $0.prescriptionId == prescriptionId && $0.medicationName == name }
+                        .reduce(0) { $0 + $1.quantityOrdered }
+                    let remaining = max(0, totalQuantity - alreadyOrdered)
+                    let invCheck = inventoryService.checkAvailability(medicationName: name, quantity: remaining)
+                    let stock = invCheck.item?.stockQuantity ?? 0
+                    return PurchaseItem(
+                        id: UUID(), prescriptionItemId: item.id, name: name,
+                        dosage: item.dosage ?? "", frequency: item.frequency ?? "",
+                        frequencyPerDay: item.frequencyPerDay ?? 1, durationDays: item.durationDays ?? 0,
+                        prescribedTotal: totalQuantity, alreadyOrdered: alreadyOrdered,
+                        remainingAllowed: remaining, unitPrice: resolvePrice(name, catalog),
+                        selectedQuantity: 0, inventoryItem: invCheck.item, availableStock: stock
+                    )
+                }
             }
             return
         }
@@ -701,29 +731,33 @@ struct MedicationPurchaseView: View {
         // 2. Fallback: use structured medications from prescription
         guard !prescription.medications.isEmpty else { return }
 
-        prescriptionItems = prescription.medications.map { med in
-            let name = med.medicationName
-            let dosage = med.dosage
-            let frequency = med.frequency
-            let durationDays = med.durationDays ?? 0
-            let quantity = med.totalQuantity ?? 0
-            let freqPerDay = parseFrequencyPerDay(frequency)
+        Task {
+            guard let token = auth.currentAccessToken else { return }
+            let catalog = await MedicationCatalogService.shared.catalog(accessToken: token)
+            prescriptionItems = prescription.medications.map { med in
+                let name = med.medicationName
+                let dosage = med.dosage
+                let frequency = med.frequency
+                let durationDays = med.durationDays ?? 0
+                let quantity = med.totalQuantity ?? 0
+                let freqPerDay = parseFrequencyPerDay(frequency)
 
-            let alreadyOrdered = dataStore.medicationOrders
-                .filter { $0.prescriptionId == prescriptionId && $0.medicationName == name }
-                .reduce(0) { $0 + $1.quantityOrdered }
-            let remaining = max(0, quantity - alreadyOrdered)
-            let invCheck = inventoryService.checkAvailability(medicationName: name, quantity: remaining)
-            let stock = invCheck.item?.stockQuantity ?? 0
+                let alreadyOrdered = dataStore.medicationOrders
+                    .filter { $0.prescriptionId == prescriptionId && $0.medicationName == name }
+                    .reduce(0) { $0 + $1.quantityOrdered }
+                let remaining = max(0, quantity - alreadyOrdered)
+                let invCheck = inventoryService.checkAvailability(medicationName: name, quantity: remaining)
+                let stock = invCheck.item?.stockQuantity ?? 0
 
-            return PurchaseItem(
-                id: UUID(), prescriptionItemId: UUID(), name: name,
-                dosage: dosage, frequency: frequency,
-                frequencyPerDay: freqPerDay, durationDays: durationDays,
-                prescribedTotal: quantity, alreadyOrdered: alreadyOrdered,
-                remainingAllowed: remaining, unitPrice: dummyPrice(for: name),
-                selectedQuantity: 0, inventoryItem: invCheck.item, availableStock: stock
-            )
+                return PurchaseItem(
+                    id: UUID(), prescriptionItemId: UUID(), name: name,
+                    dosage: dosage, frequency: frequency,
+                    frequencyPerDay: freqPerDay, durationDays: durationDays,
+                    prescribedTotal: quantity, alreadyOrdered: alreadyOrdered,
+                    remainingAllowed: remaining, unitPrice: resolvePrice(name, catalog),
+                    selectedQuantity: 0, inventoryItem: invCheck.item, availableStock: stock
+                )
+            }
         }
     }
 
@@ -745,7 +779,132 @@ struct MedicationPurchaseView: View {
         return 1.00
     }
 
-    // MARK: - Payment Processing
+    // MARK: - Stripe Payment
+
+    @MainActor
+    private func startPaymentAndBuy() async {
+        paymentErrorMessage = nil
+        guard !cartItems.isEmpty else { return }
+
+        let patientId = auth.currentUserId ?? UUID()
+        guard let accessToken = auth.currentAccessToken, !accessToken.isEmpty else {
+            paymentErrorMessage = "Not signed in. Please sign in and try again."
+            return
+        }
+
+        isCreatingBill = true
+        defer { isCreatingBill = false }
+
+        // 1. Build bill items
+        let billItems: [MedicationBillItem] = cartItems.map { item in
+            MedicationBillItem(
+                referenceId: item.prescriptionItemId,
+                description: item.name,
+                quantity: item.selectedQuantity,
+                unitPrice: item.unitPrice
+            )
+        }
+
+        // 2. Create bill via RPC
+        let billId: UUID
+        do {
+            let billingService = try SupabaseBillingService(accessTokenProvider: { accessToken })
+            billId = try await billingService.createMedicationBill(
+                prescriptionId: prescription.id,
+                patientId: patientId,
+                items: billItems
+            )
+        } catch {
+            paymentErrorMessage = "Could not create bill: \(error.localizedDescription)"
+            return
+        }
+
+        // 3. Create Stripe PaymentIntent
+        let clientSecret: String
+        do {
+            let billingService = try SupabaseBillingService(accessTokenProvider: { accessToken })
+            let intentResponse = try await billingService.createStripePaymentIntent(billId: billId)
+            clientSecret = intentResponse.clientSecret
+        } catch {
+            paymentErrorMessage = "Could not start payment: \(error.localizedDescription)"
+            return
+        }
+
+        // 4. Present PaymentSheet via SwiftUI modifier
+#if canImport(StripePaymentSheet)
+        guard !clientSecret.isEmpty else {
+            paymentErrorMessage = "Unable to initialize payment. Please try again."
+            return
+        }
+        var config = PaymentSheet.Configuration()
+        config.merchantDisplayName = "HMS"
+        paymentSheetTrigger = PaymentSheet(
+            paymentIntentClientSecret: clientSecret,
+            configuration: config
+        )
+        showPaymentSheet = true
+#else
+        paymentErrorMessage = "Stripe SDK is not linked in this build."
+#endif
+    }
+
+#if canImport(StripePaymentSheet)
+    @MainActor
+    private func handlePaymentSheetResult(_ result: PaymentSheetResult) {
+        switch result {
+        case .completed:
+            Task { await finishPurchase() }
+        case .canceled:
+            paymentErrorMessage = "Payment canceled."
+        case .failed(let error):
+            paymentErrorMessage = "Payment failed: \(error.localizedDescription)"
+        }
+    }
+#endif
+
+    @MainActor
+    private func finishPurchase() async {
+        // Update local dataStore to reflect the purchase
+        var remindersUpdated = 0
+        let patientId = auth.currentUserId ?? UUID()
+
+        for item in cartItems {
+            // Add medication order to dataStore
+            let order = MedicationOrder(
+                id: UUID(),
+                prescriptionId: prescription.id,
+                patientId: patientId,
+                medicationName: item.name,
+                quantityOrdered: item.selectedQuantity,
+                paymentStatus: .paid,
+                orderStatus: .placed,
+                createdAt: Date(),
+                updatedAt: Date()
+            )
+            dataStore.medicationOrders.append(order)
+
+            // Update inventory
+            if let invItem = item.inventoryItem,
+               let idx = dataStore.inventory.firstIndex(where: { $0.id == invItem.id }) {
+                dataStore.inventory[idx].stockQuantity -= item.selectedQuantity
+            }
+
+            // Auto-adjust reminders
+            remindersUpdated += adjustReminders(for: item)
+        }
+
+        purchaseResult = PurchaseResult(
+            ordersCreated: cartItems.count,
+            totalAmount: cartTotal,
+            transactionIds: [],
+            remindersUpdated: remindersUpdated
+        )
+
+        HapticService.success()
+        withAnimation(.spring(response: 0.4)) { step = .confirmation }
+    }
+
+    // MARK: - Payment Processing (legacy dummy — kept for reference, not called by Stripe flow)
 
     private func processPayment() async {
         isProcessing = true
