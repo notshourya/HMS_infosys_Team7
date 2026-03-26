@@ -10,6 +10,7 @@ import SwiftUI
 struct PatientSettingsView: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var healthKitService: HealthKitService
+    @EnvironmentObject var a11y: PatientAccessibilitySettings
     @Environment(\.openURL) private var openURL
 
     @State private var hasAppeared = false
@@ -132,6 +133,69 @@ struct PatientSettingsView: View {
                         .padding(.horizontal, 20)
                     }
                     .animateOnAppear(delay: 0.25)
+
+                    // MARK: - Accessibility Section
+                    VStack(alignment: .leading, spacing: 4) {
+                        SectionHeader(title: "Accessibility", icon: "accessibility")
+                            .padding(.horizontal, 20)
+
+                        VStack(spacing: 0) {
+                            // Large Text Toggle
+                            HStack(spacing: 14) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .fill(Color.indigo.opacity(0.15))
+                                        .frame(width: 32, height: 32)
+                                    Image(systemName: "textformat.size.larger")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(Color.indigo.gradient)
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Large Text")
+                                        .font(.subheadline)
+                                    Text("Increases font size across all patient views")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Toggle("", isOn: $a11y.largeTextEnabled)
+                                    .labelsHidden()
+                                    .tint(Color.indigo)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+
+                            Divider().padding(.leading, 52)
+
+                            // Colorblind Mode Toggle
+                            HStack(spacing: 14) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .fill(Color.orange.opacity(0.15))
+                                        .frame(width: 32, height: 32)
+                                    Image(systemName: "eye.fill")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(Color.orange.gradient)
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Colorblind Mode")
+                                        .font(.subheadline)
+                                    Text("Replaces red/green with amber/blue + text labels")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Toggle("", isOn: $a11y.colorblindModeEnabled)
+                                    .labelsHidden()
+                                    .tint(Color.orange)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                        }
+                        .glassCard()
+                        .padding(.horizontal, 20)
+                    }
+                    .animateOnAppear(delay: 0.3)
 
                     // MARK: - Support Section
                     VStack(alignment: .leading, spacing: 4) {

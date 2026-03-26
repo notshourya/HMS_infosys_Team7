@@ -14,6 +14,7 @@ struct PatientContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @StateObject private var notifService = NotificationService()
+    @StateObject private var a11y = PatientAccessibilitySettings()
     @State private var selectedTab: PatientTab = .dashboard
 
     enum PatientTab: String, CaseIterable {
@@ -50,12 +51,12 @@ struct PatientContentView: View {
                 PatientAppointmentsView()
             }
 
-            Tab(PatientTab.bills.title, systemImage: PatientTab.bills.icon, value: .bills) {
-                PatientBillsView()
-            }
-
             Tab(PatientTab.health.title, systemImage: PatientTab.health.icon, value: .health) {
                 PatientHealthView()
+            }
+            
+            Tab(PatientTab.bills.title, systemImage: PatientTab.bills.icon, value: .bills) {
+                PatientBillsView()
             }
 
             Tab(value: .search, role: .search) {
@@ -69,6 +70,8 @@ struct PatientContentView: View {
         .tabViewStyle(.sidebarAdaptable)
         .tint(.blue)
         .environmentObject(notifService)
+        .environmentObject(a11y)
+        .environment(\.dynamicTypeSize, a11y.dynamicTypeSize)
         .task(id: auth.currentUserId) {
             await refreshNotificationsLoop()
         }

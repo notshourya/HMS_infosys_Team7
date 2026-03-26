@@ -14,6 +14,7 @@
 		4DB84EFE2F57F88300B6189D /* EventKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4DB84EFD2F57F88300B6189D /* EventKit.framework */; };
 		4DB84F002F57F88B00B6189D /* PDFKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4DB84EFF2F57F88B00B6189D /* PDFKit.framework */; };
 		4DB84F022F57F89400B6189D /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4DB84F012F57F89400B6189D /* AppIntents.framework */; };
+		4DD5EADE2F74F9970043A9E5 /* AppConfig.xcconfig in Resources */ = {isa = PBXBuildFile; fileRef = 4DD5EADD2F74F9970043A9E5 /* AppConfig.xcconfig */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -24,7 +25,7 @@
 		4DB84EFD2F57F88300B6189D /* EventKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = EventKit.framework; path = System/Library/Frameworks/EventKit.framework; sourceTree = SDKROOT; };
 		4DB84EFF2F57F88B00B6189D /* PDFKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = PDFKit.framework; path = System/Library/Frameworks/PDFKit.framework; sourceTree = SDKROOT; };
 		4DB84F012F57F89400B6189D /* AppIntents.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppIntents.framework; path = System/Library/Frameworks/AppIntents.framework; sourceTree = SDKROOT; };
-		4DEAF0016A10000100ABCDEF /* HMS_Team7/Config/AppConfig.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = HMS_Team7/Config/AppConfig.xcconfig; sourceTree = "<group>"; };
+		4DD5EADD2F74F9970043A9E5 /* AppConfig.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = AppConfig.xcconfig; sourceTree = "<group>"; };
 		4DEAF0026A10000100ABCDEF /* HMS_Team7/Config/LocalSecrets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = HMS_Team7/Config/LocalSecrets.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -57,7 +58,7 @@
 		4D2A0DBB2F57545B00983227 = {
 			isa = PBXGroup;
 			children = (
-				4DEAF0016A10000100ABCDEF /* HMS_Team7/Config/AppConfig.xcconfig */,
+				4DD5EADD2F74F9970043A9E5 /* AppConfig.xcconfig */,
 				4DEAF0026A10000100ABCDEF /* HMS_Team7/Config/LocalSecrets.xcconfig */,
 				4D2A0DC62F57545B00983227 /* HMS_Team7 */,
 				4DB84EF62F57F86600B6189D /* Frameworks */,
@@ -154,6 +155,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4DD5EADE2F74F9970043A9E5 /* AppConfig.xcconfig in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -293,7 +295,7 @@
 		};
 		4D2A0DD02F57545D00983227 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 4DEAF0016A10000100ABCDEF /* HMS_Team7/Config/AppConfig.xcconfig */;
+			baseConfigurationReference = 4DD5EADD2F74F9970043A9E5 /* AppConfig.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -334,7 +336,7 @@
 		};
 		4D2A0DD12F57545D00983227 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 4DEAF0016A10000100ABCDEF /* HMS_Team7/Config/AppConfig.xcconfig */;
+			baseConfigurationReference = 4DD5EADD2F74F9970043A9E5 /* AppConfig.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;

@@ -49,7 +49,7 @@ struct LabTestBookingView: View {
     @State private var paymentSheetTrigger: PaymentSheet?
 #endif
 
-    private let accentColor: Color = .purple
+    private let accentColor: Color = .blue
 
     enum BookingStep: Int, CaseIterable {
         case selectTests = 0

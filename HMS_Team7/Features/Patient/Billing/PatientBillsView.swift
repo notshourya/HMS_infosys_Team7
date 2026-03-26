@@ -5,7 +5,7 @@ struct PatientBillsView: View {
     @EnvironmentObject var auth: AuthService
     @StateObject private var model = PatientBillsViewModel()
 
-    private let accentColor: Color = .teal
+    private let accentColor: Color = .blue
 
     var body: some View {
         NavigationStack {

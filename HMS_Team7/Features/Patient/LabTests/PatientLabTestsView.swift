@@ -378,6 +378,7 @@ struct LabTestDetailSheet: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var cryptoService: CryptoService
     @EnvironmentObject var pdfExportService: PDFExportService
+    @EnvironmentObject var a11y: PatientAccessibilitySettings
     @Environment(\.dismiss) private var dismiss
 
     let test: HMSLabTest
@@ -798,7 +799,7 @@ struct LabTestDetailSheet: View {
                         // Flag + Name
                         HStack(spacing: 8) {
                             Circle()
-                                .fill(param.flag.color.opacity(param.flag.isAbnormal ? 0.3 : 0.1))
+                                .fill(a11y.flagColor(for: param.flag).opacity(param.flag.isAbnormal ? 0.3 : 0.1))
                                 .frame(width: 8, height: 8)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(param.name)
@@ -816,9 +817,18 @@ struct LabTestDetailSheet: View {
 
                         // Value + unit
                         VStack(alignment: .trailing, spacing: 1) {
-                            Text(param.value.displayString)
-                                .font(.system(size: 12, weight: .bold).monospacedDigit())
-                                .foregroundStyle(param.flag.isAbnormal ? param.flag.color : .primary)
+                            HStack(spacing: 4) {
+                                if let suffix = a11y.flagSuffix(for: param.flag) {
+                                    Text(suffix)
+                                        .font(.system(size: 8, weight: .bold))
+                                        .foregroundStyle(a11y.flagColor(for: param.flag))
+                                        .padding(.horizontal, 4).padding(.vertical, 1)
+                                        .background(Capsule().fill(a11y.flagColor(for: param.flag).opacity(0.15)))
+                                }
+                                Text(param.value.displayString)
+                                    .font(.system(size: 12, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(param.flag.isAbnormal ? a11y.flagColor(for: param.flag) : .primary)
+                            }
                             if let unit = param.unit, !unit.isEmpty {
                                 Text(unit).font(.system(size: 9)).foregroundStyle(.tertiary)
                             }
@@ -840,7 +850,7 @@ struct LabTestDetailSheet: View {
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1)
-                                    .background(Capsule().fill(param.flag.color))
+                                    .background(Capsule().fill(a11y.flagColor(for: param.flag)))
                             }
                         }
                         .frame(width: 82, alignment: .trailing)

@@ -11,7 +11,7 @@ struct PatientBillDetailView: View {
 
     @StateObject private var model = PatientBillDetailViewModel()
 
-    private let accentColor: Color = .teal
+    private let accentColor: Color = .blue
 
     var body: some View {
         Group {
