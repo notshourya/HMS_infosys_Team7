@@ -134,7 +134,7 @@ class VaultService: ObservableObject {
     }
 
     func fetchLatestHealthData(for patientId: UUID, metricType: String) throws -> HealthDataEntry? {
-        var entries = try fetchHealthData(for: patientId, metricType: metricType)
+        let entries = try fetchHealthData(for: patientId, metricType: metricType)
         return entries.first
     }
 

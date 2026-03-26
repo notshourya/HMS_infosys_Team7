@@ -41,6 +41,23 @@ actor LabResultService {
         "id,lab_test_id,patient_id,prescribing_doctor_id,result_summary,doctor_key," +
         "pdf_storage_path,delivered_to_patient_at,delivered_to_doctor_at,created_at"
 
+    private let labResultFullSelect =
+        "id,lab_test_id,patient_id,prescribing_doctor_id,result_summary,result_ciphertext," +
+        "patient_key,doctor_key,lab_key,lab_key_deleted_at,pdf_storage_path,pdf_path," +
+        "delivered_to_patient_at,delivered_to_doctor_at,created_at"
+
+    private let labResultAccessRequestSelect =
+        "id,lab_result_id,lab_test_id,patient_id,doctor_id,reason,status,requested_at,responded_at"
+
+    private let medicalHistorySelect =
+        "id,patient_id,event_type,title,summary,event_date,ordering_doctor_id,prescription_id,lab_result_id,created_at"
+
+    private let auditLogSelect =
+        "id,lab_result_id,lab_test_id,patient_id,actor_id,event_type,metadata,created_at"
+
+    private let doctorLabNoteSelect =
+        "id,lab_result_id,lab_test_id,doctor_id,patient_id,note_ciphertext,patient_key,doctor_key,created_at,updated_at"
+
     /// Patient: fetch their own tests (includes cancelled so they can see history)
     func fetchLabTests(patientId: UUID, accessToken: String) async throws -> [HMSLabTest] {
         let url = try restURL(
@@ -225,7 +242,7 @@ actor LabResultService {
         ]
         if let docId = prescribingDoctorId { body["prescribing_doctor_id"] = docId.uuidString }
 
-        let url = try restURL(table: "lab_results", query: "select=*")
+        let url = try restURL(table: "lab_results", query: "select=\(labResultSummarySelect)")
         let rows = try await post(url: url, body: body, accessToken: accessToken)
         guard let row = rows.first else { throw LabResultServiceError.saveFailed("No row returned") }
 
@@ -258,7 +275,7 @@ actor LabResultService {
     }
 
     func fetchLabResult(labTestId: UUID, accessToken: String) async throws -> HMSLabResult? {
-        let url = try restURL(table: "lab_results", query: "select=*&lab_test_id=eq.\(labTestId)&limit=1")
+        let url = try restURL(table: "lab_results", query: "select=\(labResultFullSelect)&lab_test_id=eq.\(labTestId)&limit=1")
         let results: [HMSLabResult] = try await get(url: url, accessToken: accessToken)
         return results.first
     }
@@ -283,7 +300,7 @@ actor LabResultService {
         ]
         if let r = reason, !r.isEmpty { body["reason"] = r }
 
-        let url = try restURL(table: "lab_result_access_requests", query: "select=*")
+        let url = try restURL(table: "lab_result_access_requests", query: "select=\(labResultAccessRequestSelect)")
         let rows = try await post(url: url, body: body, accessToken: accessToken)
         guard let row = rows.first else { throw LabResultServiceError.saveFailed("No row returned") }
         return try decode(LabResultAccessRequest.self, from: row)
@@ -303,14 +320,14 @@ actor LabResultService {
     /// Fetch pending access requests for a patient.
     func fetchAccessRequests(patientId: UUID, accessToken: String) async throws -> [LabResultAccessRequest] {
         let url = try restURL(table: "lab_result_access_requests",
-                              query: "select=*&patient_id=eq.\(patientId)&status=eq.pending&order=requested_at.desc")
+                              query: "select=\(labResultAccessRequestSelect)&patient_id=eq.\(patientId)&status=eq.pending&order=requested_at.desc")
         return try await get(url: url, accessToken: accessToken)
     }
 
     /// Fetch access requests made by a doctor.
     func fetchMyAccessRequests(doctorId: UUID, accessToken: String) async throws -> [LabResultAccessRequest] {
         let url = try restURL(table: "lab_result_access_requests",
-                              query: "select=*&doctor_id=eq.\(doctorId)&order=requested_at.desc")
+                              query: "select=\(labResultAccessRequestSelect)&doctor_id=eq.\(doctorId)&order=requested_at.desc")
         return try await get(url: url, accessToken: accessToken)
     }
 
@@ -318,7 +335,7 @@ actor LabResultService {
 
     func fetchMedicalHistory(patientId: UUID, accessToken: String) async throws -> [MedicalHistoryEntry] {
         let url = try restURL(table: "medical_history_entries",
-                              query: "select=*&patient_id=eq.\(patientId)&order=event_date.desc")
+                              query: "select=\(medicalHistorySelect)&patient_id=eq.\(patientId)&order=event_date.desc")
         return try await get(url: url, accessToken: accessToken)
     }
 
@@ -396,7 +413,7 @@ actor LabResultService {
         if let k = labKey                  { body["lab_key"] = k }
         if let p = pdfStoragePath          { body["pdf_storage_path"] = p }
 
-        let url = try restURL(table: "lab_results", query: "select=*")
+        let url = try restURL(table: "lab_results", query: "select=\(labResultSummarySelect)")
         let rows = try await post(url: url, body: body, accessToken: accessToken)
         guard let row = rows.first else { throw LabResultServiceError.saveFailed("No row returned") }
 
@@ -487,12 +504,12 @@ actor LabResultService {
         if let id = labTestId   { body["lab_test_id"] = id.uuidString }
         if let meta = metadata  { body["metadata"] = meta }
 
-        let url = try restURL(table: "lab_result_audit_log", query: "select=*")
+        let url = try restURL(table: "lab_result_audit_log", query: "select=id")
         try await post(url: url, body: body, accessToken: accessToken)
     }
 
     func fetchAuditLog(accessToken: String, labResultId: UUID? = nil, patientId: UUID? = nil) async throws -> [LabResultAuditEntry] {
-        var query = "select=*&order=created_at.desc"
+        var query = "select=\(auditLogSelect)&order=created_at.desc"
         if let id = labResultId { query += "&lab_result_id=eq.\(id)" }
         if let id = patientId   { query += "&patient_id=eq.\(id)" }
         let url = try restURL(table: "lab_result_audit_log", query: query)
@@ -520,7 +537,7 @@ actor LabResultService {
             "patient_key":     patientKey,
             "doctor_key":      doctorKey,
         ]
-        let url = try restURL(table: "doctor_lab_notes", query: "select=*")
+        let url = try restURL(table: "doctor_lab_notes", query: "select=\(doctorLabNoteSelect)")
         let rows = try await post(url: url, body: body, accessToken: accessToken)
         guard let first = rows.first else { throw LabResultServiceError.saveFailed("No row returned") }
         return try decode(DoctorLabNote.self, from: first)
@@ -529,7 +546,7 @@ actor LabResultService {
     func fetchDoctorNotes(labResultId: UUID, accessToken: String) async throws -> [DoctorLabNote] {
         let url = try restURL(
             table: "doctor_lab_notes",
-            query: "select=*&lab_result_id=eq.\(labResultId)&order=created_at.desc"
+            query: "select=\(doctorLabNoteSelect)&lab_result_id=eq.\(labResultId)&order=created_at.desc"
         )
         return try await get(url: url, accessToken: accessToken)
     }
@@ -537,7 +554,7 @@ actor LabResultService {
     func fetchDoctorNotesForPatient(patientId: UUID, accessToken: String) async throws -> [DoctorLabNote] {
         let url = try restURL(
             table: "doctor_lab_notes",
-            query: "select=*&patient_id=eq.\(patientId)&order=created_at.desc"
+            query: "select=\(doctorLabNoteSelect)&patient_id=eq.\(patientId)&order=created_at.desc"
         )
         return try await get(url: url, accessToken: accessToken)
     }

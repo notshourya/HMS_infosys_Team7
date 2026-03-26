@@ -92,6 +92,7 @@ struct AdminBillingView: View {
             ScrollView {
                 VStack(spacing: 20) {
 
+
                     // ── Stats Card ─────────────────────────────────────────
                     HStack(spacing: 0) {
                         statCell(label: "Revenue",      value: "₹\(formattedRevenue)", color: .green)
@@ -99,6 +100,8 @@ struct AdminBillingView: View {
                         statCell(label: "Pending",      value: "\(vm.pendingCount)",     color: .orange)
                         Divider().frame(height: 40)
                         statCell(label: "Transactions", value: "\(vm.transactionCount)", color: .blue)
+
+              
                     }
                     .padding(16)
                     .glassCard()
@@ -211,8 +214,11 @@ struct AdminBillingView: View {
 
             Spacer()
 
+
             VStack(alignment: .trailing, spacing: 5) {
                 Text("₹\(invoice.finalAmount as NSDecimalNumber, formatter: inrFormatter)")
+
+            
                     .font(.headline.monospacedDigit())
                 statusBadge(invoice.billStatus)
             }

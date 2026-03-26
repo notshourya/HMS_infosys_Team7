@@ -52,8 +52,8 @@ struct PrescriptionUploadView: View {
     /// and dismisses. ConsultationCompletionView is responsible for saving on "Complete Appointment".
     var onDraftReady: ((PrescriptionDraft) -> Void)? = nil
 
-    @State private var currentStep: UploadStep = .chooseMethod
-    @State private var uploadMethod: UploadMethod?
+    @State private var currentStep: UploadStep = .capture
+    @State private var uploadMethod: UploadMethod? = .scan
 
     // OCR / scan state
     @State private var showImagePicker = false
@@ -143,7 +143,7 @@ struct PrescriptionUploadView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    if currentStep.rawValue > 1 && currentStep != .saved {
+                    if currentStep.rawValue > 2 && currentStep != .saved {
                         Button {
                             withAnimation(.spring(response: 0.3)) {
                                 goBack()
@@ -227,7 +227,7 @@ struct PrescriptionUploadView: View {
 
     private var progressBar: some View {
         let totalSteps = 3
-        let visibleStep = min(currentStep.rawValue, totalSteps)
+        let visibleStep = min(currentStep.rawValue - 1, totalSteps)
         let progress = Double(visibleStep) / Double(totalSteps)
         return VStack(spacing: 6) {
             GeometryReader { geo in
@@ -289,22 +289,112 @@ struct PrescriptionUploadView: View {
                 .animateOnAppear(delay: 0.05)
             }
 
-            Button {
-                withAnimation(.spring(response: 0.3)) {
-                    uploadMethod = .scan
-                    currentStep = .capture
+            // MARK: Three method options
+            VStack(spacing: 12) {
+                // Scan
+                Button {
+                    withAnimation(.spring(response: 0.3)) {
+                        uploadMethod = .scan
+                        currentStep = .capture
+                        showDocumentScanner = true
+                    }
+                } label: {
+                    HStack(spacing: 16) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.teal.opacity(0.15))
+                                .frame(width: 48, height: 48)
+                            Image(systemName: "doc.viewfinder")
+                                .font(.title3)
+                                .foregroundStyle(Color.teal.gradient)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Scan Prescription")
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                            Text("Use camera to scan a physical prescription")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.bold())
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(16)
+                    .glassCard()
                 }
-            } label: {
-                HStack {
-                    Image(systemName: "pencil.and.list.clipboard")
-                    Text("Add Prescription")
-                        .font(.headline.weight(.semibold))
+                .buttonStyle(.plain)
+
+                // Write Digitally
+                Button {
+                    withAnimation(.spring(response: 0.3)) {
+                        uploadMethod = .digital
+                        currentStep = .review
+                    }
+                } label: {
+                    HStack(spacing: 16) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.blue.opacity(0.15))
+                                .frame(width: 48, height: 48)
+                            Image(systemName: "rectangle.and.pencil.and.ellipsis")
+                                .font(.title3)
+                                .foregroundStyle(Color.blue.gradient)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Write Digitally")
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                            Text("Fill in medications and tests manually")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.bold())
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(16)
+                    .glassCard()
                 }
-                .frame(maxWidth: .infinity)
+                .buttonStyle(.plain)
+
+                // Upload from Library
+                Button {
+                    withAnimation(.spring(response: 0.3)) {
+                        uploadMethod = .scan
+                        currentStep = .capture
+                        showImagePicker = true
+                    }
+                } label: {
+                    HStack(spacing: 16) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.purple.opacity(0.15))
+                                .frame(width: 48, height: 48)
+                            Image(systemName: "photo.on.rectangle.angled")
+                                .font(.title3)
+                                .foregroundStyle(Color.purple.gradient)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Upload from Library")
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                            Text("Choose an existing photo or PDF")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.bold())
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(16)
+                    .glassCard()
+                }
+                .buttonStyle(.plain)
             }
-            .controlSize(.large)
-            .buttonStyle(.glassProminent)
-            .tint(Color.teal.gradient)
             .padding(.horizontal, 20)
             .animateOnAppear(delay: 0.1)
 
@@ -707,9 +797,7 @@ struct PrescriptionUploadView: View {
         processingTask = Task {
             // Run Gemini extraction and scan upload concurrently.
             // Gemini reads the image directly — no intermediate OCR step.
-            async let geminiTask: AIExtractedData? = {
-                return try? await GeminiExtractionService.shared.extract(from: image)
-            }()
+            async let geminiTask: AIExtractedData? = GeminiExtractionService.shared.extract(from: image)
             async let uploadTask: (String, String)? = {
                 guard let token = auth.currentAccessToken,
                       let userId = auth.currentUserId else { return nil }
@@ -722,7 +810,7 @@ struct PrescriptionUploadView: View {
                 )
             }()
 
-            let (geminiData, uploadResult) = await (geminiTask, uploadTask)
+            let (geminiData, uploadResult) = (try? await geminiTask, await uploadTask)
 
             // Fallback: Vision OCR + rule-based if Gemini is unavailable/failed
             var fallbackExtraction: ExtractedMedicalData? = nil

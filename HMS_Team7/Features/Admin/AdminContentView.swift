@@ -360,7 +360,7 @@ private struct AdminAnalyticsWidget: View {
                         Text("Total Revenue")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text("$\(dataStore.totalRevenue)")
+                        Text("$\(String(describing: dataStore.totalRevenue))")
                             .font(.headline.bold())
                     }
                     Spacer()

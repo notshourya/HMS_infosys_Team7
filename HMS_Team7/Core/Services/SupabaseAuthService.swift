@@ -28,7 +28,7 @@ enum SupabaseAuthClientError: Error, LocalizedError {
     case network(String)
     case otpRequired(sessionToken: String)
 
-    var errorDescription: String? {
+    nonisolated var errorDescription: String? {
         switch self {
         case .notConfigured:
             return "Supabase is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY in LocalSecrets.xcconfig."
@@ -827,13 +827,13 @@ actor SupabaseAuthService {
 
     private static func supabaseJSONDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
-        let formatterWithFractional = ISO8601DateFormatter()
-        formatterWithFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let formatterBasic = ISO8601DateFormatter()
-        formatterBasic.formatOptions = [.withInternetDateTime]
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let raw = try container.decode(String.self)
+            let formatterWithFractional = ISO8601DateFormatter()
+            formatterWithFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let formatterBasic = ISO8601DateFormatter()
+            formatterBasic.formatOptions = [.withInternetDateTime]
             if let date = formatterWithFractional.date(from: raw) ?? formatterBasic.date(from: raw) {
                 return date
             }
@@ -1072,7 +1072,7 @@ private struct StaffLoginFunctionResponse: Decodable {
         case sessionToken = "session_token"
     }
 
-    init(from decoder: Decoder) throws {
+    nonisolated init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         accessToken = try container.decodeIfPresent(String.self, forKey: .accessToken)
         refreshToken = try container.decodeIfPresent(String.self, forKey: .refreshToken)

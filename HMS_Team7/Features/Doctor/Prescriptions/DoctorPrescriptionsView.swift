@@ -221,6 +221,9 @@ struct NewPrescriptionSheet: View {
     @EnvironmentObject var dataStore: HMSDataStore
     @Environment(\.dismiss) private var dismiss
 
+    /// When set, skips the patient picker and goes straight to upload method.
+    var preselectedPatient: HMSPatient? = nil
+
     @State private var selectedPatient: HMSPatient?
     @State private var showScanner = false
     @State private var showDigitalForm = false
@@ -231,41 +234,43 @@ struct NewPrescriptionSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 24) {
-                    // Step 1: Select Patient
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "Select Patient", icon: "person.fill")
-                            .padding(.horizontal, 20)
+                    // Step 1: Select Patient (hidden when patient is pre-selected)
+                    if preselectedPatient == nil {
+                        VStack(alignment: .leading, spacing: 12) {
+                            SectionHeader(title: "Select Patient", icon: "person.fill")
+                                .padding(.horizontal, 20)
 
-                        ForEach(dataStore.patients) { patient in
-                            Button {
-                                withAnimation(.spring(response: 0.3)) {
-                                    selectedPatient = patient
-                                }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    ProfileAvatarView(initials: patient.initials, size: 40, color: .blue)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(patient.fullName)
-                                            .font(.subheadline.bold())
-                                        Text("\(patient.age)y • \(patient.gender)")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
+                            ForEach(dataStore.patients) { patient in
+                                Button {
+                                    withAnimation(.spring(response: 0.3)) {
+                                        selectedPatient = patient
                                     }
-                                    Spacer()
-                                    if selectedPatient?.id == patient.id {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .foregroundStyle(accentColor.gradient)
-                                            .accessibilityHidden(true)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        ProfileAvatarView(initials: patient.initials, size: 40, color: .blue)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(patient.fullName)
+                                                .font(.subheadline.bold())
+                                            Text("\(patient.age)y • \(patient.gender)")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        if selectedPatient?.id == patient.id {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(accentColor.gradient)
+                                                .accessibilityHidden(true)
+                                        }
                                     }
+                                    .foregroundStyle(.primary)
                                 }
-                                .foregroundStyle(.primary)
+                                .padding(12)
+                                .glassCard()
+                                .padding(.horizontal, 20)
                             }
-                            .padding(12)
-                            .glassCard()
-                            .padding(.horizontal, 20)
                         }
-                    }
-                    .animateOnAppear(delay: 0)
+                        .animateOnAppear(delay: 0)
+                    } // end if preselectedPatient == nil
 
                     // Step 2: Upload Method
                     if selectedPatient != nil {
@@ -341,12 +346,17 @@ struct NewPrescriptionSheet: View {
                 )
                 .ignoresSafeArea()
             }
-            .navigationTitle("New Prescription")
+            .navigationTitle(preselectedPatient != nil ? "New Prescription" : "New Prescription")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Cancel") { dismiss() }
                         .foregroundStyle(.red)
+                }
+            }
+            .onAppear {
+                if let preset = preselectedPatient {
+                    selectedPatient = preset
                 }
             }
             .sheet(isPresented: $showScanner) {

@@ -489,7 +489,7 @@ class CryptoService: ObservableObject {
         // Add SHA-256 checksum (first byte) for 24-word mnemonic (256 + 8 = 264 bits = 24 × 11)
         let hash = SHA256.hash(data: keyData)
         let hashBytes = Array(hash)
-        var bits = keyData + Data([hashBytes[0]])  // 33 bytes = 264 bits
+        let bits = keyData + Data([hashBytes[0]])  // 33 bytes = 264 bits
 
         var words: [String] = []
         let wordCount = Self.wordList.count
