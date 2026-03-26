@@ -663,7 +663,7 @@ struct DoctorDashboardView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(patient?.fullName ?? "Patient")
                     .font(.headline)
-                Text(appointment.scheduledAt.timeString)
+                Text(appointment.timeSlot)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 if let consultationType = consultationType(for: appointment) {
@@ -687,7 +687,7 @@ struct DoctorDashboardView: View {
         .padding(16)
         .glassCard()
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(patient?.fullName ?? "Patient") at \(appointment.scheduledAt.timeString)\(consultationType(for: appointment).map { ", consultation type: \($0)" } ?? ""). Status: \(appointment.status.displayName)")
+        .accessibilityLabel("\(patient?.fullName ?? "Patient") at \(appointment.timeSlot)\(consultationType(for: appointment).map { ", consultation type: \($0)" } ?? ""). Status: \(appointment.status.displayName)")
     }
 
     @ViewBuilder

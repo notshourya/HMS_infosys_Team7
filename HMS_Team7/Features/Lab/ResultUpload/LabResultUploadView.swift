@@ -1563,7 +1563,7 @@ struct LabResultReviewView: View {
             // Encrypt PDF with the SAME symmetric key so the same key wraps work for both
             var pdfStoragePath: String? = nil
             if let pdf = pdfData, !pdf.isEmpty {
-                let pdfCiphertext = try cryptoService.encrypt(data: pdf, symmetricKey: symmetricKey)
+                let pdfCiphertext = try cryptoService.encrypt(data: pdf, using: symmetricKey)
                 let path = "\(labTest.patientId.uuidString.lowercased())/\(labTest.id.uuidString.lowercased()).pdf.enc"
                 try await LabResultService.shared.uploadToStorage(path: path, data: pdfCiphertext, accessToken: accessToken)
                 pdfStoragePath = path
@@ -2139,7 +2139,7 @@ struct ImagingResultUploadView: View {
             // Encrypt PDF with the SAME symmetric key
             var pdfStoragePath: String? = nil
             if let pdf = pdfData, !pdf.isEmpty {
-                let pdfCiphertext = try cryptoService.encrypt(data: pdf, symmetricKey: symmetricKey2)
+                let pdfCiphertext = try cryptoService.encrypt(data: pdf, using: symmetricKey2)
                 let path = "\(labTest.patientId.uuidString.lowercased())/\(labTest.id.uuidString.lowercased()).pdf.enc"
                 try await LabResultService.shared.uploadToStorage(path: path, data: pdfCiphertext, accessToken: accessToken)
                 pdfStoragePath = path
@@ -2192,3 +2192,4 @@ struct ImagingResultUploadView: View {
         .environmentObject(AuthService())
         .environmentObject(CryptoService())
 }
+

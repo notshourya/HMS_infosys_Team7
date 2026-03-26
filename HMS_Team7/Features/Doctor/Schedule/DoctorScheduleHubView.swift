@@ -532,7 +532,7 @@ struct ScheduleAppointmentCard: View {
                 }
                 HStack(spacing: 4) {
                     Image(systemName: "clock").font(.caption2)
-                    Text(appointment.scheduledAt.timeString).font(.subheadline)
+                    Text(appointment.timeSlot).font(.subheadline)
                 }
                 .foregroundStyle(.secondary)
             }

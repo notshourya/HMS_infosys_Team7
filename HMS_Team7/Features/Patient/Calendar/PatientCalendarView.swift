@@ -57,7 +57,7 @@ struct PatientCalendarView: View {
                             // Appointments
                             ForEach(eventsForSelectedDate) { appointment in
                                 timelineRow(
-                                    time: appointment.scheduledAt.timeString,
+                                    time: appointment.timeSlot,
                                     title: dataStore.doctor(for: appointment.doctorId)?.fullName ?? "Appointment",
                                     subtitle: appointment.status.displayName,
                                     icon: "stethoscope",

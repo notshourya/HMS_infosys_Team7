@@ -621,7 +621,11 @@ struct LabReportTemplate: Codable, Identifiable, Equatable, Sendable {
     var id: UUID = UUID()
     var panelName: String
     var labName: String?
+    var labNumber: String?
     var reportedBy: String?
+    var verifiedBy: String?
+    var pathologist: String?
+    var department: String?
     var collectedAt: Date?
     var reportedAt: Date
     var labNotes: String?

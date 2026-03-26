@@ -31,6 +31,18 @@ struct AILabParameter: Sendable {
     var referenceRange: String?
 }
 
+/// Richer result returned when extracting from multiple pages — merges parameters
+/// and carries any header metadata extracted alongside them.
+struct AILabExtractionResult: Sendable {
+    var parameters: [AILabParameter]
+    var labName: String?
+    var labNumber: String?
+    var reportedBy: String?
+    var verifiedBy: String?
+    var pathologist: String?
+    var department: String?
+}
+
 struct AIExtractedData: Sendable {
     var diagnosis: String?
     var doctorName: String?
@@ -425,7 +437,16 @@ actor GeminiExtractionService {
         }
     }
 
-    // MARK: - Background field completion
+    /// Multi-page overload: processes each image, merges extracted parameters.
+    func extractLabResults(from images: [UIImage], expectedParams: [String]) async throws -> AILabExtractionResult {
+        var allParams: [AILabParameter] = []
+        for image in images {
+            let params = try await extractLabResults(from: image, expectedParams: expectedParams)
+            allParams.append(contentsOf: params)
+        }
+        return AILabExtractionResult(parameters: allParams)
+    }
+
 
     /// For any medication where dosage/frequency/duration is nil, makes a fast
     /// text-only Gemini call to infer the missing fields. Called in the background

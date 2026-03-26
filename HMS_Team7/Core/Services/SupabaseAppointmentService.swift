@@ -663,6 +663,7 @@ actor SupabaseAppointmentService {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "h:mm a"
+        formatter.timeZone = TimeZone(secondsFromGMT: 0) // Slots stored as nominal UTC
         return formatter
     }
 }

@@ -295,8 +295,8 @@ struct AdminStaffHubView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    SectionHeader(title: "Workspace", icon: "square.grid.2x2.fill")
-                        .padding(.horizontal, 20)
+//                    SectionHeader(title: "Workspace", icon: "square.grid.2x2.fill")
+//                        .padding(.horizontal, 20)
 
                     VStack(spacing: 14) {
                         NavigationLink {
@@ -304,7 +304,7 @@ struct AdminStaffHubView: View {
                         } label: {
                             AdminStaffHubCard(
                                 title: "Staff Management",
-                                subtitle: "Open the existing admin staff management workspace for departments, members, and provisioning.",
+                                subtitle: "Manage departments, staff roles, and access.",
                                 icon: "person.badge.key.fill",
                                 color: .red,
                                 metrics: [
@@ -314,13 +314,14 @@ struct AdminStaffHubView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        .padding(.top, 8)
 
                         NavigationLink {
                             AdminStaffAnalyticsView(vm: vm)
                         } label: {
                             AdminStaffHubCard(
                                 title: "Analytics",
-                                subtitle: "Review doctor assignment, completed appointments, and upcoming workload using live appointment data.",
+                                subtitle: "Track doctor workload and appointment stats.",
                                 icon: "chart.xyaxis.line",
                                 color: .blue,
                                 metrics: [
@@ -381,22 +382,24 @@ private struct AdminStaffHubCard: View {
     let metrics: [(String, String)]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
                 Image(systemName: icon)
-                    .font(.title2)
+                    .font(.system(size: 28, weight: .semibold))
                     .foregroundStyle(color.gradient)
-                    .frame(width: 42, height: 42)
+                    .frame(width: 56, height: 56)
                     .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
-                        .font(.headline.bold())
+                        .font(.title3.bold())
                         .foregroundStyle(.primary)
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
                 }
 
                 Spacer(minLength: 0)
@@ -404,26 +407,29 @@ private struct AdminStaffHubCard: View {
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
-                    .padding(.top, 4)
             }
 
-            HStack(spacing: 12) {
+            HStack(spacing: 4) {
                 ForEach(metrics, id: \.0) { metric in
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 0) {
                         Text(metric.1)
-                            .font(.headline.monospacedDigit())
+                            .font(.title.bold().monospacedDigit())
                             .foregroundStyle(.primary)
+                            .lineLimit(1)
                         Text(metric.0)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .allowsTightening(true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .background(Color.white.opacity(0.55), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(6)
+                    .glassCard()
                 }
             }
         }
-        .padding(18)
+        .padding(16)
         .glassCard()
     }
 }
@@ -436,13 +442,8 @@ struct AdminStaffAnalyticsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("Staff Analytics")
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
-
-                SectionHeader(title: "Doctor Workload", icon: "stethoscope")
-                    .padding(.horizontal, 20)
+//                SectionHeader(title: "Doctor Workload", icon: "stethoscope")
+//                    .padding(.horizontal, 20)
 
                 if vm.isLoading && vm.analyticsRows.isEmpty {
                     ProgressView("Loading analytics...")
@@ -482,8 +483,8 @@ struct AdminStaffAnalyticsView: View {
             )
             .ignoresSafeArea()
         }
-        .navigationTitle("Analytics")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Staff Analytics")
+        .navigationBarTitleDisplayMode(.large)
         .refreshable {
             await vm.refresh()
         }

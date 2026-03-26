@@ -119,7 +119,7 @@ struct DoctorScheduleView: View {
 
         HStack(spacing: 14) {
             VStack(spacing: 2) {
-                Text(appointment.scheduledAt.timeString)
+                Text(appointment.timeSlot)
                     .font(.caption.bold().monospacedDigit())
                 Text(appointment.durationMinutes != nil ? "\(appointment.durationMinutes!)m" : "30m")
                     .font(.caption2)
@@ -157,7 +157,7 @@ struct DoctorScheduleView: View {
         .padding(14)
         .glassCard()
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(appointment.scheduledAt.timeString), \(patient?.fullName ?? "Patient"), consultation type: \(consultationType(for: appointment) ?? "General"), status: \(appointment.status.displayName)")
+        .accessibilityLabel("\(appointment.timeSlot), \(patient?.fullName ?? "Patient"), consultation type: \(consultationType(for: appointment) ?? "General"), status: \(appointment.status.displayName)")
     }
 
     private func consultationType(for appointment: HMSAppointment) -> String? {

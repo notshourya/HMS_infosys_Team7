@@ -929,14 +929,14 @@ struct AdminStaffManagementView: View {
                     .padding(.horizontal, 20)
                     .padding(.top, 6)
 
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            DashboardStatPill(icon: "calendar.badge.clock", label: "Assigned", value: "\(vm.appointmentSummary.assigned)", color: .orange)
-                            DashboardStatPill(icon: "checkmark.seal.fill", label: "Completed", value: "\(vm.appointmentSummary.completed)", color: .green)
-                            DashboardStatPill(icon: "clock.arrow.circlepath", label: "Upcoming", value: "\(vm.appointmentSummary.upcoming)", color: .blue)
-                        }
-                        .padding(.horizontal, 20)
-                    }
+//                    ScrollView(.horizontal, showsIndicators: false) {
+//                        HStack(spacing: 12) {
+//                            DashboardStatPill(icon: "calendar.badge.clock", label: "Assigned", value: "\(vm.appointmentSummary.assigned)", color: .orange)
+//                            DashboardStatPill(icon: "checkmark.seal.fill", label: "Completed", value: "\(vm.appointmentSummary.completed)", color: .green)
+//                            DashboardStatPill(icon: "clock.arrow.circlepath", label: "Upcoming", value: "\(vm.appointmentSummary.upcoming)", color: .blue)
+//                        }
+//                        .padding(.horizontal, 20)
+//                    }
 
                     // Stats strip
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -1080,20 +1080,29 @@ private struct StaffStatPill: View {
     let color: Color
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Image(systemName: icon)
-                .font(.caption2.bold())
+                .font(.subheadline.bold())
                 .foregroundStyle(color)
+
             Text("\(value)")
-                .font(.caption.bold().monospacedDigit())
+                .font(.headline.bold().monospacedDigit())
                 .foregroundStyle(.primary)
+
             Text(label)
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .glassEffect(in: .capsule)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color.white.opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+        )
     }
 }
 

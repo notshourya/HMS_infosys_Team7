@@ -797,6 +797,7 @@ class HMSDataStore: ObservableObject {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "h:mm a"
+        formatter.timeZone = TimeZone(secondsFromGMT: 0) // Slots stored as nominal UTC
         return formatter.string(from: date)
     }
 
@@ -804,11 +805,14 @@ class HMSDataStore: ObservableObject {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "h:mm a"
+        formatter.timeZone = TimeZone(secondsFromGMT: 0) // Nominal UTC storage
         guard let slotDate = formatter.date(from: slot) else { return nil }
-        let calendar = Calendar.current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let dateComponents = calendar.dateComponents([.year, .month, .day], from: date)
         let timeComponents = calendar.dateComponents([.hour, .minute], from: slotDate)
         return calendar.date(from: DateComponents(
+            timeZone: TimeZone(secondsFromGMT: 0),
             year: dateComponents.year,
             month: dateComponents.month,
             day: dateComponents.day,

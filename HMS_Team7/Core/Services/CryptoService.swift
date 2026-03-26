@@ -195,6 +195,16 @@ class CryptoService: ObservableObject {
         return (combined, symmetricKey)
     }
 
+    /// Encrypt data with a **provided** AES-256 symmetric key (no new key generated).
+    /// Use this when you need the ciphertext to share the same key wraps as another document.
+    func encrypt(data: Data, using symmetricKey: SymmetricKey) throws -> Data {
+        let sealedBox = try AES.GCM.seal(data, using: symmetricKey)
+        guard let combined = sealedBox.combined else {
+            throw CryptoError.encryptionFailed
+        }
+        return combined
+    }
+
     /// Decrypt AES-256-GCM ciphertext with the given symmetric key
     func decrypt(ciphertext: Data, symmetricKey: SymmetricKey) throws -> Data {
         let sealedBox = try AES.GCM.SealedBox(combined: ciphertext)

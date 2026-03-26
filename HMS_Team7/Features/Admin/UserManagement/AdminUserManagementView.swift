@@ -392,35 +392,55 @@ struct AdminUserManagementView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
-                    Picker("Period", selection: $vm.selectedPeriod) {
-                        ForEach(AdminPatientStatisticsViewModel.Period.allCases) { period in
-                            Text(period.title).tag(period)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 2)
 
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            DashboardStatPill(
-                                icon: "person.2.fill",
-                                label: "Registered Patients",
-                                value: "\(vm.summary.totalRegisteredPatients)",
-                                color: .blue
-                            )
-                            DashboardStatPill(
-                                icon: "calendar.badge.clock",
-                                label: "Visits",
-                                value: "\(vm.summary.totalVisitsInPeriod)",
-                                color: .orange
-                            )
-                            DashboardStatPill(
-                                icon: "waveform.path.ecg",
-                                label: "Active Patients",
-                                value: "\(vm.summary.activePatientsInPeriod)",
-                                color: .teal
-                            )
+                        HStack(spacing: 8) {
+
+                            HStack(spacing: 4) {
+                                Image(systemName: "person.2.fill")
+                                    .font(.caption2.bold())
+                                Text("\(vm.summary.totalRegisteredPatients)")
+                                    .font(.caption2.bold().monospacedDigit())
+                                Text("Registered")
+                                    .font(.caption2)
+                                    .opacity(0.8)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .foregroundStyle(Color.blue)
+                            .glassCard()
+                            .clipShape(Capsule())
+
+                            HStack(spacing: 4) {
+                                Image(systemName: "calendar.badge.clock")
+                                    .font(.caption2.bold())
+                                Text("\(vm.summary.totalVisitsInPeriod)")
+                                    .font(.caption2.bold().monospacedDigit())
+                                Text("Visits")
+                                    .font(.caption2)
+                                    .opacity(0.8)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .foregroundStyle(Color.orange)
+                            .glassCard()
+                            .clipShape(Capsule())
+
+                            HStack(spacing: 4) {
+                                Image(systemName: "waveform.path.ecg")
+                                    .font(.caption2.bold())
+                                Text("\(vm.summary.activePatientsInPeriod)")
+                                    .font(.caption2.bold().monospacedDigit())
+                                Text("Active")
+                                    .font(.caption2)
+                                    .opacity(0.8)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .foregroundStyle(Color.teal)
+                            .glassCard()
+                            .clipShape(Capsule())
+
                         }
                         .padding(.horizontal, 20)
                     }
@@ -479,6 +499,34 @@ struct AdminUserManagementView: View {
                 .ignoresSafeArea()
             }
             .navigationTitle("Patient Statistics")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        ForEach(AdminPatientStatisticsViewModel.Period.allCases) { period in
+                            Button {
+                                vm.selectedPeriod = period
+                            } label: {
+                                HStack {
+                                    Text(period.subtitle)
+                                    if vm.selectedPeriod == period {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(vm.selectedPeriod.title)
+                                .font(.caption.bold())
+                            Image(systemName: "chevron.down")
+                                .font(.caption2)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.primary.opacity(0.08), in: Capsule())
+                    }
+                }
+            }
             .searchable(text: $searchText, prompt: "Search patients")
             .task {
                 vm.authService = auth
