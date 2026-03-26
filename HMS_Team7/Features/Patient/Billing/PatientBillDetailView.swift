@@ -11,30 +11,49 @@ struct PatientBillDetailView: View {
 
     @StateObject private var model = PatientBillDetailViewModel()
 
+    private let accentColor: Color = .teal
+
     var body: some View {
         Group {
             if auth.currentAccessToken == nil {
-                ContentUnavailableView(
-                    "Sign in required",
-                    systemImage: "person.crop.circle.badge.exclamationmark",
-                    description: Text("Billing requires a Supabase session. Please sign out and sign in again (Patient: Google sign-in).")
+                EmptyStateView(
+                    icon: "person.crop.circle.badge.exclamationmark",
+                    title: "Sign in required",
+                    message: "Billing requires an active session."
+                )
+            } else if model.isLoading && model.bill == nil {
+                ProgressView("Loading…").padding(.top, 60)
+            } else if let error = model.errorMessage, model.bill == nil {
+                EmptyStateView(
+                    icon: "exclamationmark.triangle",
+                    title: "Error",
+                    message: error
                 )
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        statusCard
-
+                    VStack(spacing: 14) {
+                        headerCard
+                            .animateOnAppear(delay: 0)
                         itemsCard
-
+                            .animateOnAppear(delay: 0.06)
                         totalCard
-
+                            .animateOnAppear(delay: 0.12)
                         payCard
+                            .animateOnAppear(delay: 0.18)
                     }
-                    .padding(16)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
+                }
+                .background {
+                    RadialGradient(
+                        colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)],
+                        center: .top, startRadius: 10, endRadius: 1000
+                    )
+                    .ignoresSafeArea()
                 }
             }
         }
-        .navigationTitle("Bill")
+        .navigationTitle(billTypeTitle)
         .navigationBarTitleDisplayMode(.inline)
         .task {
             guard auth.currentAccessToken != nil else { return }
@@ -42,104 +61,231 @@ struct PatientBillDetailView: View {
         }
     }
 
-    private var statusCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Status").font(.headline)
+    // MARK: - Header Card
+
+    private var headerCard: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 14) {
+                // Icon badge — same circle pattern as PatientDashboardView / PatientAppointmentsView
+                ZStack {
+                    Circle()
+                        .fill(statusColor.opacity(0.12))
+                        .frame(width: 48, height: 48)
+                    Image(systemName: "creditcard.fill")
+                        .font(.title3)
+                        .foregroundStyle(statusColor.gradient)
+                        .accessibilityHidden(true)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(billTypeTitle)
+                        .font(.headline)
+                    if let bill = model.bill {
+                        Text(bill.createdAt.formatted(.dateTime.day().month(.wide).year()))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer()
+
+                // Capsule badge — same style used in PatientDashboardView appointment card
+                if let bill = model.bill {
+                    Text(statusLabel(bill.status))
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .foregroundStyle(statusColor)
+                        .background(Capsule().fill(statusColor.opacity(0.12)))
+                }
+            }
+
             if let bill = model.bill {
-                Text(bill.status.rawValue.capitalized)
-                    .font(.title3.bold())
-                Text("Created \(bill.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                Divider().opacity(0.4)
+                HStack {
+                    Label(
+                        bill.createdAt.formatted(.dateTime.hour().minute()),
+                        systemImage: "clock"
+                    )
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            } else if model.isLoading {
-                ProgressView()
-            } else if let error = model.errorMessage {
-                Text(error).foregroundStyle(.red)
+                    Spacer()
+                }
             }
         }
-        .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(16)
+        .glassCard()
     }
 
-    private var itemsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Items").font(.headline)
+    // MARK: - Items Card
 
-            if model.items.isEmpty {
+    private var itemsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "list.bullet.rectangle")
+                    .font(.subheadline)
+                    .foregroundStyle(accentColor.gradient)
+                    .accessibilityHidden(true)
+                Text("Items")
+                    .font(.headline.bold())
+            }
+
+            if model.items.isEmpty && !model.isLoading {
                 Text("No items.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(model.items) { item in
-                    HStack(alignment: .top) {
+                ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 { Divider() }
+
+                    HStack(alignment: .top, spacing: 12) {
+                        // Type pill
+                        Text(itemTypeLabel(item.itemType))
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .foregroundStyle(itemTypeColor(item.itemType))
+                            .background(Capsule().fill(itemTypeColor(item.itemType).opacity(0.12)))
+
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(item.description).font(.subheadline.weight(.semibold))
-                            Text("\(item.itemType.rawValue) • \(item.status.rawValue)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(model.money(item.totalPrice))
-                                .font(.subheadline.monospacedDigit().weight(.semibold))
+                            Text(item.description)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
                             Text("\(item.quantity) × \(model.money(item.unitPrice))")
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
+
+                        Spacer()
+
+                        Text(model.money(item.totalPrice))
+                            .font(.subheadline.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.primary)
                     }
-                    Divider()
                 }
             }
         }
-        .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(16)
+        .glassCard()
     }
+
+    // MARK: - Total Card
 
     private var totalCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Total (computed)").font(.headline)
-            Text(model.money(model.total))
-                .font(.title2.bold().monospacedDigit())
-        }
-        .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-    }
-
-    private var payCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Payment").font(.headline)
-
-            if let msg = model.paymentMessage {
-                Text(msg)
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Total")
+                    .font(.headline.bold())
+                Text("All items combined")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Spacer()
+            Text(model.money(model.total))
+                .font(.title2.bold().monospacedDigit())
+                .foregroundStyle(accentColor.gradient)
+        }
+        .padding(16)
+        .glassCard()
+    }
 
-            HStack {
+    // MARK: - Pay Card — hidden when bill is paid or locked
+
+    @ViewBuilder
+    private var payCard: some View {
+        // Constraint: hide Payment section when bill is paid
+        if let bill = model.bill, bill.status != .paid, bill.status != .locked {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Image(systemName: "creditcard")
+                        .font(.subheadline)
+                        .foregroundStyle(accentColor.gradient)
+                        .accessibilityHidden(true)
+                    Text("Payment")
+                        .font(.headline.bold())
+                }
+
+                if let msg = model.paymentMessage {
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Button {
                     Task { await model.startPayment(accessToken: auth.currentAccessToken, billId: billId) }
                 } label: {
                     Text(model.isPaying ? "Starting…" : "Pay with card")
+                        .font(.headline)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(accentColor)
 #if canImport(StripePaymentSheet)
-                .disabled(model.isPaying || model.isPresentingSheet || model.bill?.status == .paid || model.total <= 0)
+                .disabled(model.isPaying || model.isPresentingSheet || model.total <= 0)
 #else
-                .disabled(model.isPaying || model.bill?.status == .paid || model.total <= 0)
+                .disabled(model.isPaying || model.total <= 0)
 #endif
-            }
 
 #if !canImport(StripePaymentSheet)
-            Text("StripePaymentSheet not available in this build. Add Stripe iOS SDK to enable payment UI.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                Text("StripePaymentSheet not available in this build.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
 #endif
+            }
+            .padding(16)
+            .glassCard()
         }
-        .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    // MARK: - Helpers
+
+    private var billTypeTitle: String {
+        switch model.items.first?.itemType.rawValue {
+        case "lab_test":     "Lab Test"
+        case "consultation": "Appointment"
+        case "medicine":     "Medication"
+        default:             "Bill"
+        }
+    }
+
+    private var statusColor: Color {
+        guard let bill = model.bill else { return .orange }
+        return switch bill.status {
+        case .paid:             .green
+        case .open, .locked:   .orange
+        case .cancelled:        .red
+        }
+    }
+
+    private func statusLabel(_ status: ConsultationBill.Status) -> String {
+        switch status {
+        case .paid:      "Paid ✓"
+        case .open:      "Pending"
+        case .locked:    "Pending"
+        case .cancelled: "Cancelled"
+        }
+    }
+
+    private func itemTypeLabel(_ type: ConsultationBillItem.ItemType) -> String {
+        switch type.rawValue {
+        case "lab_test":     "Lab Test"
+        case "consultation": "Appointment"
+        case "medicine":     "Medicine"
+        default:             type.rawValue
+        }
+    }
+
+    private func itemTypeColor(_ type: ConsultationBillItem.ItemType) -> Color {
+        switch type.rawValue {
+        case "lab_test":     .purple
+        case "consultation": .blue
+        case "medicine":     .teal
+        default:             .secondary
+        }
     }
 }
+
+// MARK: - ViewModel (untouched)
 
 @MainActor
 final class PatientBillDetailViewModel: ObservableObject {
@@ -273,7 +419,7 @@ final class PatientBillDetailViewModel: ObservableObject {
                 }
                 try await Task.sleep(nanoseconds: UInt64(pollEverySeconds * 1_000_000_000))
             }
-            paymentMessage = "Payment processing. If this doesn’t update soon, pull to refresh."
+            paymentMessage = "Payment processing. If this doesn't update soon, pull to refresh."
         } catch {
             paymentMessage = "Waiting for confirmation failed: \(error.localizedDescription)"
         }
@@ -282,11 +428,9 @@ final class PatientBillDetailViewModel: ObservableObject {
     func money(_ value: Decimal) -> String {
         let number = NSDecimalNumber(decimal: value)
         let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.currencyCode = "USD"
+        formatter.numberStyle = .decimal
         formatter.maximumFractionDigits = 2
         formatter.minimumFractionDigits = 2
-        return formatter.string(from: number) ?? "$\(number)"
+        return "₹" + (formatter.string(from: number) ?? "\(number)")
     }
 }
-

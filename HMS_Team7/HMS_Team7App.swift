@@ -8,6 +8,9 @@
 import SwiftUI
 import SwiftData
 import UserNotifications
+#if canImport(StripePaymentSheet)
+import StripePaymentSheet
+#endif
 
 final class HMSNotificationAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(
@@ -71,6 +74,16 @@ struct HMS_Team7App: App {
         _consentService = StateObject(wrappedValue: ConsentService(database: db, cryptoService: crypto))
         _calendarService = StateObject(wrappedValue: CalendarService(database: db))
         _summaryService = StateObject(wrappedValue: SummaryService(drugInteractionService: drugService))
+
+#if canImport(StripePaymentSheet)
+        // Set the Stripe publishable key once at launch so PaymentSheet never crashes
+        // due to a nil key at presentation time.
+        if let key = StripeClientConfig.publishableKey, !key.isEmpty {
+            STPAPIClient.shared.publishableKey = key
+        } else {
+            assertionFailure("STRIPE_PUBLISHABLE_KEY is missing from Info.plist. Add it before using PaymentSheet.")
+        }
+#endif
     }
 
     var body: some Scene {

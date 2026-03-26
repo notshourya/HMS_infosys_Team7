@@ -14,6 +14,7 @@ struct CatalogMedication: Identifiable, Decodable {
     let category: String?
     let commonDosages: [String]?
     let frequencyOptions: [String]?
+    let price: Decimal?
 
     enum CodingKeys: String, CodingKey {
         case id, name
@@ -21,6 +22,7 @@ struct CatalogMedication: Identifiable, Decodable {
         case category
         case commonDosages    = "common_dosages"
         case frequencyOptions = "frequency_options"
+        case price
     }
 }
 
@@ -38,7 +40,7 @@ actor MedicationCatalogService {
         let url = base
             .appendingPathComponent("rest/v1/medications_catalog")
             .appending(queryItems: [
-                URLQueryItem(name: "select", value: "id,name,generic_name,category,common_dosages,frequency_options"),
+                URLQueryItem(name: "select", value: "id,name,generic_name,category,common_dosages,frequency_options,price"),
                 URLQueryItem(name: "is_active", value: "eq.true"),
                 URLQueryItem(name: "order", value: "name.asc"),
             ])

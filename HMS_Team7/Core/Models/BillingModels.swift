@@ -88,23 +88,113 @@ struct ConsultationPayment: Codable, Identifiable, Sendable {
     }
 }
 
+/// Raw invoice row returned from PostgREST (patient-side or simple queries).
 struct ConsultationInvoice: Codable, Identifiable, Sendable {
     let id: UUID
     let billId: UUID
     let invoiceNumber: String
     let finalAmount: Decimal
-    let itemsSnapshotJSON: [String: AnyCodable]
+    let itemsSnapshotJSON: [InvoiceItem]
     let paidAt: Date
     let createdAt: Date
 
     enum CodingKeys: String, CodingKey {
         case id
-        case billId = "bill_id"
-        case invoiceNumber = "invoice_number"
-        case finalAmount = "final_amount"
+        case billId          = "bill_id"
+        case invoiceNumber   = "invoice_number"
+        case finalAmount     = "final_amount"
         case itemsSnapshotJSON = "items_snapshot_json"
-        case paidAt = "paid_at"
-        case createdAt = "created_at"
+        case paidAt          = "paid_at"
+        case createdAt       = "created_at"
+    }
+}
+
+/// One line-item decoded from items_snapshot_json.
+struct InvoiceItem: Codable, Identifiable, Sendable {
+    let id: UUID
+    let itemType: ItemType
+    let description: String
+    let quantity: Int
+    let unitPrice: Decimal
+    let totalPrice: Decimal
+
+    enum ItemType: String, Codable, Sendable {
+        case consultation
+        case medicine
+        case labTest = "lab_test"
+
+        var displayName: String {
+            switch self {
+            case .consultation: return "Appointment"
+            case .medicine:     return "Medication"
+            case .labTest:      return "Lab Test"
+            }
+        }
+
+        var badgeColor: String {
+            switch self {
+            case .consultation: return "blue"
+            case .medicine:     return "purple"
+            case .labTest:      return "teal"
+            }
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case itemType   = "item_type"
+        case description
+        case quantity
+        case unitPrice  = "unit_price"
+        case totalPrice = "total_price"
+    }
+}
+
+/// Admin-only invoice row: includes patient_id + nested profile join for patient name.
+struct AdminInvoice: Codable, Identifiable, Sendable {
+    let id: UUID
+    let billId: UUID
+    let patientId: UUID
+    let invoiceNumber: String
+    let finalAmount: Decimal
+    let items: [InvoiceItem]
+    let paidAt: Date
+    let createdAt: Date
+    /// Nested profile row from PostgREST embedded join.
+    private let profile: ProfileEmbed?
+
+    var patientName: String { profile?.fullName ?? "Unknown" }
+
+    struct ProfileEmbed: Codable, Sendable {
+        let fullName: String?
+        enum CodingKeys: String, CodingKey { case fullName = "full_name" }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case billId        = "bill_id"
+        case patientId     = "patient_id"
+        case invoiceNumber = "invoice_number"
+        case finalAmount   = "final_amount"
+        case items         = "items_snapshot_json"
+        case paidAt        = "paid_at"
+        case createdAt     = "created_at"
+        case profile       = "profiles"
+    }
+}
+
+/// Lightweight row for fetching invoice totals without any profile join.
+struct InvoiceTotalRow: Codable, Identifiable, Sendable {
+    let id: UUID
+    let billId: UUID
+    let finalAmount: Decimal
+    let paidAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case billId       = "bill_id"
+        case finalAmount  = "final_amount"
+        case paidAt       = "paid_at"
     }
 }
 
