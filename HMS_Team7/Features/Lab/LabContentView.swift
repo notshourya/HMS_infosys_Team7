@@ -428,40 +428,34 @@ struct LabSearchView: View {
 
     @Binding var showProfile: Bool
     @State private var query = ""
-    @State private var selectedFilter: SearchFilter = .all
+  
     @FocusState private var searchFocused: Bool
 
     private let accentColor: Color = .teal
 
-    enum SearchFilter: String, CaseIterable {
-        case all = "All"
-        case processing = "In Progress"
-        case pending = "Home Pickup"
-        case completed = "Completed"
-    }
+//    enum SearchFilter: String, CaseIterable {
+//        case all = "All"
+//        case processing = "In Progress"
+//        case pending = "Home Pickup"
+//        case completed = "Completed"
+//    }
 
     private var results: [HMSLabTest] {
         let trimmed = query.trimmingCharacters(in: .whitespaces).lowercased()
 
-        let statusFiltered: [HMSLabTest] = {
-            switch selectedFilter {
-            case .all:        return dataStore.labTests
-            case .processing: return dataStore.labTests.filter { $0.status == .processing }
-            case .pending:    return dataStore.labTests.filter { $0.status == .pending }
-            case .completed:  return dataStore.labTests.filter { $0.status == .completed }
-            }
-        }()
-
         guard !trimmed.isEmpty else {
-            return statusFiltered.sorted { $0.createdAt > $1.createdAt }
+            return dataStore.labTests.sorted { $0.createdAt > $1.createdAt }
         }
 
-        return statusFiltered.filter { test in
+        return dataStore.labTests.filter { test in
             if test.testName.lowercased().contains(trimmed) { return true }
+
             if let patient = dataStore.patient(for: test.patientId),
                patient.fullName.lowercased().contains(trimmed) { return true }
+
             if let doctor = dataStore.doctor(for: test.prescribingDoctorId),
                doctor.name.lowercased().contains(trimmed) { return true }
+
             return false
         }
         .sorted { $0.createdAt > $1.createdAt }
@@ -472,34 +466,25 @@ struct LabSearchView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     // Search bar
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
-                        TextField("Patient, test name, or doctor…", text: $query)
-                            .focused($searchFocused)
-                            .autocorrectionDisabled()
-                            .submitLabel(.search)
-                        if !query.isEmpty {
-                            Button { query = "" } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .glassField(cornerRadius: 24)
-                    .padding(.horizontal, 20)
-                    .animateOnAppear(delay: 0)
+//                    HStack(spacing: 10) {
+//                        Image(systemName: "magnifyingglass")
+//                            .foregroundStyle(.secondary)
+//                        TextField("Patient, test name, or doctor…", text: $query)
+//                            .focused($searchFocused)
+//                            .autocorrectionDisabled()
+//                            .submitLabel(.search)
+//                        if !query.isEmpty {
+//                            Button { query = "" } label: {
+//                                Image(systemName: "xmark.circle.fill")
+//                                    .foregroundStyle(.secondary)
+//                            }
+//                        }
+//                    }
+//                    .glassField(cornerRadius: 24)
+//                    .padding(.horizontal, 20)
+//                    .animateOnAppear(delay: 0)
 
                     // Filter pills
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(SearchFilter.allCases, id: \.self) { filter in
-                                filterPill(filter)
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                    }
-                    .animateOnAppear(delay: 0.05)
 
                     if results.isEmpty {
                         EmptyStateView(
@@ -540,31 +525,34 @@ struct LabSearchView: View {
                 .ignoresSafeArea()
             }
             .navigationTitle("Search")
-            .toolbar {
-                ProfileToolbarButton(showProfile: $showProfile)
-            }
+            .searchable(text: $query, prompt: "Patient, test name, or doctor")
+//            .toolbar {
+//                ProfileToolbarButton(showProfile: $showProfile)
+//            }
+//            .toolbar(.hidden, for: .navigationBar)
+            
         }
     }
 
-    @ViewBuilder
-    private func filterPill(_ filter: SearchFilter) -> some View {
-        Button {
-            withAnimation(.spring(response: 0.3)) { selectedFilter = filter }
-        } label: {
-            Text(filter.rawValue)
-                .font(.caption.bold())
-                .padding(.horizontal, 14).padding(.vertical, 8)
-                .foregroundStyle(selectedFilter == filter ? .white : .primary)
-                .background {
-                    if selectedFilter == filter {
-                        Capsule().glassEffect(.clear.tint(accentColor), in: .capsule)
-                    } else {
-                        Capsule().glassEffect(in: .capsule)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-    }
+//    @ViewBuilder
+//    private func filterPill(_ filter: SearchFilter) -> some View {
+//        Button {
+//            withAnimation(.spring(response: 0.3)) { selectedFilter = filter }
+//        } label: {
+//            Text(filter.rawValue)
+//                .font(.caption.bold())
+//                .padding(.horizontal, 14).padding(.vertical, 8)
+//                .foregroundStyle(selectedFilter == filter ? .white : .primary)
+//                .background {
+//                    if selectedFilter == filter {
+//                        Capsule().glassEffect(.clear.tint(accentColor), in: .capsule)
+//                    } else {
+//                        Capsule().glassEffect(in: .capsule)
+//                    }
+//                }
+//        }
+//        .buttonStyle(.plain)
+//    }
 }
 
 // MARK: - Test Detail View
@@ -1178,23 +1166,23 @@ struct LabHistoryView: View {
             }
             .navigationTitle("History")
             .searchable(text: $searchText, prompt: "Search by test or patient name")
-            .toolbar {
-                ProfileToolbarButton(showProfile: $showProfile)
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Picker("Filter", selection: $selectedFilter) {
-                            ForEach(HistoryFilter.allCases, id: \.self) { f in
-                                Text(f.rawValue).tag(f)
-                            }
-                        }
-                    } label: {
-                        Image(systemName: selectedFilter == .all
-                              ? "line.3.horizontal.decrease.circle"
-                              : "line.3.horizontal.decrease.circle.fill")
-                        .foregroundStyle(selectedFilter == .all ? Color.secondary : accentColor)
-                    }
-                }
-            }
+//            .toolbar {
+////                ProfileToolbarButton(showProfile: $showProfile)
+//                ToolbarItem(placement: .topBarTrailing) {
+//                    Menu {
+//                        Picker("Filter", selection: $selectedFilter) {
+//                            ForEach(HistoryFilter.allCases, id: \.self) { f in
+//                                Text(f.rawValue).tag(f)
+//                            }
+//                        }
+//                    } label: {
+//                        Image(systemName: selectedFilter == .all
+//                              ? "line.3.horizontal.decrease.circle"
+//                              : "line.3.horizontal.decrease.circle.fill")
+//                        .foregroundStyle(selectedFilter == .all ? Color.secondary : accentColor)
+//                    }
+//                }
+//            }
             .refreshable { await loadHistory() }
             .task { await loadHistory() }
         }
