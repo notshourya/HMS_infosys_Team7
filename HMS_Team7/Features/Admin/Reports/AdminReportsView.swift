@@ -12,6 +12,14 @@ struct AdminReportsView: View {
 
     private let accentColor: Color = .teal
 
+    private func inrFormatted(_ value: Decimal) -> String {
+        let fmt = NumberFormatter()
+        fmt.numberStyle = .currency
+        fmt.currencySymbol = "₹"
+        fmt.maximumFractionDigits = 0
+        return fmt.string(from: value as NSDecimalNumber) ?? "₹0"
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -21,7 +29,7 @@ struct AdminReportsView: View {
                         reportStat(icon: "person.2.fill", title: "Total Patients", value: "\(dataStore.patients.count)", color: .blue)
                         reportStat(icon: "stethoscope", title: "Doctors", value: "\(dataStore.doctors.count)", color: .teal)
                         reportStat(icon: "calendar.badge.clock", title: "Appointments", value: "\(dataStore.appointments.count)", color: .orange)
-                        reportStat(icon: "creditcard.fill", title: "Revenue", value: "$\(dataStore.totalRevenue)", color: .green)
+                        reportStat(icon: "creditcard.fill", title: "Revenue", value: inrFormatted(dataStore.totalRevenue), color: .green)
                     }
                     .padding(.horizontal, 20)
                     .animateOnAppear(delay: 0)

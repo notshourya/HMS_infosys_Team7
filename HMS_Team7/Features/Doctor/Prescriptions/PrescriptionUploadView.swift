@@ -75,6 +75,8 @@ struct PrescriptionUploadView: View {
     // Scan upload state
     @State private var uploadedScanPath: String? = nil
     @State private var uploadedScanKey: String? = nil
+    @State private var importedDocumentData: Data? = nil
+    @State private var importedDocumentExtension: String? = nil
 
     // OCR + file import state
     @State private var isOCRProcessing = false
@@ -800,10 +802,22 @@ struct PrescriptionUploadView: View {
             async let geminiTask: AIExtractedData? = GeminiExtractionService.shared.extract(from: image)
             let capturedToken = auth.currentAccessToken
             let capturedUserId = auth.currentUserId
+            let capturedDocumentData = importedDocumentData
+            let capturedDocumentExtension = importedDocumentExtension
             async let uploadTask: (String, String)? = {
                 guard let token = capturedToken,
                       let userId = capturedUserId else { return nil }
                 let tempId = UUID()
+                if let documentData = capturedDocumentData,
+                   let documentExtension = capturedDocumentExtension {
+                    return try? await PrescriptionScanService.shared.uploadDocument(
+                        data: documentData,
+                        fileExtension: documentExtension,
+                        uploaderId: userId,
+                        prescriptionId: tempId,
+                        accessToken: token
+                    )
+                }
                 return try? await PrescriptionScanService.shared.uploadScan(
                     image: image,
                     uploaderId: userId,
@@ -917,6 +931,20 @@ struct PrescriptionUploadView: View {
     // MARK: - Process Imported PDF / File
 
     private func processPDFImport(url: URL) {
+        guard url.startAccessingSecurityScopedResource() else {
+            saveError = "Could not access the selected file."
+            return
+        }
+        defer { url.stopAccessingSecurityScopedResource() }
+
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+            saveError = "Could not read the selected file. Please try again."
+            return
+        }
+
+        importedDocumentData = data
+        importedDocumentExtension = url.pathExtension.isEmpty ? "pdf" : url.pathExtension.lowercased()
+
         // Render first page of PDF to UIImage and run OCR
         isOCRProcessing = true
         uploadMethod = .scan
@@ -924,10 +952,7 @@ struct PrescriptionUploadView: View {
 
         Task {
             let image: UIImage? = await Task.detached(priority: .userInitiated) {
-                guard url.startAccessingSecurityScopedResource() else { return nil }
-                defer { url.stopAccessingSecurityScopedResource() }
-                guard let data = try? Data(contentsOf: url),
-                      let provider = CGDataProvider(data: data as CFData),
+                guard let provider = CGDataProvider(data: data as CFData),
                       let pdf = CGPDFDocument(provider),
                       let page = pdf.page(at: 1) else { return nil }
                 let rect = page.getBoxRect(.mediaBox)

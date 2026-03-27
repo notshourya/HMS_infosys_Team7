@@ -16,6 +16,9 @@ struct AdminContentView: View {
 
     @State private var selectedTab: AdminTab = .overview
 
+    @StateObject private var notifService = NotificationService()
+    @Environment(\.scenePhase) private var scenePhase
+
     enum AdminTab: String {
         case overview, staff, patients, billing, search
 
@@ -43,7 +46,7 @@ struct AdminContentView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             Tab(AdminTab.overview.title, systemImage: AdminTab.overview.icon, value: AdminTab.overview) {
-                AdminOverviewView()
+                AdminOverviewView(selectedTab: $selectedTab)
             }
 
             Tab(AdminTab.staff.title, systemImage: AdminTab.staff.icon, value: AdminTab.staff) {
@@ -64,6 +67,27 @@ struct AdminContentView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tint(.teal)
+        .environmentObject(notifService)
+        .task(id: auth.currentUserId) {
+            await refreshNotificationsLoop()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase == .active else { return }
+            Task { await loadNotificationsOnce() }
+        }
+    }
+
+    private func refreshNotificationsLoop() async {
+        while !Task.isCancelled {
+            await loadNotificationsOnce()
+            try? await Task.sleep(for: .seconds(20))
+        }
+    }
+
+    private func loadNotificationsOnce() async {
+        guard let userId = auth.currentUserId,
+              let token = auth.currentAccessToken else { return }
+        await notifService.load(userId: userId, accessToken: token)
     }
 }
 
@@ -72,9 +96,14 @@ struct AdminContentView: View {
 struct AdminOverviewView: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var notifService: NotificationService
 
+    @Binding var selectedTab: AdminContentView.AdminTab
     @State private var showProfileSheet = false
-    @StateObject private var scheduleCountVM = AdminScheduleViewModel()
+    @State private var showAnalyticsSheet = false
+    @State private var showInventorySheet = false
+    @State private var showAddStaffSheet = false
+    @StateObject private var staffVM = StaffManagementViewModel()
 
     private let accentColor: Color = .teal
 
@@ -83,6 +112,14 @@ struct AdminOverviewView: View {
         if hour < 12 { return "Morning" }
         else if hour < 17 { return "Afternoon" }
         else { return "Evening" }
+    }
+
+    private func inrFormatted(_ value: Decimal) -> String {
+        let fmt = NumberFormatter()
+        fmt.numberStyle = .currency
+        fmt.currencySymbol = "₹"
+        fmt.maximumFractionDigits = 0
+        return fmt.string(from: value as NSDecimalNumber) ?? "₹0"
     }
 
     var body: some View {
@@ -127,7 +164,7 @@ struct AdminOverviewView: View {
                             DashboardStatPill(
                                 icon: "dollarsign.circle.fill",
                                 label: "Revenue",
-                                value: "$\(dataStore.totalRevenue)",
+                                value: inrFormatted(dataStore.totalRevenue),
                                 color: .green
                             )
                         }
@@ -135,10 +172,9 @@ struct AdminOverviewView: View {
                     }
                     .animateOnAppear(delay: 0.1)
 
-                    // MARK: Schedule Requests Badge
-                    AdminPendingTemplatesBadge(count: scheduleCountVM.pendingTemplateCount)
-                        .padding(.horizontal, 20)
-                        .animateOnAppear(delay: 0.15)
+                    // MARK: Analytics
+                    AdminAnalyticsWidget()
+                        .animateOnAppear(delay: 0.2)
 
                     // MARK: Quick Actions
                     VStack(alignment: .leading, spacing: 12) {
@@ -149,26 +185,30 @@ struct AdminOverviewView: View {
                             columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
                             spacing: 12
                         ) {
-                            AdminQuickActionCard(icon: "person.badge.plus", title: "Add Staff", color: .teal)
-                            AdminQuickActionCard(icon: "person.badge.plus", title: "New Patient", color: .blue)
-                            AdminQuickActionCard(icon: "chart.xyaxis.line", title: "View Reports", color: .purple)
-                            AdminQuickActionCard(icon: "shippingbox.fill", title: "Inventory", color: .orange)
+                            AdminQuickActionCard(icon: "person.badge.plus", title: "Add Staff", color: .teal) {
+                                showAddStaffSheet = true
+                            }
+                            AdminQuickActionCard(icon: "person.badge.plus", title: "Patient Statistic", color: .blue) {
+                                selectedTab = .patients
+                            }
+                            AdminQuickActionCard(icon: "chart.xyaxis.line", title: "View Reports", color: .purple) {
+                                showAnalyticsSheet = true
+                            }
+                            AdminQuickActionCard(icon: "shippingbox.fill", title: "Inventory", color: .orange) {
+                                showInventorySheet = true
+                            }
                         }
                         .padding(.horizontal, 20)
                     }
-                    .animateOnAppear(delay: 0.2)
+                    .animateOnAppear(delay: 0.3)
 
-                    // MARK: Analytics
-                    AdminAnalyticsWidget()
-                        .animateOnAppear(delay: 0.3)
+//                    // MARK: Inventory Alerts
+//                    AdminInventoryAlertsSection()
+//                        .animateOnAppear(delay: 0.4)
 
-                    // MARK: Inventory Alerts
-                    AdminInventoryAlertsSection()
-                        .animateOnAppear(delay: 0.4)
-
-                    // MARK: Recent Activity
-                    AdminRecentActivitySection()
-                        .animateOnAppear(delay: 0.5)
+//                    // MARK: Recent Activity
+//                    AdminRecentActivitySection()
+//                        .animateOnAppear(delay: 0.5)
 
                     Spacer(minLength: 40)
                 }
@@ -183,27 +223,45 @@ struct AdminOverviewView: View {
                 )
                 .ignoresSafeArea()
             }
-            .navigationTitle("Overview")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showProfileSheet = true
-                    } label: {
-                        ProfileAvatarView(
-                            initials: String(auth.currentUserName.prefix(2)).uppercased(),
-                            size: 32,
-                            color: .teal
-                        )
+                    HStack(spacing: 16) {
+                        NotificationBellButton(accentColor: .teal)
+                        
+                        Button {
+                            showProfileSheet = true
+                        } label: {
+                            ProfileAvatarView(
+                                initials: String(auth.currentUserName.prefix(2)).uppercased(),
+                                size: 32,
+                                color: .teal
+                            )
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .sheet(isPresented: $showProfileSheet) {
                 AdminProfileSheet()
             }
+            .sheet(isPresented: $showAnalyticsSheet) {
+                NavigationStack { AdminAnalyticsDashboardView() }
+            }
+            .sheet(isPresented: $showInventorySheet) {
+                NavigationStack { AdminInventoryView() }
+            }
+            .sheet(isPresented: $showAddStaffSheet) {
+                AddStaffSheet(vm: staffVM) {
+                    Task { await staffVM.reload() }
+                }
+            }
             .task {
-                await scheduleCountVM.loadPendingCount(token: auth.currentAccessToken ?? "")
+                await dataStore.refreshAdminAnalyticsData(accessToken: auth.currentAccessToken ?? "")
+                
+                staffVM.authService = auth
+                if let token = auth.currentAccessToken {
+                    await staffVM.load(accessToken: token)
+                }
             }
         }
     }
@@ -215,9 +273,10 @@ private struct AdminQuickActionCard: View {
     let icon: String
     let title: String
     let color: Color
+    let action: () -> Void
 
     var body: some View {
-        Button { } label: {
+        Button(action: action) {
             VStack(spacing: 10) {
                 Image(systemName: icon)
                     .font(.title2)
@@ -242,6 +301,14 @@ private struct AdminAnalyticsWidget: View {
 
     @State private var selectedRange: TimeRange = .sevenDays
     @State private var animateBars = false
+
+    private func inrFormatted(_ value: Decimal) -> String {
+        let fmt = NumberFormatter()
+        fmt.numberStyle = .currency
+        fmt.currencySymbol = "₹"
+        fmt.maximumFractionDigits = 0
+        return fmt.string(from: value as NSDecimalNumber) ?? "₹0"
+    }
 
     enum TimeRange: String, CaseIterable {
         case sevenDays = "7D"
@@ -360,7 +427,7 @@ private struct AdminAnalyticsWidget: View {
                         Text("Total Revenue")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text("$\(String(describing: dataStore.totalRevenue))")
+                        Text(inrFormatted(dataStore.totalRevenue))
                             .font(.headline.bold())
                     }
                     Spacer()
@@ -433,12 +500,15 @@ private struct AdminInventoryAlertsSection: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("Reorder") { }
-                            .font(.caption.bold())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Capsule().fill(Color.orange))
+                        Button("Reorder") {
+                            // Opens inventory management for this item
+                            // Full reorder flow is handled via Inventory tab
+                        }
+                        .font(.caption.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.orange))
                     }
                     .padding(14)
                     .glassCard()

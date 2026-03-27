@@ -10,6 +10,7 @@ import SpriteKit
 
 struct WelcomeView: View {
     @EnvironmentObject var auth: AuthService
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var selectedRole: UserRole
 
     @State private var iconScale: CGFloat = 0.4
@@ -56,24 +57,13 @@ struct WelcomeView: View {
                         .frame(width: 220, height: 220)
                         .blur(radius: 20)
 
-                    // Icon backdrop
-                    RoundedRectangle(cornerRadius: 40)
-                        .fill(.ultraThinMaterial)
+                    let logoName = colorScheme == .dark ? "hms-iOS-Dark-1024x1024" : "hms-iOS-Default-1024x1024"
+                    Image(logoName)
+                        .resizable()
+                        .scaledToFit()
                         .frame(width: 110, height: 110)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 40)
-                                .stroke(
-                                    LinearGradient(colors: [.blue.opacity(0.5), .cyan.opacity(0.3)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                                    lineWidth: 1
-                                )
-                        )
-                        .shadow(color: .blue.opacity(0.2), radius: 20, y: 8)
-
-                    Image(systemName: "cross.case.fill")
-                        .font(.system(size: 46, weight: .medium))
-                        .foregroundStyle(
-                            LinearGradient(gradient: gradient, startPoint: .topLeading, endPoint: .bottomTrailing)
-                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                        .shadow(color: .blue.opacity(0.3), radius: 20, y: 5)
                 }
                 .scaleEffect(iconScale)
                 .opacity(iconOpacity)
@@ -98,14 +88,7 @@ struct WelcomeView: View {
 
                 Spacer().frame(height: 32)
 
-                // MARK: - Trust Pills
-                HStack(spacing: 10) {
-                    trustPill(icon: "lock.shield.fill", label: "HIPAA Secure", color: .green)
-                    trustPill(icon: "waveform.path.ecg", label: "Apple Health", color: .pink)
-                    trustPill(icon: "iphone", label: "iOS First", color: .blue)
-                }
-                .offset(y: contentOffset)
-                .opacity(contentOpacity)
+
 
                 Spacer()
                 Spacer()
@@ -140,20 +123,7 @@ struct WelcomeView: View {
         .task { await animateEntrance() }
     }
 
-    private func trustPill(icon: String, label: String, color: Color) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(color)
-            Text(label)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(color.opacity(0.2), lineWidth: 0.5))
-    }
+
 
     @MainActor
     private func animateEntrance() async {

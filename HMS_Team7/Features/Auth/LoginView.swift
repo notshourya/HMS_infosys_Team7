@@ -65,31 +65,13 @@ struct LoginView: View {
                             .frame(width: 180, height: 180)
                             .blur(radius: 18)
 
-                        RoundedRectangle(cornerRadius: 30)
-                            .fill(.ultraThinMaterial)
+                        let logoName = colorScheme == .dark ? "hms-iOS-Dark-1024x1024" : "hms-iOS-Default-1024x1024"
+                        Image(logoName)
+                            .resizable()
+                            .scaledToFit()
                             .frame(width: 90, height: 90)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 30)
-                                    .stroke(
-                                        LinearGradient(
-                                            colors: [.blue.opacity(0.55), .cyan.opacity(0.3)],
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
-                                        ),
-                                        lineWidth: 1
-                                    )
-                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                             .shadow(color: .blue.opacity(0.22), radius: 18, y: 7)
-
-                        Image(systemName: "cross.case.fill")
-                            .font(.system(size: 36, weight: .medium))
-                            .foregroundStyle(
-                                LinearGradient(
-                                    gradient: gradient,
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
                     }
                     .opacity(hasAppeared ? 1 : 0)
                     .scaleEffect(hasAppeared ? 1 : 0.6)
@@ -170,17 +152,7 @@ struct LoginView: View {
 
                 Spacer().frame(height: 20)
 
-                // MARK: - Security Badge
-                HStack(spacing: 6) {
-                    Image(systemName: "lock.shield.fill")
-                        .foregroundStyle(.green.gradient)
-                        .font(.caption2)
-                    Text("256-bit encryption · HIPAA compliant")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-                .opacity(hasAppeared ? 1 : 0)
-                .animation(.easeOut(duration: 0.5).delay(0.3), value: hasAppeared)
+
 
                 Spacer()
 

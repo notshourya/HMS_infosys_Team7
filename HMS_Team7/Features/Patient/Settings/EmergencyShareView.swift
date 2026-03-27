@@ -92,6 +92,13 @@ struct EmergencyShareView: View {
             } message: {
                 Text("Emergency access has been granted. It will automatically expire after the selected duration.")
             }
+            .task {
+                guard let patientId = auth.currentUserId else { return }
+                await consentService.loadConsents(
+                    for: patientId,
+                    accessToken: auth.currentAccessToken
+                )
+            }
         }
     }
 
@@ -177,7 +184,8 @@ struct EmergencyShareView: View {
                     try? await consentService.revokeConsent(
                         consentId: grant.id,
                         patientId: grant.patientId,
-                        doctorId: grant.doctorId
+                        doctorId: grant.doctorId,
+                        accessToken: auth.currentAccessToken
                     )
                 }
             } label: {
@@ -387,7 +395,8 @@ struct EmergencyShareView: View {
             try await consentService.grantEmergencyAccess(
                 patientId: patientId,
                 doctorId: doctor.id,
-                durationHours: durationHours
+                durationHours: durationHours,
+                accessToken: auth.currentAccessToken
             )
             HapticService.success()
             showSuccess = true

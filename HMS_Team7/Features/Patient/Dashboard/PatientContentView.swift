@@ -44,7 +44,7 @@ struct PatientContentView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             Tab(PatientTab.dashboard.title, systemImage: PatientTab.dashboard.icon, value: .dashboard) {
-                PatientDashboardView()
+                PatientDashboardView(selectedTab: $selectedTab)
             }
 
             Tab(PatientTab.appointments.title, systemImage: PatientTab.appointments.icon, value: .appointments) {

@@ -202,6 +202,18 @@ struct ConsentGrant: Codable, Identifiable, Sendable {
     var grantedAt: Date
     var revokedAt: Date?
     var isActive: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case patientId = "patient_id"
+        case doctorId = "doctor_id"
+        case appointmentId = "appointment_id"
+        case level
+        case scope
+        case grantedAt = "granted_at"
+        case revokedAt = "revoked_at"
+        case isActive = "is_active"
+    }
 }
 
 // MARK: - Medical Record
@@ -809,6 +821,66 @@ enum LabResultAccessStatus: String, Codable, Sendable {
     case pending, approved, denied, cancelled
 }
 
+struct MedicalRecordAttachmentMetadata: Codable, Hashable, Sendable {
+    let fileName: String
+    let fileExtension: String
+    let storagePath: String
+    let encryptionKey: String
+    let fileSizeBytes: Int
+    let source: String
+    let uploadedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case fileName
+        case fileExtension
+        case storagePath
+        case encryptionKey
+        case fileSizeBytes
+        case source
+        case uploadedAt
+    }
+
+    init(
+        fileName: String,
+        fileExtension: String,
+        storagePath: String,
+        encryptionKey: String,
+        fileSizeBytes: Int,
+        source: String,
+        uploadedAt: String
+    ) {
+        self.fileName = fileName
+        self.fileExtension = fileExtension
+        self.storagePath = storagePath
+        self.encryptionKey = encryptionKey
+        self.fileSizeBytes = fileSizeBytes
+        self.source = source
+        self.uploadedAt = uploadedAt
+    }
+
+    nonisolated init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fileName = try c.decode(String.self, forKey: .fileName)
+        fileExtension = try c.decode(String.self, forKey: .fileExtension)
+        storagePath = try c.decode(String.self, forKey: .storagePath)
+        encryptionKey = try c.decode(String.self, forKey: .encryptionKey)
+        fileSizeBytes = try c.decode(Int.self, forKey: .fileSizeBytes)
+        source = try c.decode(String.self, forKey: .source)
+        uploadedAt = try c.decode(String.self, forKey: .uploadedAt)
+    }
+
+    nonisolated func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(fileName, forKey: .fileName)
+        try c.encode(fileExtension, forKey: .fileExtension)
+        try c.encode(storagePath, forKey: .storagePath)
+        try c.encode(encryptionKey, forKey: .encryptionKey)
+        try c.encode(fileSizeBytes, forKey: .fileSizeBytes)
+        try c.encode(source, forKey: .source)
+        try c.encode(uploadedAt, forKey: .uploadedAt)
+    }
+}
+
 // MARK: - Medical History Entry
 
 struct MedicalHistoryEntry: Codable, Identifiable, Sendable {
@@ -833,6 +905,68 @@ struct MedicalHistoryEntry: Codable, Identifiable, Sendable {
         case prescriptionId   = "prescription_id"
         case labResultId      = "lab_result_id"
         case createdAt        = "created_at"
+    }
+
+    init(
+        id: UUID,
+        patientId: UUID,
+        eventType: String,
+        title: String,
+        summary: String?,
+        eventDate: Date,
+        orderingDoctorId: UUID?,
+        prescriptionId: UUID?,
+        labResultId: UUID?,
+        createdAt: Date
+    ) {
+        self.id = id
+        self.patientId = patientId
+        self.eventType = eventType
+        self.title = title
+        self.summary = summary
+        self.eventDate = eventDate
+        self.orderingDoctorId = orderingDoctorId
+        self.prescriptionId = prescriptionId
+        self.labResultId = labResultId
+        self.createdAt = createdAt
+    }
+
+    nonisolated init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        patientId = try c.decode(UUID.self, forKey: .patientId)
+        eventType = try c.decode(String.self, forKey: .eventType)
+        title = try c.decode(String.self, forKey: .title)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        eventDate = try c.decode(Date.self, forKey: .eventDate)
+        orderingDoctorId = try c.decodeIfPresent(UUID.self, forKey: .orderingDoctorId)
+        prescriptionId = try c.decodeIfPresent(UUID.self, forKey: .prescriptionId)
+        labResultId = try c.decodeIfPresent(UUID.self, forKey: .labResultId)
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+    }
+
+    nonisolated func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(patientId, forKey: .patientId)
+        try c.encode(eventType, forKey: .eventType)
+        try c.encode(title, forKey: .title)
+        try c.encodeIfPresent(summary, forKey: .summary)
+        try c.encode(eventDate, forKey: .eventDate)
+        try c.encodeIfPresent(orderingDoctorId, forKey: .orderingDoctorId)
+        try c.encodeIfPresent(prescriptionId, forKey: .prescriptionId)
+        try c.encodeIfPresent(labResultId, forKey: .labResultId)
+        try c.encode(createdAt, forKey: .createdAt)
+    }
+
+    var attachmentMetadata: MedicalRecordAttachmentMetadata? {
+        guard let summary,
+              let data = summary.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(MedicalRecordAttachmentMetadata.self, from: data)
+    }
+
+    var isUploadedDocument: Bool {
+        attachmentMetadata != nil || eventType == "document_upload"
     }
 }
 

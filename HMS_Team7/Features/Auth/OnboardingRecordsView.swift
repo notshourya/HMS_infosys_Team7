@@ -12,6 +12,7 @@ import UniformTypeIdentifiers
 
 struct OnboardingRecordsView: View {
     @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var dataStore: HMSDataStore
     @Binding var authSheetState: AuthState
 
     @State private var hasAppeared = false
@@ -21,6 +22,7 @@ struct OnboardingRecordsView: View {
     @State private var showingPhotoPicker = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var isProcessing = false
+    @State private var uploadErrorMessage: String?
 
     struct UploadedRecord: Identifiable {
         let id = UUID()
@@ -28,7 +30,9 @@ struct OnboardingRecordsView: View {
         let type: RecordKind
         let size: String
         let date: Date
+        let fileExtension: String
         var data: Data?
+        var storedEntryId: UUID?
 
         enum RecordKind: String {
             case pdf = "PDF"
@@ -229,7 +233,7 @@ struct OnboardingRecordsView: View {
                 // MARK: - Buttons
                 VStack(spacing: 12) {
                     Button {
-                        saveAndContinue()
+                        Task { await saveAndContinue() }
                     } label: {
                         HStack {
                             Text("Continue")
@@ -242,6 +246,7 @@ struct OnboardingRecordsView: View {
                     .controlSize(.large)
                     .buttonStyle(.glassProminent)
                     .tint(Color.indigo.gradient)
+                    .disabled(isProcessing)
 
                     Button {
                         skipAndContinue()
@@ -281,6 +286,14 @@ struct OnboardingRecordsView: View {
         // Photos Picker onChange
         .onChange(of: selectedPhotoItems) { _, newItems in
             handlePhotosPickerSelection(newItems)
+        }
+        .alert("Upload Failed", isPresented: Binding(
+            get: { uploadErrorMessage != nil },
+            set: { if !$0 { uploadErrorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(uploadErrorMessage ?? "")
         }
     }
 
@@ -341,6 +354,7 @@ struct OnboardingRecordsView: View {
                                     type: isPDF ? .pdf : .image,
                                     size: fileSize,
                                     date: Date(),
+                                    fileExtension: url.pathExtension.lowercased(),
                                     data: fileData
                                 ))
                             }
@@ -374,6 +388,7 @@ struct OnboardingRecordsView: View {
                                 type: .image,
                                 size: fileSize,
                                 date: Date(),
+                                fileExtension: "jpg",
                                 data: data
                             ))
                         }
@@ -399,6 +414,7 @@ struct OnboardingRecordsView: View {
                 type: .scan,
                 size: fileSize,
                 date: Date(),
+                fileExtension: "jpg",
                 data: data
             ))
         }
@@ -413,11 +429,56 @@ struct OnboardingRecordsView: View {
 
     // MARK: - Navigation
 
-    private func saveAndContinue() {
-        auth.onboardingData.hasUploadedRecords = !uploadedFiles.isEmpty
-        HapticService.success()
-        withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
-            authSheetState = .onboardingWatch
+    private func saveAndContinue() async {
+        guard let patientId = auth.currentUserId,
+              let accessToken = auth.currentAccessToken else {
+            uploadErrorMessage = "Your session expired before the records could be uploaded."
+            return
+        }
+
+        isProcessing = true
+        defer { isProcessing = false }
+
+        do {
+            for index in uploadedFiles.indices {
+                guard uploadedFiles[index].storedEntryId == nil,
+                      let data = uploadedFiles[index].data else { continue }
+
+                let recordId = UUID()
+                let upload = try await MedicalRecordStorageService.shared.uploadDocument(
+                    data: data,
+                    fileExtension: uploadedFiles[index].fileExtension,
+                    uploaderId: patientId,
+                    recordId: recordId,
+                    accessToken: accessToken
+                )
+                let metadata = MedicalRecordAttachmentMetadata(
+                    fileName: uploadedFiles[index].name,
+                    fileExtension: uploadedFiles[index].fileExtension,
+                    storagePath: upload.path,
+                    encryptionKey: upload.keyBase64,
+                    fileSizeBytes: data.count,
+                    source: "onboarding",
+                    uploadedAt: ISO8601DateFormatter().string(from: uploadedFiles[index].date)
+                )
+                let entry = try await LabResultService.shared.createMedicalDocumentEntry(
+                    patientId: patientId,
+                    title: uploadedFiles[index].name,
+                    metadata: metadata,
+                    accessToken: accessToken
+                )
+                uploadedFiles[index].storedEntryId = entry.id
+            }
+
+            auth.onboardingData.hasUploadedRecords = !uploadedFiles.isEmpty
+            try? await dataStore.refreshMedicalHistory(accessToken: accessToken, patientId: patientId)
+            HapticService.success()
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
+                authSheetState = .onboardingWatch
+            }
+        } catch {
+            uploadErrorMessage = error.localizedDescription
+            HapticService.error()
         }
     }
 
@@ -471,4 +532,5 @@ struct CameraCaptureView: UIViewControllerRepresentable {
 #Preview {
     OnboardingRecordsView(authSheetState: .constant(.onboardingRecords))
         .environmentObject(AuthService())
+        .environmentObject(HMSDataStore())
 }

@@ -6,10 +6,12 @@
 //
 
 import SwiftUI
+import QuickLook
 
 struct DoctorAppointmentDetailView: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var consentService: ConsentService
 
     let appointment: HMSAppointment
 
@@ -28,6 +30,9 @@ struct DoctorAppointmentDetailView: View {
     @State private var consent: ConsentGrant? = nil
     @State private var isRequestingAccess = false
     @State private var accessRequested = false
+    @State private var sharedMedicalHistory: [MedicalHistoryEntry] = []
+    @State private var isLoadingMedicalHistory = false
+    @State private var medicalHistoryPreviewURL: URL?
 
     private let accentColor: Color = .teal
 
@@ -57,7 +62,8 @@ struct DoctorAppointmentDetailView: View {
         .sheet(isPresented: $showConsultationCompletion) {
             ConsultationCompletionView(appointment: appointment)
         }
-        .task { await loadConsent() }
+        .quickLookPreview($medicalHistoryPreviewURL)
+        .task { await loadAppointmentMedicalAccess() }
     }
 
     // MARK: - Patient Header
@@ -188,6 +194,8 @@ struct DoctorAppointmentDetailView: View {
                         }
                         .padding(16)
 
+                        medicalHistoryEntriesView
+
                     case .selected:
                         ForEach(Array(ConsentScope.allCases.enumerated()), id: \.element) { index, scope in
                             let granted = c.scope.contains(scope)
@@ -204,6 +212,10 @@ struct DoctorAppointmentDetailView: View {
                             .padding(.horizontal, 16).padding(.vertical, 12)
                         }
 
+                        if c.scope.contains(.medicalHistory) {
+                            medicalHistoryEntriesView
+                        }
+
                     case .none:
                         noAccessRow
                     }
@@ -215,6 +227,61 @@ struct DoctorAppointmentDetailView: View {
             .padding(.horizontal, 20)
         }
         .animateOnAppear(delay: 0.1)
+    }
+
+    @ViewBuilder
+    private var medicalHistoryEntriesView: some View {
+        if isLoadingMedicalHistory {
+            HStack(spacing: 10) {
+                ProgressView().scaleEffect(0.8)
+                Text("Loading shared medical records…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(16)
+        } else if sharedMedicalHistory.isEmpty {
+            HStack(spacing: 10) {
+                Image(systemName: "doc.text")
+                    .foregroundStyle(.secondary)
+                Text("No uploaded medical records were shared for this patient yet.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(16)
+        } else {
+            Divider().padding(.leading, 52)
+
+            VStack(spacing: 0) {
+                ForEach(Array(sharedMedicalHistory.enumerated()), id: \.element.id) { index, record in
+                    if index > 0 { Divider().padding(.leading, 52) }
+                    Button {
+                        Task { await openMedicalRecord(record) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "doc.viewfinder")
+                                .foregroundStyle(.orange)
+                                .frame(width: 28)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(record.attachmentMetadata?.fileName ?? record.title)
+                                    .font(.subheadline.bold())
+                                    .foregroundStyle(.primary)
+                                Text(record.eventDate.mediumDateString)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 
     private var noAccessRow: some View {
@@ -272,9 +339,72 @@ struct DoctorAppointmentDetailView: View {
 
     // MARK: - Actions
 
-    private func loadConsent() async {
-        guard let doctorId = auth.currentUserId else { return }
-        consent = dataStore.activeConsent(patientId: appointment.patientId, doctorId: doctorId)
+    private func loadAppointmentMedicalAccess() async {
+        guard let doctorId = auth.currentUserId,
+              let accessToken = auth.currentAccessToken else { return }
+
+        do {
+            let requests = try await consentService.loadMedicalHistoryRequestsForDoctor(
+                doctorId: doctorId,
+                patientId: appointment.patientId,
+                accessToken: accessToken
+            )
+            requests.forEach { dataStore.upsertAccessRequest($0) }
+            accessRequested = requests.contains { $0.status == .pending }
+        } catch {
+            accessRequested = dataStore.latestMedicalHistoryRequest(
+                patientId: appointment.patientId,
+                doctorId: doctorId
+            )?.status == .pending
+        }
+
+        do {
+            consent = try await consentService.fetchConsent(
+                patientId: appointment.patientId,
+                doctorId: doctorId,
+                appointmentId: appointment.id,
+                accessToken: accessToken
+            )
+            if let consent {
+                dataStore.upsertLocalConsentGrant(
+                    patientId: consent.patientId,
+                    doctorId: consent.doctorId,
+                    scopes: consent.scope,
+                    level: consent.level,
+                    appointmentId: consent.appointmentId
+                )
+            }
+        } catch {
+            consent = dataStore.activeConsent(
+                patientId: appointment.patientId,
+                doctorId: doctorId,
+                appointmentId: appointment.id
+            )
+        }
+
+        guard let consent, consent.isActive else {
+            sharedMedicalHistory = []
+            return
+        }
+
+        let canViewMedicalHistory = consent.level == .fullAccess || consent.scope.contains(.medicalHistory)
+        guard canViewMedicalHistory else {
+            sharedMedicalHistory = []
+            return
+        }
+
+        isLoadingMedicalHistory = true
+        defer { isLoadingMedicalHistory = false }
+
+        do {
+            let history = try await LabResultService.shared.fetchMedicalHistory(
+                patientId: appointment.patientId,
+                accessToken: accessToken
+            )
+            sharedMedicalHistory = history.filter(\.isUploadedDocument)
+        } catch {
+            sharedMedicalHistory = []
+        }
     }
 
     private func requestAccess() async {
@@ -284,27 +414,49 @@ struct DoctorAppointmentDetailView: View {
         isRequestingAccess = true
         defer { isRequestingAccess = false }
 
-        let url = baseURL.appendingPathComponent("rest/v1/in_app_notifications")
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "user_id": appointment.patientId.uuidString.lowercased(),
-            "type":    "record_access_requested",
-            "title":   "Records Access Request",
-            "body":    "Dr. \(auth.currentUserName) is requesting access to your medical records.",
-            "payload": ["appointment_id": appointment.id.uuidString.lowercased(),
-                        "doctor_id": doctorId.uuidString.lowercased()]
-        ] as [String: Any])
+        do {
+            let request = try await consentService.createMedicalHistoryRequest(
+                patientId: appointment.patientId,
+                doctorId: doctorId,
+                appointmentId: appointment.id,
+                scopes: [.medicalHistory],
+                reason: "Access requested from appointment details.",
+                accessToken: token
+            )
 
-        if let (_, resp) = try? await URLSession.shared.data(for: req),
-           let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
-            accessRequested = true
-            HapticService.success()
-        } else {
+            let url = baseURL.appendingPathComponent("rest/v1/in_app_notifications")
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: [
+                "user_id": appointment.patientId.uuidString.lowercased(),
+                "type": NotificationType.recordAccessRequested.rawValue,
+                "title": "Records Access Request",
+                "body": "Dr. \(auth.currentUserName) is requesting access to your medical records.",
+                "payload": [
+                    "request_id": request.id.uuidString.lowercased(),
+                    "appointment_id": appointment.id.uuidString.lowercased(),
+                    "doctor_id": doctorId.uuidString.lowercased(),
+                    "patient_id": appointment.patientId.uuidString.lowercased(),
+                    "scopes": ConsentScope.medicalHistory.rawValue,
+                    "reason": request.reason ?? ""
+                ]
+            ] as [String: Any])
+
+            if let (_, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                dataStore.upsertAccessRequest(request)
+                accessRequested = true
+                HapticService.success()
+            } else {
+                dataStore.upsertAccessRequest(request)
+                accessRequested = true
+                HapticService.success()
+            }
+        } catch {
             HapticService.error()
         }
     }
@@ -324,6 +476,26 @@ struct DoctorAppointmentDetailView: View {
             HapticService.success()
         } catch {
             HapticService.error()
+        }
+    }
+
+    @MainActor
+    private func openMedicalRecord(_ record: MedicalHistoryEntry) async {
+        guard let metadata = record.attachmentMetadata,
+              let accessToken = auth.currentAccessToken else { return }
+
+        do {
+            let data = try await MedicalRecordStorageService.shared.downloadDocument(
+                path: metadata.storagePath,
+                keyBase64: metadata.encryptionKey,
+                accessToken: accessToken
+            )
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(record.id.uuidString).\(metadata.fileExtension)")
+            try data.write(to: tmpURL, options: .atomic)
+            medicalHistoryPreviewURL = tmpURL
+        } catch {
+            medicalHistoryPreviewURL = nil
         }
     }
 }

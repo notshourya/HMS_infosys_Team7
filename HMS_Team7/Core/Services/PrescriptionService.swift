@@ -140,6 +140,12 @@ actor PrescriptionService {
         guard let saved = results.first else {
             throw PrescriptionServiceError.saveFailed("Could not re-fetch saved prescription")
         }
+
+        try? await savePrescriptionHistoryEntry(
+            prescription: saved,
+            accessToken: accessToken
+        )
+
         return saved
     }
 
@@ -227,5 +233,42 @@ actor PrescriptionService {
         var req = makeRequest(url: url, method: "PATCH", accessToken: accessToken)
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (_, _) = try await URLSession.shared.data(for: req)
+    }
+
+    private func savePrescriptionHistoryEntry(
+        prescription: HMSPrescription,
+        accessToken: String
+    ) async throws {
+        let medicationCount = prescription.medications.count
+        let labCount = prescription.labTests.count
+        var parts: [String] = []
+        if medicationCount > 0 {
+            parts.append("\(medicationCount) medication\(medicationCount == 1 ? "" : "s")")
+        }
+        if labCount > 0 {
+            parts.append("\(labCount) lab test\(labCount == 1 ? "" : "s")")
+        }
+        let summary = parts.isEmpty ? "Prescription issued" : parts.joined(separator: " • ")
+
+        var body: [String: Any] = [
+            "patient_id": prescription.patientId.uuidString,
+            "event_type": "prescription",
+            "title": prescription.diagnosis?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                ? prescription.diagnosis!
+                : "Prescription",
+            "summary": summary,
+            "event_date": iso8601(prescription.createdAt),
+            "prescription_id": prescription.id.uuidString
+        ]
+        body["ordering_doctor_id"] = prescription.doctorId.uuidString
+
+        let url = try restURL(table: "medical_history_entries", query: nil)
+        _ = try await post(url: url, body: body, accessToken: accessToken)
+    }
+
+    private func iso8601(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
     }
 }

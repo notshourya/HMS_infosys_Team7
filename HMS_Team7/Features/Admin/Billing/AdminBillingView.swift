@@ -80,8 +80,6 @@ struct AdminBillingView: View {
                     HStack(spacing: 0) {
                         statCell(label: "Revenue",      value: "₹\(formattedRevenue)", color: .green)
                         Divider().frame(height: 40)
-                        statCell(label: "Pending",      value: "\(vm.pendingCount)",     color: .orange)
-                        Divider().frame(height: 40)
                         statCell(label: "Transactions", value: "\(vm.transactionCount)", color: .blue)
 
               

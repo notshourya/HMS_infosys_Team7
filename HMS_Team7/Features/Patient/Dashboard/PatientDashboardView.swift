@@ -15,10 +15,11 @@ struct PatientDashboardView: View {
     @EnvironmentObject var notifService: NotificationService
     @EnvironmentObject var healthKitService: HealthKitService
 
+    @Binding var selectedTab: PatientContentView.PatientTab
+
     @State private var showProfileSheet = false
     @State private var selectedAppointment: HMSAppointment?
     @State private var followUpToBook: HMSAppointment?
-    @State private var expandedAdherence = false
     @State private var showBookAppointment = false
 
     private let accentColor: Color = .blue
@@ -52,19 +53,16 @@ struct PatientDashboardView: View {
         reminderService.adherenceRecords.filter { $0.status == .missed }.count
     }
 
-    /// Items that need the patient's attention right now
-    private var actionItems: [(icon: String, text: String, color: Color)] {
-        var items: [(String, String, Color)] = []
-        if !pendingFollowUps.isEmpty {
-            items.append(("arrow.uturn.backward.circle.fill", "\(pendingFollowUps.count) follow-up\(pendingFollowUps.count == 1 ? "" : "s") to book", .purple))
+
+    /// Contextual subtitle shown below the name in the greeting banner
+    private var greetingSubtitle: String {
+        if let next = nextAppointment {
+            let days = Calendar.current.dateComponents([.day], from: Date(), to: next.scheduledDate).day ?? 0
+            if days == 0 { return "You have an appointment today" }
+            if days == 1 { return "Appointment tomorrow" }
+            return "Next appointment in \(days) days"
         }
-        if pendingLabTests > 0 {
-            items.append(("testtube.2", "\(pendingLabTests) lab test\(pendingLabTests == 1 ? "" : "s") in progress", .orange))
-        }
-        if missedMeds > 0 {
-            items.append(("pills.fill", "\(missedMeds) missed medication\(missedMeds == 1 ? "" : "s")", .red))
-        }
-        return items
+        return "Everything looks good — you're all clear!"
     }
 
     // MARK: - Body
@@ -81,11 +79,6 @@ struct PatientDashboardView: View {
                     nextAppointmentCard
                         .animateOnAppear(delay: 0.08)
 
-                    // MARK: - Action Items
-                    if !actionItems.isEmpty {
-                        actionItemsBanner
-                            .animateOnAppear(delay: 0.14)
-                    }
 
                     // MARK: - Medication Adherence
                     if !dataStore.medicationReminders.isEmpty {
@@ -110,8 +103,6 @@ struct PatientDashboardView: View {
                 RadialGradient(colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)], center: .top, startRadius: 10, endRadius: 1000)
                     .ignoresSafeArea()
             }
-            .navigationTitle("Dashboard")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 14) {
@@ -164,12 +155,15 @@ struct PatientDashboardView: View {
                 .foregroundStyle(.secondary)
             Text(auth.currentUserName)
                 .font(.system(size: 32, weight: .bold, design: .rounded))
+            Text(greetingSubtitle)
+                .font(.subheadline)
+                .foregroundStyle(accentColor.opacity(0.8))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
         .padding(.top, 10)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Good \(greetingPeriod), \(auth.currentUserName)")
+        .accessibilityLabel("Good \(greetingPeriod), \(auth.currentUserName). \(greetingSubtitle)")
     }
 
     // MARK: - Next Appointment Card
@@ -213,7 +207,7 @@ struct PatientDashboardView: View {
 
                         Divider().opacity(0.4).padding(.horizontal, 16)
 
-                        HStack(spacing: 20) {
+                        HStack(spacing: 12) {
                             HStack(spacing: 6) {
                                 Image(systemName: "calendar").font(.caption).foregroundStyle(.secondary)
                                 Text(appt.scheduledDate.mediumDateString).font(.subheadline).foregroundStyle(.secondary)
@@ -223,6 +217,14 @@ struct PatientDashboardView: View {
                                 Text(appt.timeSlot).font(.subheadline).foregroundStyle(.secondary)
                             }
                             Spacer()
+                            // Countdown badge
+                            let daysAway = Calendar.current.dateComponents([.day], from: Date(), to: appt.scheduledDate).day ?? 0
+                            Text(daysAway == 0 ? "Today" : daysAway == 1 ? "Tomorrow" : "in \(daysAway)d")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .foregroundStyle(.white)
+                                .background(Capsule().fill(daysAway <= 1 ? Color.orange : Color.blue))
                             Image(systemName: "chevron.right")
                                 .font(.caption)
                                 .foregroundStyle(.tertiary)
@@ -263,102 +265,52 @@ struct PatientDashboardView: View {
         }
     }
 
-    // MARK: - Action Items Banner
-
-    private var actionItemsBanner: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Needs Attention", icon: "exclamationmark.circle.fill")
-                .padding(.horizontal, 20)
-
-            VStack(spacing: 0) {
-                ForEach(Array(actionItems.enumerated()), id: \.offset) { index, item in
-                    if index > 0 {
-                        Divider().padding(.horizontal, 16)
-                    }
-
-                    HStack(spacing: 12) {
-                        Image(systemName: item.icon)
-                            .font(.body)
-                            .foregroundStyle(item.color.gradient)
-                            .frame(width: 28)
-                        Text(item.text)
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                }
-            }
-            .glassCard()
-            .padding(.horizontal, 20)
-        }
-    }
 
     // MARK: - Expandable Adherence Widget
 
     private var adherenceWidget: some View {
         let adherence = reminderService.overallAdherencePercentage()
         let color: Color = adherence >= 80 ? .green : adherence >= 50 ? .orange : .red
+        let taken = reminderService.adherenceRecords.filter { $0.status == .taken }.count
+        let missed = reminderService.adherenceRecords.filter { $0.status == .missed }.count
 
-        return VStack(spacing: 0) {
-            Button {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                    expandedAdherence.toggle()
+        return VStack(spacing: 16) {
+            // Ring + title row
+            HStack(spacing: 16) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.gray.opacity(0.2), lineWidth: 6)
+                    Circle()
+                        .trim(from: 0, to: adherence / 100)
+                        .stroke(color.gradient, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Text("\(Int(adherence))%")
+                        .font(.caption.bold().monospacedDigit())
                 }
-            } label: {
-                HStack(spacing: 16) {
-                    ZStack {
-                        Circle()
-                            .stroke(Color.gray.opacity(0.2), lineWidth: 6)
-                        Circle()
-                            .trim(from: 0, to: adherence / 100)
-                            .stroke(color.gradient, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                        Text("\(Int(adherence))%")
-                            .font(.caption.bold().monospacedDigit())
-                    }
-                    .frame(width: 50, height: 50)
+                .frame(width: 50, height: 50)
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Medication Adherence")
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                        Text(adherence >= 80 ? "Great job staying on track!" : adherence >= 50 ? "Room for improvement" : "Needs attention")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer()
-
-                    Image(systemName: expandedAdherence ? "chevron.up" : "chevron.down")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .buttonStyle(.plain)
-
-            if expandedAdherence {
-                Divider()
-                    .padding(.vertical, 12)
-
-                VStack(spacing: 12) {
-                    let taken = reminderService.adherenceRecords.filter { $0.status == .taken }.count
-                    let missed = reminderService.adherenceRecords.filter { $0.status == .missed }.count
-
-                    HStack(spacing: 16) {
-                        adherenceStatPill(icon: "checkmark.circle.fill", label: "Taken", value: "\(taken)", color: .green)
-                        adherenceStatPill(icon: "xmark.circle.fill", label: "Missed", value: "\(missed)", color: .red)
-                        adherenceStatPill(icon: "circle", label: "Total", value: "\(max(taken + missed, 1))", color: .secondary)
-                    }
-
-                    Text(adherenceMessage(adherence))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Medication Adherence")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Text(adherence >= 80 ? "Great job staying on track!" : adherence >= 50 ? "Room for improvement" : "Needs attention")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                Spacer()
             }
+
+            // Stats always visible
+            HStack(spacing: 16) {
+                adherenceStatPill(icon: "checkmark.circle.fill", label: "Taken", value: "\(taken)", color: .green)
+                adherenceStatPill(icon: "xmark.circle.fill", label: "Missed", value: "\(missed)", color: .red)
+                adherenceStatPill(icon: "circle", label: "Total", value: "\(max(taken + missed, 1))", color: .secondary)
+            }
+
+            Text(adherenceMessage(adherence))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
         .padding(16)
         .glassCard()
@@ -571,13 +523,13 @@ struct PatientDashboardView: View {
                     showBookAppointment = true
                 }
                 quickAction(icon: "doc.text.fill", title: "Prescriptions", color: .teal) {
-                    // Navigation handled by tab
+                    selectedTab = .health
                 }
                 quickAction(icon: "testtube.2", title: "Lab Tests", color: .purple) {
-                    // Navigation handled by tab
+                    selectedTab = .health
                 }
-                quickAction(icon: "heart.text.clipboard", title: "Medical Records", color: .green) {
-                    // Navigation handled by tab
+                quickAction(icon: "heart.text.clipboard", title: "Medical Records", color: .pink) {
+                    selectedTab = .health
                 }
             }
             .padding(.horizontal, 20)
@@ -598,6 +550,7 @@ struct PatientDashboardView: View {
                 Text(title)
                     .font(.caption.bold())
                     .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 18)
@@ -1414,11 +1367,11 @@ struct AppointmentDetailSheet: View {
     }
 }
 
-#Preview {
-    PatientDashboardView()
-        .environmentObject(AuthService())
-        .environmentObject(HMSDataStore())
-        .environmentObject(ReminderService(database: MockDatabaseService()))
-        .environmentObject(NotificationService())
-        .environmentObject(HealthKitService())
-}
+//#Preview {
+//    PatientDashboardView()
+//        .environmentObject(AuthService())
+//        .environmentObject(HMSDataStore())
+//        .environmentObject(ReminderService(database: MockDatabaseService()))
+//        .environmentObject(NotificationService())
+//        .environmentObject(HealthKitService())
+//}

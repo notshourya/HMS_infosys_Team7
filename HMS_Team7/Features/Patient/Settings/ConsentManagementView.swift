@@ -227,8 +227,14 @@ struct ConsentManagementView: View {
                 Text("This doctor will immediately lose access to your encrypted data. This action is logged in the audit trail.")
             }
             .task {
-                await consentService.loadConsents(for: currentPatientId)
+                await consentService.loadConsents(
+                    for: currentPatientId,
+                    accessToken: auth.currentAccessToken
+                )
             }
+        }
+        .task {
+            await loadPendingRequests()
         }
     }
 
@@ -482,7 +488,8 @@ struct ConsentManagementView: View {
                 try await consentService.revokeConsent(
                     consentId: consent.id,
                     patientId: currentPatientId,
-                    doctorId: consent.doctorId
+                    doctorId: consent.doctorId,
+                    accessToken: auth.currentAccessToken
                 )
                 dataStore.revokeLocalConsent(consent.id)
                 HapticService.warning()
@@ -510,16 +517,25 @@ struct ConsentManagementView: View {
                     mergedScopes = ConsentScope.allCases.filter { Set(baseScopes + request.scopes).contains($0) }
                 }
 
-                if existing == nil {
-                    do {
-                        try await consentService.grantConsent(
-                            patientId: request.patientId,
-                            doctorId: request.doctorId,
-                            scopes: mergedScopes
-                        )
-                    } catch ConsentError.alreadyGranted {
-                        // Backend already has an active grant; continue local resolution.
-                    }
+                do {
+                    try await consentService.grantConsent(
+                        patientId: request.patientId,
+                        doctorId: request.doctorId,
+                        appointmentId: request.appointmentId,
+                        scopes: mergedScopes,
+                        accessToken: auth.currentAccessToken
+                    )
+                } catch ConsentError.alreadyGranted {
+                    // Backend already has an active grant; continue local resolution.
+                }
+
+                if let accessToken = auth.currentAccessToken {
+                    try await consentService.respondToMedicalHistoryRequest(
+                        requestId: request.id,
+                        approved: true,
+                        responseNote: "Approved by patient",
+                        accessToken: accessToken
+                    )
                 }
 
                 dataStore.resolveMedicalHistoryRequest(
@@ -527,6 +543,11 @@ struct ConsentManagementView: View {
                     approved: true,
                     responseNote: "Approved by patient"
                 )
+                await consentService.loadConsents(
+                    for: currentPatientId,
+                    accessToken: auth.currentAccessToken
+                )
+                await markRequestNotificationHandled(request.id)
                 showSuccessBanner("Access request approved")
             } catch {
                 HapticService.error()
@@ -538,13 +559,29 @@ struct ConsentManagementView: View {
     private func rejectDoctorRequest(_ request: MedicalHistoryAccessRequest) {
         guard !processingRequestIDs.contains(request.id) else { return }
         processingRequestIDs.insert(request.id)
-        dataStore.resolveMedicalHistoryRequest(
-            request.id,
-            approved: false,
-            responseNote: "Rejected by patient"
-        )
-        processingRequestIDs.remove(request.id)
-        showSuccessBanner("Request declined")
+        Task {
+            defer { processingRequestIDs.remove(request.id) }
+            do {
+                if let accessToken = auth.currentAccessToken {
+                    try await consentService.respondToMedicalHistoryRequest(
+                        requestId: request.id,
+                        approved: false,
+                        responseNote: "Rejected by patient",
+                        accessToken: accessToken
+                    )
+                }
+                dataStore.resolveMedicalHistoryRequest(
+                    request.id,
+                    approved: false,
+                    responseNote: "Rejected by patient"
+                )
+                await markRequestNotificationHandled(request.id)
+                showSuccessBanner("Request declined")
+            } catch {
+                HapticService.error()
+                errorMessage = error.localizedDescription
+            }
+        }
     }
 
     private func showSuccessBanner(_ message: String) {
@@ -558,6 +595,110 @@ struct ConsentManagementView: View {
             withAnimation(.spring(response: 0.4)) {
                 showSuccess = false
             }
+        }
+    }
+
+    @MainActor
+    private func loadPendingRequests() async {
+        guard let accessToken = auth.currentAccessToken else { return }
+
+        do {
+            let requests = try await consentService.loadMedicalHistoryRequests(
+                patientId: currentPatientId,
+                accessToken: accessToken
+            )
+            for request in requests {
+                dataStore.upsertAccessRequest(request)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func makeAccessRequest(from notification: InAppNotification) -> MedicalHistoryAccessRequest? {
+        guard let payload = notification.payload,
+              let patientId = UUID(uuidString: payload["patient_id"] ?? ""),
+              let doctorId = UUID(uuidString: payload["doctor_id"] ?? ""),
+              patientId == currentPatientId else { return nil }
+
+        let scopes = (payload["scopes"] ?? ConsentScope.medicalHistory.rawValue)
+            .split(separator: ",")
+            .compactMap { ConsentScope(rawValue: String($0)) }
+        let appointmentId = payload["appointment_id"].flatMap(UUID.init)
+
+        return MedicalHistoryAccessRequest(
+            id: notification.id,
+            patientId: patientId,
+            doctorId: doctorId,
+            appointmentId: appointmentId,
+            scopes: scopes.isEmpty ? [.medicalHistory] : scopes,
+            reason: payload["reason"].flatMap { $0.isEmpty ? nil : $0 },
+            status: .pending,
+            requestedAt: notification.createdAt,
+            respondedAt: nil,
+            responseNote: nil
+        )
+    }
+
+    private func markRequestNotificationHandled(_ requestId: UUID) async {
+        guard let accessToken = auth.currentAccessToken,
+              let baseURL = SupabaseConfig.url else { return }
+
+        var selectComponents = URLComponents(
+            url: baseURL
+                .appendingPathComponent("rest")
+                .appendingPathComponent("v1")
+                .appendingPathComponent("in_app_notifications"),
+            resolvingAgainstBaseURL: false
+        )
+        selectComponents?.queryItems = [
+            URLQueryItem(name: "select", value: "id,payload"),
+            URLQueryItem(name: "user_id", value: "eq.\(currentPatientId.uuidString.lowercased())"),
+            URLQueryItem(name: "type", value: "eq.\(NotificationType.recordAccessRequested.rawValue)"),
+            URLQueryItem(name: "is_read", value: "eq.false")
+        ]
+        guard let selectURL = selectComponents?.url else { return }
+
+        var selectRequest = URLRequest(url: selectURL)
+        selectRequest.httpMethod = "GET"
+        selectRequest.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        selectRequest.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        selectRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        guard let (data, _) = try? await URLSession.shared.data(for: selectRequest),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+
+        let matchingIDs = rows.compactMap { row -> String? in
+            guard let id = row["id"] as? String,
+                  let payload = row["payload"] as? [String: Any],
+                  let payloadRequestId = payload["request_id"] as? String,
+                  payloadRequestId.lowercased() == requestId.uuidString.lowercased() else {
+                return nil
+            }
+            return id
+        }
+
+        for notificationID in matchingIDs {
+            var patchComponents = URLComponents(
+                url: baseURL
+                    .appendingPathComponent("rest")
+                    .appendingPathComponent("v1")
+                    .appendingPathComponent("in_app_notifications"),
+                resolvingAgainstBaseURL: false
+            )
+            patchComponents?.queryItems = [
+                URLQueryItem(name: "id", value: "eq.\(notificationID)")
+            ]
+            guard let patchURL = patchComponents?.url else { continue }
+
+            var patchRequest = URLRequest(url: patchURL)
+            patchRequest.httpMethod = "PATCH"
+            patchRequest.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+            patchRequest.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+            patchRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            patchRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+            patchRequest.httpBody = try? JSONSerialization.data(withJSONObject: ["is_read": true])
+            _ = try? await URLSession.shared.data(for: patchRequest)
         }
     }
 }
@@ -774,7 +915,8 @@ struct GrantConsentSheet: View {
                 try await consentService.grantConsent(
                     patientId: patientId,
                     doctorId: doctor.id,
-                    scopes: Array(selectedScopes)
+                    scopes: Array(selectedScopes),
+                    accessToken: auth.currentAccessToken
                 )
                 dataStore.upsertLocalConsentGrant(
                     patientId: patientId,
@@ -1030,7 +1172,8 @@ struct EmergencyAccessSheet: View {
                 try await consentService.grantEmergencyAccess(
                     patientId: patientId,
                     doctorId: doctor.id,
-                    durationHours: durationHours
+                    durationHours: durationHours,
+                    accessToken: auth.currentAccessToken
                 )
                 dataStore.upsertLocalConsentGrant(
                     patientId: patientId,

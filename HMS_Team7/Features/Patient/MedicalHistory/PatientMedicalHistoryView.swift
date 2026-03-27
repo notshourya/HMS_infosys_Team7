@@ -6,15 +6,18 @@
 //
 
 import SwiftUI
+import QuickLook
 
 struct PatientMedicalHistoryView: View {
     @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
 
     @State private var showScanSheet = false
     @State private var selectedFilter: HistoryFilter = .all
     @State private var selectedPrescription: HMSPrescription?
     @State private var selectedLabTest: HMSLabTest?
     @State private var selectedAppointment: HMSAppointment?
+    @State private var previewURL: URL?
 
     private let accentColor: Color = .blue
     var embedded: Bool = false
@@ -48,6 +51,7 @@ struct PatientMedicalHistoryView: View {
             case prescription(HMSPrescription)
             case labTest(HMSLabTest)
             case appointment(HMSAppointment)
+            case medicalRecord(MedicalHistoryEntry)
         }
 
         var sortDate: Date { date }
@@ -77,6 +81,12 @@ struct PatientMedicalHistoryView: View {
             let terminalStatuses: [AppointmentStatus] = [.completed, .cancelled, .rescheduled, .declined]
             for appt in dataStore.appointments where terminalStatuses.contains(appt.status) {
                 items.append(TimelineItem(id: appt.id, date: appt.scheduledDate, kind: .appointment(appt)))
+            }
+        }
+
+        if activeFilter == .all || activeFilter == .scanned {
+            for record in dataStore.medicalHistory where record.isUploadedDocument {
+                items.append(TimelineItem(id: record.id, date: record.eventDate, kind: .medicalRecord(record)))
             }
         }
 
@@ -151,6 +161,8 @@ struct PatientMedicalHistoryView: View {
         .sheet(item: $selectedLabTest) { test in
             LabTestDetailSheet(test: test)
         }
+        .quickLookPreview($previewURL)
+        .task { await refreshMedicalHistory() }
     }
 
     // MARK: - Body Content
@@ -331,6 +343,10 @@ struct PatientMedicalHistoryView: View {
         case .appointment(let appt):
             appointmentTimelineCard(appt)
                 .onTapGesture { selectedAppointment = appt }
+
+        case .medicalRecord(let record):
+            medicalRecordTimelineCard(record)
+                .onTapGesture { Task { await openMedicalRecord(record) } }
         }
     }
 
@@ -480,15 +496,30 @@ struct PatientMedicalHistoryView: View {
     // MARK: - Scanned Section
 
     private var scannedSection: some View {
-        EmptyStateView(
-            icon: "doc.viewfinder",
-            title: "No Scanned Documents",
-            message: "Scan your old paper reports to digitize them.",
-            actionTitle: "Scan Document"
-        ) {
-            showScanSheet = true
+        let records = dataStore.medicalHistory.filter(\.isUploadedDocument)
+
+        return Group {
+            if records.isEmpty {
+                EmptyStateView(
+                    icon: "doc.viewfinder",
+                    title: "No Scanned Documents",
+                    message: "Scan your old paper reports to digitize them.",
+                    actionTitle: "Scan Document"
+                ) {
+                    showScanSheet = true
+                }
+                .padding(.top, 20)
+            } else {
+                VStack(spacing: 12) {
+                    ForEach(records) { record in
+                        medicalRecordTimelineCard(record)
+                            .padding(.horizontal, 20)
+                            .onTapGesture { Task { await openMedicalRecord(record) } }
+                    }
+                }
+                .padding(.top, 20)
+            }
         }
-        .padding(.top, 20)
     }
 
     // MARK: - Helper Functions
@@ -498,6 +529,69 @@ struct PatientMedicalHistoryView: View {
         case .prescription: .teal
         case .labTest: .purple
         case .appointment(let appt): appointmentColor(appt.status)
+        case .medicalRecord: .orange
+        }
+    }
+
+    private func medicalRecordTimelineCard(_ record: MedicalHistoryEntry) -> some View {
+        let metadata = record.attachmentMetadata
+
+        return HStack(spacing: 14) {
+            Image(systemName: "doc.viewfinder")
+                .font(.title3)
+                .foregroundStyle(.orange.gradient)
+                .frame(width: 36)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(metadata?.fileName ?? record.title)
+                    .font(.headline)
+                Text(record.eventDate.mediumDateString)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let metadata {
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(metadata.fileSizeBytes), countStyle: .file))
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            Spacer()
+
+            Image(systemName: "chevron.right")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .padding(14)
+        .glassCard()
+        .accessibilityAddTraits(.isButton)
+    }
+
+    @MainActor
+    private func refreshMedicalHistory() async {
+        guard let patientId = auth.currentUserId,
+              let accessToken = auth.currentAccessToken else { return }
+        try? await dataStore.refreshMedicalHistory(accessToken: accessToken, patientId: patientId)
+    }
+
+    @MainActor
+    private func openMedicalRecord(_ record: MedicalHistoryEntry) async {
+        guard let metadata = record.attachmentMetadata,
+              let accessToken = auth.currentAccessToken else { return }
+
+        do {
+            let data = try await MedicalRecordStorageService.shared.downloadDocument(
+                path: metadata.storagePath,
+                keyBase64: metadata.encryptionKey,
+                accessToken: accessToken
+            )
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(record.id.uuidString).\(metadata.fileExtension)")
+            try data.write(to: tmpURL, options: .atomic)
+            previewURL = tmpURL
+        } catch {
+            previewURL = nil
         }
     }
 
@@ -535,6 +629,8 @@ struct PatientMedicalHistoryView: View {
 // MARK: - Scan Document Sheet (Vision OCR Integration)
 
 struct ScanDocumentSheet: View {
+    @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var visionService: VisionService
     @Environment(\.dismiss) private var dismiss
 
@@ -544,6 +640,8 @@ struct ScanDocumentSheet: View {
     @State private var ocrResult: OCRResult?
     @State private var extractedData: ExtractedMedicalData?
     @State private var currentPhase: ScanPhase = .capture
+    @State private var isSaving = false
+    @State private var saveErrorMessage: String?
 
     private let accentColor: Color = .blue
 
@@ -587,6 +685,14 @@ struct ScanDocumentSheet: View {
                     Button("Cancel") { dismiss() }
                         .foregroundStyle(.red)
                 }
+            }
+            .alert("Save Failed", isPresented: Binding(
+                get: { saveErrorMessage != nil },
+                set: { if !$0 { saveErrorMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(saveErrorMessage ?? "")
             }
             .sheet(isPresented: $showImagePicker) {
                 ImagePickerView(image: $selectedImage, sourceType: .photoLibrary)
@@ -837,13 +943,15 @@ struct ScanDocumentSheet: View {
                 // Action buttons
                 VStack(spacing: 12) {
                     Button {
-                        withAnimation(.spring(response: 0.4)) {
-                            currentPhase = .saved
-                        }
+                        Task { await saveToMedicalHistory() }
                     } label: {
                         HStack {
-                            Image(systemName: "checkmark.seal.fill")
-                            Text("Save to Medical History")
+                            if isSaving {
+                                ProgressView().tint(.white)
+                            } else {
+                                Image(systemName: "checkmark.seal.fill")
+                            }
+                            Text(isSaving ? "Saving..." : "Save to Medical History")
                                 .font(.headline.weight(.semibold))
                         }
                         .frame(maxWidth: .infinity)
@@ -851,6 +959,7 @@ struct ScanDocumentSheet: View {
                     .controlSize(.large)
                     .buttonStyle(.glassProminent)
                     .tint(Color.green.gradient)
+                    .disabled(isSaving)
 
                     Button {
                         // Reset and try again
@@ -982,6 +1091,25 @@ struct ScanDocumentSheet: View {
         }
 
         Task {
+            if let geminiExtraction = try? await GeminiExtractionService.shared.extract(from: image) {
+                let extracted = ExtractedMedicalData(
+                    diagnosis: geminiExtraction.diagnosis,
+                    medications: geminiExtraction.medications,
+                    labValues: [],
+                    doctorName: geminiExtraction.doctorName,
+                    hospitalName: nil,
+                    dateOfDocument: nil,
+                    rawText: "",
+                    confidence: 0.9
+                )
+                withAnimation(.spring(response: 0.4)) {
+                    ocrResult = nil
+                    extractedData = extracted
+                    currentPhase = .review
+                }
+                return
+            }
+
             if let result = await visionService.performOCR(on: image) {
                 let extracted = visionService.extractMedicalData(from: result)
                 withAnimation(.spring(response: 0.4)) {
@@ -990,11 +1118,68 @@ struct ScanDocumentSheet: View {
                     currentPhase = .review
                 }
             } else {
-                // OCR failed — go back to capture
                 withAnimation(.spring(response: 0.3)) {
                     currentPhase = .capture
                 }
             }
+        }
+    }
+
+    @MainActor
+    private func saveToMedicalHistory() async {
+        guard !isSaving,
+              let image = selectedImage,
+              let imageData = image.jpegData(compressionQuality: 0.85),
+              let patientId = auth.currentUserId,
+              let accessToken = auth.currentAccessToken else {
+            saveErrorMessage = "Your session expired before the document could be saved."
+            return
+        }
+
+        isSaving = true
+        defer { isSaving = false }
+
+        do {
+            let recordId = UUID()
+            let upload = try await MedicalRecordStorageService.shared.uploadDocument(
+                data: imageData,
+                fileExtension: "jpg",
+                uploaderId: patientId,
+                recordId: recordId,
+                accessToken: accessToken
+            )
+            let fileName = "Medical_Record_\(Date().formatted(date: .numeric, time: .omitted)).jpg"
+            let metadata = MedicalRecordAttachmentMetadata(
+                fileName: fileName,
+                fileExtension: "jpg",
+                storagePath: upload.path,
+                encryptionKey: upload.keyBase64,
+                fileSizeBytes: imageData.count,
+                source: "scan",
+                uploadedAt: ISO8601DateFormatter().string(from: Date())
+            )
+            let entry = try await LabResultService.shared.createMedicalDocumentEntry(
+                patientId: patientId,
+                title: fileName,
+                metadata: metadata,
+                accessToken: accessToken
+            )
+
+            if let extractedData, !extractedData.isEmpty {
+                dataStore.mergeOCRExtraction(extractedData)
+            }
+            try? await dataStore.refreshMedicalHistory(accessToken: accessToken, patientId: patientId)
+            if !dataStore.medicalProfile.linkedMedicalRecordIds.contains(entry.id) {
+                dataStore.medicalProfile.linkedMedicalRecordIds.append(entry.id)
+            }
+
+            withAnimation(.spring(response: 0.4)) {
+                currentPhase = .saved
+            }
+            HapticService.success()
+        } catch {
+            saveErrorMessage = error.localizedDescription
+            HapticService.error()
         }
     }
 }
@@ -1035,5 +1220,6 @@ struct ImagePickerView: UIViewControllerRepresentable {
 
 #Preview {
     PatientMedicalHistoryView()
+        .environmentObject(AuthService())
         .environmentObject(HMSDataStore())
 }

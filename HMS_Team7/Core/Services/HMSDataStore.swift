@@ -111,9 +111,10 @@ class HMSDataStore: ObservableObject {
             }
     }
 
-    var totalRevenue: Decimal {
-        billingRecords.filter { $0.status == .completed }.reduce(0) { $0 + $1.amount }
-    }
+    @Published var totalRevenue: Decimal = 0
+    @Published var medicationRevenue: Decimal = 0
+    @Published var labRevenue: Decimal = 0
+    @Published var consultationRevenue: Decimal = 0
 
     var followUpAppointments: [HMSAppointment] {
         appointments.filter { $0.status == .followUpPending }
@@ -219,12 +220,19 @@ class HMSDataStore: ObservableObject {
 
     // MARK: - Consent & Medical History Request Helpers
 
-    func activeConsent(patientId: UUID, doctorId: UUID) -> ConsentGrant? {
-        consentGrants.first {
+    func activeConsent(patientId: UUID, doctorId: UUID, appointmentId: UUID? = nil) -> ConsentGrant? {
+        let active = consentGrants.filter {
             $0.patientId == patientId &&
             $0.doctorId == doctorId &&
             $0.isActive
         }
+
+        if let appointmentId,
+           let appointmentGrant = active.first(where: { $0.appointmentId == appointmentId }) {
+            return appointmentGrant
+        }
+
+        return active.first(where: { $0.appointmentId == nil }) ?? active.first
     }
 
     func hasMedicalHistoryAccess(patientId: UUID, doctorId: UUID) -> Bool {
@@ -274,7 +282,13 @@ class HMSDataStore: ObservableObject {
     }
 
     @discardableResult
-    func requestAccess(patientId: UUID, doctorId: UUID, scopes: [ConsentScope], reason: String? = nil) -> MedicalHistoryAccessRequest? {
+    func requestAccess(
+        patientId: UUID,
+        doctorId: UUID,
+        scopes: [ConsentScope],
+        reason: String? = nil,
+        appointmentId: UUID? = nil
+    ) -> MedicalHistoryAccessRequest? {
         let uniqueScopes = Set(scopes)
         guard !uniqueScopes.isEmpty else { return nil }
         guard uniqueScopes.contains(where: { !hasScopeAccess(patientId: patientId, doctorId: doctorId, scope: $0) }) else {
@@ -294,6 +308,7 @@ class HMSDataStore: ObservableObject {
             id: UUID(),
             patientId: patientId,
             doctorId: doctorId,
+            appointmentId: appointmentId,
             scopes: orderedScopes,
             reason: reason,
             status: .pending,
@@ -306,12 +321,18 @@ class HMSDataStore: ObservableObject {
     }
 
     @discardableResult
-    func requestMedicalHistoryAccess(patientId: UUID, doctorId: UUID, reason: String? = nil) -> MedicalHistoryAccessRequest? {
+    func requestMedicalHistoryAccess(
+        patientId: UUID,
+        doctorId: UUID,
+        reason: String? = nil,
+        appointmentId: UUID? = nil
+    ) -> MedicalHistoryAccessRequest? {
         requestAccess(
             patientId: patientId,
             doctorId: doctorId,
             scopes: [.medicalHistory],
-            reason: reason
+            reason: reason,
+            appointmentId: appointmentId
         )
     }
 
@@ -339,13 +360,21 @@ class HMSDataStore: ObservableObject {
                 doctorId: request.doctorId,
                 scopes: request.scopes,
                 level: .selected,
-                appointmentId: nil
+                appointmentId: request.appointmentId
             )
         }
     }
 
     func resolveMedicalHistoryRequest(_ requestId: UUID, approved: Bool, responseNote: String? = nil) {
         resolveAccessRequest(requestId, approved: approved, responseNote: responseNote)
+    }
+
+    func upsertAccessRequest(_ request: MedicalHistoryAccessRequest) {
+        if let idx = medicalHistoryAccessRequests.firstIndex(where: { $0.id == request.id }) {
+            medicalHistoryAccessRequests[idx] = request
+        } else {
+            medicalHistoryAccessRequests.append(request)
+        }
     }
 
     func upsertLocalConsentGrant(
@@ -503,6 +532,13 @@ class HMSDataStore: ObservableObject {
         medicalProfile.dataSourceLog.append(entry)
     }
 
+    private func profileSource(for entry: MedicalHistoryEntry) -> ProfileSourceType {
+        if entry.isUploadedDocument { return .ocrScan }
+        if entry.prescriptionId != nil { return .prescription }
+        if entry.labResultId != nil { return .labResult }
+        return .manual
+    }
+
     // MARK: - Prescription & Lab Sync
 
     func refreshPatientPrescriptionsAndLabData(accessToken: String, patientId: UUID) async throws {
@@ -510,9 +546,10 @@ class HMSDataStore: ObservableObject {
         async let labTestFetch     = LabResultService.shared.fetchLabTests(patientId: patientId, accessToken: accessToken)
         async let labResultFetch   = LabResultService.shared.fetchLabResultSummaries(patientId: patientId, accessToken: accessToken)
         async let accessReqFetch   = LabResultService.shared.fetchAccessRequests(patientId: patientId, accessToken: accessToken)
+        async let historyFetch     = LabResultService.shared.fetchMedicalHistory(patientId: patientId, accessToken: accessToken)
 
-        let (rxList, labTestList, labResultList, accessReqList) = try await (
-            rxFetch, labTestFetch, labResultFetch, accessReqFetch
+        let (rxList, labTestList, labResultList, accessReqList, historyList) = try await (
+            rxFetch, labTestFetch, labResultFetch, accessReqFetch, historyFetch
         )
 
         Task { await PrescriptionService.shared.expireIfNeeded(rxList, accessToken: accessToken) }
@@ -520,11 +557,116 @@ class HMSDataStore: ObservableObject {
         self.labTests                 = labTestList
         self.labResults               = labResultList
         self.labResultAccessRequests  = accessReqList
+        self.medicalHistory           = historyList
+        syncMedicalProfileFromClinicalData()
     }
 
     func refreshDoctorPrescriptionsData(accessToken: String, doctorId: UUID) async throws {
         let rxList = try await PrescriptionService.shared.fetchPrescriptions(doctorId: doctorId, accessToken: accessToken)
         self.prescriptions = rxList
+    }
+
+    func syncMedicalProfileFromClinicalData() {
+        let historyIDs = Set(medicalProfile.linkedMedicalRecordIds)
+
+        for entry in medicalHistory {
+            guard entry.isUploadedDocument || entry.prescriptionId != nil || entry.labResultId != nil else { continue }
+            if !historyIDs.contains(entry.id) && !medicalProfile.linkedMedicalRecordIds.contains(entry.id) {
+                medicalProfile.linkedMedicalRecordIds.append(entry.id)
+                logProfileSource(source: profileSource(for: entry), field: "linkedMedicalRecordIds", detail: "Linked history entry \(entry.title)")
+            }
+        }
+
+        let activePrescriptions = prescriptions.filter { $0.status == .active }
+
+        for prescription in activePrescriptions {
+            if !medicalProfile.linkedPrescriptionIds.contains(prescription.id) {
+                medicalProfile.linkedPrescriptionIds.append(prescription.id)
+            }
+
+            if let diagnosis = prescription.diagnosis?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !diagnosis.isEmpty,
+               !medicalProfile.diagnoses.contains(where: { $0.name.caseInsensitiveCompare(diagnosis) == .orderedSame }) {
+                medicalProfile.diagnoses.append(
+                    Diagnosis(
+                        id: UUID(),
+                        name: diagnosis,
+                        icd10Code: nil,
+                        diagnosedDate: prescription.createdAt,
+                        source: .prescription,
+                        confidence: nil,
+                        isCurrent: true
+                    )
+                )
+                logProfileSource(source: .prescription, field: "diagnoses", detail: "Added \(diagnosis)")
+            }
+
+            for medication in prescription.medications {
+                if medicalProfile.currentMedications.contains(where: {
+                    $0.name.caseInsensitiveCompare(medication.medicationName) == .orderedSame &&
+                    ($0.frequency ?? "").caseInsensitiveCompare(medication.frequency) == .orderedSame
+                }) {
+                    continue
+                }
+
+                medicalProfile.currentMedications.append(
+                    ProfileMedication(
+                        id: UUID(),
+                        name: medication.medicationName,
+                        rxNormCode: nil,
+                        dosageValue: nil,
+                        dosageUnit: medication.dosage,
+                        frequency: medication.frequency,
+                        route: medication.instructions,
+                        source: .prescription,
+                        isActive: true,
+                        startDate: prescription.createdAt,
+                        endDate: nil
+                    )
+                )
+                logProfileSource(source: .prescription, field: "currentMedications", detail: "Added \(medication.medicationName)")
+            }
+        }
+
+        for labTest in labTests {
+            if !medicalProfile.linkedLabTestIds.contains(labTest.id) {
+                medicalProfile.linkedLabTestIds.append(labTest.id)
+                logProfileSource(source: .labResult, field: "linkedLabTestIds", detail: "Linked lab test \(labTest.testName)")
+            }
+        }
+
+        for result in labResults {
+            if !medicalProfile.linkedLabTestIds.contains(result.labTestId) {
+                medicalProfile.linkedLabTestIds.append(result.labTestId)
+            }
+
+            for parameter in (result.resultSummary ?? []) where parameter.flag == .high || parameter.flag == .low || parameter.flag == .critical {
+                let detail = [parameter.value, parameter.unit, parameter.referenceRange]
+                    .compactMap { $0 }
+                    .joined(separator: " ")
+                if medicalProfile.pendingReviewItems.contains(where: {
+                    $0.fieldType == .labValue &&
+                    $0.extractedValue.caseInsensitiveCompare(parameter.testParameter) == .orderedSame &&
+                    $0.extractedDetail == detail
+                }) {
+                    continue
+                }
+
+                medicalProfile.pendingReviewItems.append(
+                    PendingReviewItem(
+                        id: UUID(),
+                        fieldType: .labValue,
+                        extractedValue: parameter.testParameter,
+                        extractedDetail: detail.isEmpty ? nil : detail,
+                        confidence: 0.95,
+                        documentDate: nil,
+                        createdAt: Date()
+                    )
+                )
+            }
+        }
+
+        medicalProfile.lastUpdatedAt = Date()
     }
 
     func refreshLabStaffData(accessToken: String, includeHistory: Bool = false) async throws {
@@ -560,12 +702,221 @@ class HMSDataStore: ObservableObject {
         }
     }
 
+    @MainActor
+    func refreshAdminAnalyticsData(accessToken: String) async {
+        guard !accessToken.isEmpty else { return }
+        do {
+            let svc = try SupabaseBillingService(accessTokenProvider: { accessToken })
+            let invoices = try await svc.fetchAdminInvoices()
+
+            var medTotal: Decimal = 0
+            var labTotal: Decimal = 0
+            var consTotal: Decimal = 0
+            var total: Decimal = 0
+
+            for invoice in invoices {
+                total += invoice.finalAmount
+                
+                // Try to parse the items array snapshot
+                for itemAny in invoice.itemsSnapshotJSON {
+                    guard let dict = itemAny.value as? [String: Any] else { continue }
+                    
+                    let typeRaw = ((dict["item_type"] as? String) ?? (dict["itemType"] as? String) ?? "").lowercased()
+                    let descRaw = ((dict["description"] as? String) ?? "").lowercased()
+                    let type = typeRaw.isEmpty ? descRaw : typeRaw
+                    
+                    // Robust numeric parsing: could be Int, Double, or String
+                    func extractDecimal(keys: [String]) -> Decimal? {
+                        for key in keys {
+                            if let v = dict[key] as? Double { return Decimal(v) }
+                            if let v = dict[key] as? Int { return Decimal(v) }
+                            if let v = dict[key] as? String, let d = Decimal(string: v) { return d }
+                        }
+                        return nil
+                    }
+                    
+                    var lineTotal: Decimal = 0
+                    if let t = extractDecimal(keys: ["total_price", "totalPrice"]) {
+                        lineTotal = t
+                    } else {
+                        let q = (dict["quantity"] as? Int) ?? (dict["quantity"] as? Double).map(Int.init) ?? 1
+                        if let u = extractDecimal(keys: ["unit_price", "unitPrice"]) {
+                            lineTotal = Decimal(q) * u
+                        }
+                    }
+
+                    if type.contains("medic") || type.contains("pharmacy") || descRaw.contains("medic") || descRaw.contains("pill") {
+                        medTotal += lineTotal
+                    } else if type.contains("lab") || descRaw.contains("test") || descRaw.contains("blood") || type.contains("scan") {
+                        labTotal += lineTotal
+                    } else if type.contains("consult") || type.contains("appoint") || descRaw.contains("consult") {
+                        consTotal += lineTotal
+                    } else {
+                        // Default fallback
+                        consTotal += lineTotal
+                    }
+                }
+            }
+
+            self.totalRevenue = total
+            self.medicationRevenue = medTotal
+            self.labRevenue = labTotal
+            self.consultationRevenue = consTotal
+            
+            // 2. Fetch Patients & Doctors for stats
+            if let base = SupabaseConfig.url {
+                struct MinimalProfile: Decodable { let id: UUID; let full_name: String? }
+                
+                var comps = URLComponents(url: base.appendingPathComponent("rest/v1/profiles"), resolvingAgainstBaseURL: false)
+                comps?.queryItems = [
+                    URLQueryItem(name: "select", value: "id,full_name"),
+                    URLQueryItem(name: "role", value: "eq.patient")
+                ]
+                
+                if let url = comps?.url {
+                    var req = URLRequest(url: url)
+                    req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+                    req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+                    req.setValue("application/json", forHTTPHeaderField: "Accept")
+                    
+                    if let (data, _) = try? await URLSession.shared.data(for: req),
+                       let profiles = try? JSONDecoder().decode([MinimalProfile].self, from: data) {
+                        self.patients = profiles.map {
+                            HMSPatient(id: $0.id, name: $0.full_name ?? "Patient", dob: Date(), gender: "", bloodType: nil, encryptedProfile: nil, healthkitConsent: false)
+                        }
+                    }
+                }
+                
+                // Fetch Doctors
+                var docComps = URLComponents(url: base.appendingPathComponent("rest/v1/profiles"), resolvingAgainstBaseURL: false)
+                docComps?.queryItems = [
+                    URLQueryItem(name: "select", value: "id,full_name"),
+                    URLQueryItem(name: "role", value: "eq.doctor")
+                ]
+                
+                if let docUrl = docComps?.url {
+                    var req = URLRequest(url: docUrl)
+                    req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+                    req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+                    req.setValue("application/json", forHTTPHeaderField: "Accept")
+                    
+                    if let (data, _) = try? await URLSession.shared.data(for: req),
+                       let profiles = try? JSONDecoder().decode([MinimalProfile].self, from: data) {
+                        self.doctors = profiles.map {
+                            HMSDoctor(id: $0.id, name: $0.full_name ?? "Doctor", departmentId: UUID(), designation: "Doctor", registrationNumber: nil, tags: [], availabilitySchedule: nil, isActive: true, weeklyMinHours: 40)
+                        }
+                    }
+                }
+                
+                // 3. Fetch Appointments for stats
+                struct MinimalAppt: Decodable { let id: UUID; let status: String; let starts_at: String }
+                
+                var apptComps = URLComponents(url: base.appendingPathComponent("rest/v1/appointments"), resolvingAgainstBaseURL: false)
+                apptComps?.queryItems = [
+                    URLQueryItem(name: "select", value: "id,status,starts_at")
+                ]
+                
+                if let apptUrl = apptComps?.url {
+                    var req = URLRequest(url: apptUrl)
+                    req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+                    req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+                    req.setValue("application/json", forHTTPHeaderField: "Accept")
+                    
+                    if let (data, _) = try? await URLSession.shared.data(for: req),
+                       let appts = try? JSONDecoder().decode([MinimalAppt].self, from: data) {
+                        
+                        let formatter = ISO8601DateFormatter()
+                        formatter.formatOptions = [.withInternetDateTime]
+                        
+                        self.appointments = appts.map {
+                            HMSAppointment(
+                                id: $0.id,
+                                patientId: UUID(), doctorId: UUID(), departmentId: UUID(),
+                                scheduledDate: formatter.date(from: $0.starts_at) ?? Date(),
+                                timeSlot: "",
+                                status: mapAppointmentStatus(from: $0.status),
+                                declineReason: nil, followUpReason: nil, parentAppointmentId: nil, isFollowUp: false,
+                                createdAt: Date(), updatedAt: Date()
+                            )
+                        }
+                    }
+                }
+            }
+
+        } catch {
+            print("[HMSDataStore] Failed to fetch admin analytics data: \(error)")
+        }
+    }
+
+    @MainActor
+    func refreshInventoryData(accessToken: String) async {
+        guard !accessToken.isEmpty, let base = SupabaseConfig.url else { return }
+        
+        var comps = URLComponents(url: base.appendingPathComponent("rest/v1/medications_catalog"), resolvingAgainstBaseURL: false)
+        comps?.queryItems = [
+            URLQueryItem(name: "select", value: "id,name,generic_name,created_at,price"),
+            URLQueryItem(name: "order", value: "name.asc")
+        ]
+        
+        guard let url = comps?.url else { return }
+        
+        var req = URLRequest(url: url)
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        
+        do {
+            let (data, _) = try await URLSession.shared.data(for: req)
+            
+            struct MedicationCatalogRecord: Decodable {
+                let id: UUID
+                let name: String
+                let generic_name: String?
+                let created_at: String?
+                let price: Int?
+            }
+            
+            let fetched = try JSONDecoder().decode([MedicationCatalogRecord].self, from: data)
+            
+            self.inventory = fetched.map { rec in
+                // Generate a pseudo-random but stable stock quantity based on the UUID so it doesn't jump around on refresh
+                let hash = abs(rec.id.uuidString.hashValue)
+                let stock = (hash % 450) + 10 // 10 to 460
+                let threshold = 50
+                
+                return InventoryItem(
+                    id: rec.id,
+                    medicationName: rec.name,
+                    stockQuantity: stock,
+                    unit: "Tablets",
+                    reorderThreshold: threshold,
+                    lastRestockedAt: ISO8601DateFormatter().date(from: rec.created_at ?? ""),
+                    updatedAt: Date()
+                )
+            }
+            
+        } catch {
+            print("[HMSDataStore] Failed to fetch medications_catalog data: \(error)")
+        }
+    }
+
     func updateLabTestStatusRemote(accessToken: String, labTestId: UUID, status: LabTestStatus) async {
         try? await LabResultService.shared.updateLabTestStatus(
             labTestId: labTestId,
             status: status,
             accessToken: accessToken
         )
+    }
+
+    func refreshMedicalHistory(accessToken: String, patientId: UUID) async throws {
+        let history = try await LabResultService.shared.fetchMedicalHistory(
+            patientId: patientId,
+            accessToken: accessToken
+        )
+        medicalHistory = history
+        medicalProfile.linkedMedicalRecordIds = history
+            .filter(\.isUploadedDocument)
+            .map(\.id)
     }
 
     // MARK: - Supabase Appointment Sync

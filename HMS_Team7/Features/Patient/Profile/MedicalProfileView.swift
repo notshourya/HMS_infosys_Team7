@@ -9,9 +9,11 @@
 //
 
 import SwiftUI
+import QuickLook
 
 struct MedicalProfileView: View {
     @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
     @EnvironmentObject var healthKitService: HealthKitService
     @Environment(\.dismiss) private var dismiss
 
@@ -26,8 +28,13 @@ struct MedicalProfileView: View {
     @State private var newMedDosage = ""
     @State private var newMedFrequency = ""
     @State private var newConditionName = ""
+    @State private var uploadedRecordPreviewURL: URL?
+    @State private var showScanSheet = false
 
     private var profile: PatientMedicalProfile { dataStore.medicalProfile }
+    private var uploadedMedicalRecords: [MedicalHistoryEntry] {
+        dataStore.medicalHistory.filter(\.isUploadedDocument)
+    }
 
     var body: some View {
         NavigationStack {
@@ -51,13 +58,20 @@ struct MedicalProfileView: View {
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationTitle("Medical Profile")
             .navigationBarTitleDisplayMode(.inline)
+            .quickLookPreview($uploadedRecordPreviewURL)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                         .font(.headline)
                 }
             }
-            .task { await refreshLiveHealth() }
+            .sheet(isPresented: $showScanSheet) {
+                ScanDocumentSheet()
+            }
+            .task {
+                await refreshLiveHealth()
+                await refreshMedicalRecords()
+            }
         }
     }
 
@@ -247,7 +261,10 @@ struct MedicalProfileView: View {
 
     private func refreshLiveHealth() async {
         liveVitals = await healthKitService.fetchExtendedVitals()
-        if liveVitals != nil { lastSynced = Date() }
+        if let liveVitals {
+            dataStore.updateVitalsFromHealthKit(liveVitals)
+            lastSynced = Date()
+        }
     }
 
     private func liveVitalCard(label: String, value: String, unit: String, icon: String, color: Color, status: Color) -> some View {
@@ -788,15 +805,63 @@ struct MedicalProfileView: View {
     @ViewBuilder
     private var linkedRecordsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Linked Records", icon: "link")
-                .padding(.horizontal, 20)
+            HStack {
+                SectionHeader(title: "Linked Records", icon: "link")
+                Spacer()
+                Button {
+                    showScanSheet = true
+                } label: {
+                    Label("Add Record", systemImage: "plus.circle.fill")
+                        .font(.caption.bold())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.blue)
+            }
+            .padding(.horizontal, 20)
 
             HStack(spacing: 12) {
                 recordCountCard(label: "Prescriptions", count: profile.linkedPrescriptionIds.count, icon: "doc.text.fill", color: .green)
                 recordCountCard(label: "Lab Tests", count: profile.linkedLabTestIds.count, icon: "testtube.2", color: .blue)
-                recordCountCard(label: "Records", count: profile.linkedMedicalRecordIds.count, icon: "folder.fill", color: .orange)
+                recordCountCard(label: "Records", count: uploadedMedicalRecords.count, icon: "folder.fill", color: .orange)
             }
             .padding(.horizontal, 20)
+
+            if uploadedMedicalRecords.isEmpty {
+                Text("No uploaded medical record files yet.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 20)
+            } else {
+                ForEach(uploadedMedicalRecords) { record in
+                    let metadata = record.attachmentMetadata
+                    Button {
+                        Task { await openMedicalRecord(record) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "doc.text.magnifyingglass")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .frame(width: 20)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(metadata?.fileName ?? record.title)
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.primary)
+                                Text(record.eventDate.mediumDateString)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(12)
+                        .glassCard()
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                }
+            }
         }
     }
 
@@ -931,6 +996,33 @@ struct MedicalProfileView: View {
         .glassCard()
         .padding(.horizontal, 20)
     }
+
+    @MainActor
+    private func refreshMedicalRecords() async {
+        guard let patientId = auth.currentUserId,
+              let accessToken = auth.currentAccessToken else { return }
+        try? await dataStore.refreshMedicalHistory(accessToken: accessToken, patientId: patientId)
+    }
+
+    @MainActor
+    private func openMedicalRecord(_ record: MedicalHistoryEntry) async {
+        guard let metadata = record.attachmentMetadata,
+              let accessToken = auth.currentAccessToken else { return }
+
+        do {
+            let data = try await MedicalRecordStorageService.shared.downloadDocument(
+                path: metadata.storagePath,
+                keyBase64: metadata.encryptionKey,
+                accessToken: accessToken
+            )
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(record.id.uuidString).\(metadata.fileExtension)")
+            try data.write(to: tmpURL, options: .atomic)
+            uploadedRecordPreviewURL = tmpURL
+        } catch {
+            uploadedRecordPreviewURL = nil
+        }
+    }
 }
 
 // MARK: - Flow Layout (for tag chips)
@@ -972,6 +1064,7 @@ struct FlowLayout: Layout {
 
 #Preview {
     MedicalProfileView()
+        .environmentObject(AuthService())
         .environmentObject(HMSDataStore())
         .environmentObject(HealthKitService())
 }

@@ -9,6 +9,8 @@ import SwiftUI
 
 struct AdminInventoryView: View {
     @EnvironmentObject var dataStore: HMSDataStore
+    @EnvironmentObject var auth: AuthService
+    @Environment(\.dismiss) var dismiss
 
     @State private var searchText = ""
     @State private var showLowStockOnly = false
@@ -83,6 +85,24 @@ struct AdminInventoryView: View {
             }
             .navigationTitle("Inventory")
             .searchable(text: $searchText, prompt: "Search medications")
+            .refreshable {
+                if let token = auth.currentAccessToken {
+                    await dataStore.refreshInventoryData(accessToken: token)
+                }
+            }
+            .task {
+                if let token = auth.currentAccessToken {
+                    await dataStore.refreshInventoryData(accessToken: token)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Close", role: .destructive) {
+                        dismiss()
+                    }
+                    .tint(.red)
+                }
+            }
         }
     }
 
@@ -152,4 +172,5 @@ struct AdminInventoryView: View {
 #Preview {
     AdminInventoryView()
         .environmentObject(HMSDataStore())
+        .environmentObject(AuthService())
 }

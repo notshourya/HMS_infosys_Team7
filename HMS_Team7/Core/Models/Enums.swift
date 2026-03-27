@@ -580,6 +580,7 @@ enum NotificationType: String, Codable {
     case labResultAccessRequest = "lab_result_access_request"
     case labResultAccessGranted = "lab_result_access_granted"
     case labResultAccessDenied  = "lab_result_access_denied"
+    case recordAccessRequested  = "record_access_requested"
     // Lab test booking notifications (for lab staff)
     case labTestBooked          = "lab_test_booked"
     case labTestCancelled       = "lab_test_cancelled"
@@ -602,6 +603,7 @@ enum NotificationType: String, Codable {
         case .labResultAccessRequest: "person.badge.key.fill"
         case .labResultAccessGranted: "checkmark.shield.fill"
         case .labResultAccessDenied:  "xmark.shield.fill"
+        case .recordAccessRequested:  "person.badge.key.fill"
         case .labTestBooked:          "testtube.2"
         case .labTestCancelled:       "xmark.circle.fill"
         case .labTestRescheduled:     "calendar.badge.clock"
@@ -624,6 +626,7 @@ enum NotificationType: String, Codable {
         case .labResultAccessRequest: .orange
         case .labResultAccessGranted: .green
         case .labResultAccessDenied:  .red
+        case .recordAccessRequested:  .orange
         case .labTestBooked:          .teal
         case .labTestCancelled:       .red
         case .labTestRescheduled:     .blue

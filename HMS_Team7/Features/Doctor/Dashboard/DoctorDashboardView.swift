@@ -478,6 +478,22 @@ struct DoctorDashboardView: View {
         doctorAppointments.filter { $0.status == .followUpPending }.count
     }
 
+    private var pendingFollowUps: [HMSAppointment] {
+        doctorAppointments
+            .filter { $0.status == .followUpPending }
+            .sorted { $0.scheduledDate < $1.scheduledDate }
+    }
+
+    private var greetingSubtitle: String {
+        let count = todayAppointments.count
+        if isNurseDashboard {
+            let free = freeBedCount
+            return free == 0 ? "All beds are currently occupied" : "\(free) bed\(free == 1 ? "" : "s") available right now"
+        }
+        if count == 0 { return "Your schedule is clear for today" }
+        return "You have \(count) patient\(count == 1 ? "" : "s") today"
+    }
+
     private var freeBedCount: Int {
         bedVM.beds.filter { ["available", "free"].contains($0.status.lowercased()) }.count
     }
@@ -495,19 +511,22 @@ struct DoctorDashboardView: View {
             ScrollView {
                 VStack(spacing: 24) {
                     // MARK: - Greeting
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text("Good \(greetingPeriod),")
                             .font(.title2)
                             .foregroundStyle(.secondary)
                         Text(isNurseDashboard ? "Nurse \(auth.currentUserName)" : "Dr. \(auth.currentUserName)")
                             .font(.system(size: 32, weight: .bold, design: .rounded))
+                        Text(greetingSubtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(accentColor.opacity(0.8))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
                     .padding(.top, 10)
                     .animateOnAppear(delay: 0)
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Good \(greetingPeriod), Dr. \(auth.currentUserName)")
+                    .accessibilityLabel("Good \(greetingPeriod), Dr. \(auth.currentUserName). \(greetingSubtitle)")
 
                     // MARK: - Stats Row
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -562,6 +581,50 @@ struct DoctorDashboardView: View {
                         .animateOnAppear(delay: 0.2)
                     }
 
+                    // MARK: - Pending Follow-Ups (Doctor only)
+                    if !isNurseDashboard && !pendingFollowUps.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            SectionHeader(title: "Pending Follow-Ups", icon: "arrow.uturn.backward.circle.fill")
+                                .padding(.horizontal, 20)
+
+                            VStack(spacing: 0) {
+                                ForEach(Array(pendingFollowUps.enumerated()), id: \.element.id) { index, appt in
+                                    let patient = dataStore.patient(for: appt.patientId)
+                                    if index > 0 { Divider().padding(.horizontal, 16) }
+                                    HStack(spacing: 14) {
+                                        ProfileAvatarView(
+                                            initials: patient?.initials ?? "?",
+                                            size: 40,
+                                            color: .orange
+                                        )
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(patient?.fullName ?? "Patient")
+                                                .font(.subheadline.bold())
+                                            if let reason = appt.followUpReason, !reason.isEmpty {
+                                                Text(reason)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        Spacer()
+                                        Text("Book Follow-Up")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 7)
+                                            .background(Capsule().fill(Color.orange.gradient))
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 12)
+                                }
+                            }
+                            .glassCard()
+                            .padding(.horizontal, 20)
+                        }
+                        .animateOnAppear(delay: 0.27)
+                    }
+
                     // MARK: - Quick Actions
                     VStack(alignment: .leading, spacing: 12) {
                         SectionHeader(title: "Quick Actions", icon: "bolt.fill")
@@ -586,7 +649,7 @@ struct DoctorDashboardView: View {
                                     selectedTab = .patients
                                 }
                                 quickAction(icon: "testtube.2", title: "Order Lab Test", color: .purple) {
-                                    selectedTab = .schedule
+                                    selectedTab = .patients
                                 }
                                 quickAction(icon: "calendar.badge.clock", title: "My Schedule", color: .pink) {
                                     selectedTab = .schedule

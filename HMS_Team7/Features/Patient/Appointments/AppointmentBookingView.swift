@@ -20,6 +20,7 @@ import StripePaymentSheet
 struct AppointmentBookingView: View {
     @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var consentService: ConsentService
     @EnvironmentObject var calendarService: CalendarService
     @Environment(\.dismiss) private var dismiss
 
@@ -1342,6 +1343,7 @@ struct AppointmentBookingView: View {
 
             // Refresh appointments list
             try? await dataStore.refreshPatientBookingData(accessToken: accessToken, patientId: patientId)
+            await grantMedicalHistoryConsentIfNeeded(patientId: patientId)
 
             isSubmitting = false
             HapticService.success()
@@ -1386,6 +1388,51 @@ struct AppointmentBookingView: View {
                 return msg.isEmpty ? "Booking failed. Please try again." : msg
             }
         }
+    }
+
+    @MainActor
+    private func grantMedicalHistoryConsentIfNeeded(patientId: UUID) async {
+        guard shareHistory != .none,
+              let doctorId = (selectedDoctor ?? followUpDoctor)?.id else { return }
+
+        let appointmentId = resolveBookedAppointmentId(for: doctorId)
+        let level: ConsentLevel = shareHistory == .all ? .fullAccess : .selected
+        let scopes: [ConsentScope] = shareHistory == .all ? ConsentScope.allCases : [.medicalHistory]
+
+        do {
+            try await consentService.grantConsent(
+                patientId: patientId,
+                doctorId: doctorId,
+                appointmentId: appointmentId,
+                scopes: scopes,
+                accessToken: auth.currentAccessToken
+            )
+        } catch {
+            // Local state is the source of truth for in-app visibility even if the
+            // consent service already has an older grant cached.
+        }
+
+        dataStore.upsertLocalConsentGrant(
+            patientId: patientId,
+            doctorId: doctorId,
+            scopes: scopes,
+            level: level,
+            appointmentId: appointmentId
+        )
+    }
+
+    private func resolveBookedAppointmentId(for doctorId: UUID) -> UUID? {
+        guard let selectedSlot else { return nil }
+
+        return dataStore.appointments
+            .filter { appointment in
+                appointment.patientId == auth.currentUserId &&
+                appointment.doctorId == doctorId &&
+                Calendar.current.isDate(appointment.scheduledDate, inSameDayAs: selectedSlot.slotDate) &&
+                appointment.timeSlot == patientFormatTime(selectedSlot.startTime)
+            }
+            .sorted { $0.createdAt > $1.createdAt }
+            .first?.id
     }
 
     // MARK: - Live Sync

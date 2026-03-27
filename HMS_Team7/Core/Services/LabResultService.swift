@@ -339,6 +339,31 @@ actor LabResultService {
         return try await get(url: url, accessToken: accessToken)
     }
 
+    func createMedicalDocumentEntry(
+        patientId: UUID,
+        title: String,
+        metadata: MedicalRecordAttachmentMetadata,
+        accessToken: String
+    ) async throws -> MedicalHistoryEntry {
+        let summaryData = try JSONEncoder().encode(metadata)
+        guard let summary = String(data: summaryData, encoding: .utf8) else {
+            throw LabResultServiceError.saveFailed("Could not encode document metadata")
+        }
+
+        let body: [String: Any] = [
+            "patient_id": patientId.uuidString,
+            "event_type": "document_upload",
+            "title": title,
+            "summary": summary,
+            "event_date": iso8601(Date())
+        ]
+
+        let url = try restURL(table: "medical_history_entries", query: "select=\(medicalHistorySelect)")
+        let rows = try await post(url: url, body: body, accessToken: accessToken)
+        guard let row = rows.first else { throw LabResultServiceError.saveFailed("No row returned") }
+        return try decode(MedicalHistoryEntry.self, from: row)
+    }
+
     private func saveMedicalHistoryEntry(
         patientId: UUID,
         title: String,

@@ -12,11 +12,41 @@ import SwiftUI
 struct AdminAnalyticsDashboardView: View {
     @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var pdfExportService: PDFExportService
+    @Environment(\.dismiss) var dismiss
 
     @State private var selectedTimeRange: AnalyticsTimeRange = .week
     @State private var showExportSheet = false
 
     private let accentColor: Color = .teal
+
+    // MARK: - Live Revenue Computation
+
+    private var medicationRevenue: Decimal {
+        dataStore.billingRecords
+            .filter { $0.status == .completed && $0.orderType == .medication }
+            .reduce(0) { $0 + $1.amount }
+    }
+
+    private var labRevenue: Decimal {
+        dataStore.billingRecords
+            .filter { $0.status == .completed && $0.orderType == .labTest }
+            .reduce(0) { $0 + $1.amount }
+    }
+
+    private var totalRevenue: Decimal { dataStore.totalRevenue }
+
+    private func percentage(of part: Decimal, in total: Decimal) -> Double {
+        guard total > 0 else { return 0 }
+        return Double(truncating: (part / total * 100) as NSDecimalNumber)
+    }
+
+    private func inrFormatted(_ value: Decimal) -> String {
+        let fmt = NumberFormatter()
+        fmt.numberStyle = .currency
+        fmt.currencySymbol = "₹"
+        fmt.maximumFractionDigits = 0
+        return fmt.string(from: value as NSDecimalNumber) ?? "₹0"
+    }
 
     enum AnalyticsTimeRange: String, CaseIterable {
         case week = "7D"
@@ -35,13 +65,9 @@ struct AdminAnalyticsDashboardView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 24) {
-                timeRangePicker
                 kpiCards
                 revenueSection
                 appointmentAnalytics
-                departmentPerformance
-                staffUtilization
-                patientFlowSection
                 Spacer(minLength: 40)
             }
             .padding(.top, 10)
@@ -55,35 +81,49 @@ struct AdminAnalyticsDashboardView: View {
             )
             .ignoresSafeArea()
         }
+        .navigationTitle("Reports")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Close", role: .destructive) {
+                    dismiss()
+                }
+                .tint(.red)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                timeRangePicker
+            }
+        }
     }
 
     // MARK: - Time Range Picker
 
     private var timeRangePicker: some View {
-        HStack(spacing: 8) {
+        Menu {
             ForEach(AnalyticsTimeRange.allCases, id: \.self) { range in
                 Button {
-                    withAnimation(.spring(response: 0.3)) { selectedTimeRange = range }
+                    selectedTimeRange = range
                 } label: {
-                    Text(range.rawValue)
-                        .font(.subheadline.bold())
-                        .foregroundStyle(selectedTimeRange == range ? .white : .secondary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background {
-                            if selectedTimeRange == range {
-                                Capsule().glassEffect(.clear.tint(accentColor), in: .capsule)
-                            } else {
-                                Capsule().glassEffect(in: .capsule)
-                            }
+                    HStack {
+                        Text(range.rawValue)
+                        if selectedTimeRange == range {
+                            Image(systemName: "checkmark")
                         }
+                    }
                 }
-                .buttonStyle(.plain)
             }
-            Spacer()
+        } label: {
+            HStack(spacing: 6) {
+                Text(selectedTimeRange.rawValue)
+                    .font(.caption.bold())
+                Image(systemName: "chevron.down")
+                    .font(.caption2)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.primary.opacity(0.08), in: Capsule())
+            .foregroundStyle(.primary)
         }
-        .padding(.horizontal, 20)
-        .animateOnAppear(delay: 0)
     }
 
     // MARK: - KPI Cards
@@ -109,8 +149,8 @@ struct AdminAnalyticsDashboardView: View {
             kpiCard(
                 icon: "dollarsign.circle.fill",
                 title: "Revenue",
-                value: "$\(dataStore.totalRevenue)",
-                trend: "+15%",
+                value: inrFormatted(totalRevenue),
+                trend: "Live",
                 trendUp: true,
                 color: .green
             )
@@ -165,10 +205,29 @@ struct AdminAnalyticsDashboardView: View {
                 .padding(.horizontal, 20)
 
             VStack(spacing: 12) {
-                revenueRow(label: "Consultations", amount: "$12,450", percentage: 45, color: .blue)
-                revenueRow(label: "Lab Tests", amount: "$6,200", percentage: 22, color: .teal)
-                revenueRow(label: "Pharmacy", amount: "$5,800", percentage: 21, color: .green)
-                revenueRow(label: "Procedures", amount: "$3,350", percentage: 12, color: .purple)
+                revenueRow(
+                    label: "Medications",
+                    amount: inrFormatted(medicationRevenue),
+                    percentage: Int(percentage(of: medicationRevenue, in: totalRevenue)),
+                    color: .green
+                )
+                revenueRow(
+                    label: "Lab Tests",
+                    amount: inrFormatted(labRevenue),
+                    percentage: Int(percentage(of: labRevenue, in: totalRevenue)),
+                    color: .teal
+                )
+                // Appointment fees are tracked separately (not in billing table)
+                // Show total row
+                Divider().padding(.vertical, 4)
+                HStack {
+                    Text("Total Revenue")
+                        .font(.subheadline.bold())
+                    Spacer()
+                    Text(inrFormatted(totalRevenue))
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.primary)
+                }
             }
             .padding(16)
             .glassCard()
@@ -278,173 +337,7 @@ struct AdminAnalyticsDashboardView: View {
         }
     }
 
-    // MARK: - Department Performance
 
-    private var departmentPerformance: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Department Performance", icon: "building.2.fill")
-                .padding(.horizontal, 20)
-
-            ForEach(Array(dataStore.departments.enumerated()), id: \.element.id) { index, dept in
-                departmentRow(dept, index: index)
-            }
-        }
-        .animateOnAppear(delay: 0.2)
-    }
-
-    @ViewBuilder
-    private func departmentRow(_ dept: Department, index: Int) -> some View {
-        let deptDoctors = dataStore.doctors.filter { $0.departmentId == dept.id }
-        let deptAppts = dataStore.appointments.filter { appt in
-            deptDoctors.contains { $0.id == appt.doctorId }
-        }
-        let completed = deptAppts.filter { $0.status == .completed }.count
-        let total = max(deptAppts.count, 1)
-        let rate = Double(completed) / Double(total) * 100
-
-        HStack(spacing: 14) {
-            Image(systemName: "building.2.fill")
-                .font(.body)
-                .foregroundStyle(.purple.gradient)
-                .frame(width: 32)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(dept.name)
-                        .font(.headline)
-                    Spacer()
-                    Text("\(Int(rate))% completion")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                HStack(spacing: 16) {
-                    Label("\(deptDoctors.count)", systemImage: "stethoscope")
-                    Label("\(deptAppts.count)", systemImage: "calendar")
-                    Label("\(completed)", systemImage: "checkmark.circle")
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(Color.gray.opacity(0.15))
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(Color.purple.gradient)
-                            .frame(width: geo.size.width * rate / 100)
-                    }
-                }
-                .frame(height: 4)
-            }
-        }
-        .padding(14)
-        .glassCard()
-        .padding(.horizontal, 20)
-    }
-
-    // MARK: - Staff Utilization
-
-    private var staffUtilization: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Staff Utilization", icon: "person.3.fill")
-                .padding(.horizontal, 20)
-
-            VStack(spacing: 12) {
-                ForEach(dataStore.doctors.prefix(5)) { doctor in
-                    staffRow(doctor)
-                }
-            }
-            .padding(16)
-            .glassCard()
-            .padding(.horizontal, 20)
-        }
-        .animateOnAppear(delay: 0.25)
-    }
-
-    @ViewBuilder
-    private func staffRow(_ doctor: HMSDoctor) -> some View {
-        let appts = dataStore.appointmentsForDoctor(doctor.id)
-        let completed = appts.filter { $0.status == .completed }.count
-        let utilization = min(Double(appts.count) / 8.0 * 100, 100)  // 8 appts/day = 100%
-
-        HStack(spacing: 12) {
-            Circle()
-                .fill(utilizationColor(utilization).gradient)
-                .frame(width: 32, height: 32)
-                .overlay {
-                    Text(String(doctor.fullName.prefix(1)))
-                        .font(.caption.bold())
-                        .foregroundStyle(.white)
-                }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(doctor.fullName)
-                    .font(.subheadline.bold())
-                Text(doctor.specialization)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            VStack(alignment: .trailing, spacing: 2) {
-                Text("\(appts.count) appts")
-                    .font(.caption.monospacedDigit())
-                Text("\(completed) done")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-
-            ZStack {
-                Circle()
-                    .stroke(Color.gray.opacity(0.2), lineWidth: 3)
-                Circle()
-                    .trim(from: 0, to: utilization / 100)
-                    .stroke(utilizationColor(utilization).gradient, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Text("\(Int(utilization))%")
-                    .font(.system(size: 8).bold().monospacedDigit())
-            }
-            .frame(width: 36, height: 36)
-        }
-    }
-
-    // MARK: - Patient Flow
-
-    private var patientFlowSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Patient Flow", icon: "arrow.triangle.branch")
-                .padding(.horizontal, 20)
-
-            HStack(spacing: 12) {
-                flowCard(icon: "person.badge.plus", label: "New Patients", value: "\(max(1, dataStore.patients.count / 3))", color: .blue, subtitle: "This period")
-                flowCard(icon: "arrow.uturn.left.circle", label: "Returning", value: "\(max(1, dataStore.patients.count * 2 / 3))", color: .teal, subtitle: "Follow-ups")
-                flowCard(icon: "chart.line.uptrend.xyaxis", label: "Growth", value: "+9%", color: .green, subtitle: "vs. prior")
-            }
-            .padding(.horizontal, 20)
-        }
-        .animateOnAppear(delay: 0.3)
-    }
-
-    @ViewBuilder
-    private func flowCard(icon: String, label: String, value: String, color: Color, subtitle: String) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.title3)
-                .foregroundStyle(color.gradient)
-            Text(value)
-                .font(.headline.bold().monospacedDigit())
-            Text(label)
-                .font(.caption2.bold())
-            Text(subtitle)
-                .font(.system(size: 8))
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 14)
-        .glassCard()
-    }
 
     // MARK: - Helpers
 

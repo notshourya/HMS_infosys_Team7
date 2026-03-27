@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import QuickLook
 
 struct PatientPrescriptionsView: View {
     @EnvironmentObject var dataStore: HMSDataStore
@@ -237,6 +238,7 @@ struct PatientPrescriptionDetailSheet: View {
     @State private var isTimelineExpanded = false
 
     @State private var scannedImage: UIImage? = nil
+    @State private var scanPreviewURL: URL? = nil
     @State private var isLoadingScan = false
     @State private var scanError: String? = nil
 
@@ -389,6 +391,7 @@ struct PatientPrescriptionDetailSheet: View {
                 loadPrescriptionItems()
                 await generateAISummary()
             }
+            .quickLookPreview($scanPreviewURL)
         }
     }
 
@@ -909,13 +912,30 @@ struct PatientPrescriptionDetailSheet: View {
         scanError = nil
         Task {
             do {
-                let image = try await PrescriptionScanService.shared.downloadScan(
+                let data = try await PrescriptionScanService.shared.downloadDocument(
                     path: path, keyBase64: key, accessToken: token
                 )
                 await MainActor.run {
-                    scannedImage = image
+                    let encryptedFilename = (path as NSString).lastPathComponent
+                    let originalFilename = (encryptedFilename as NSString).deletingPathExtension
+                    let originalExtension = (originalFilename as NSString).pathExtension.lowercased()
+
+                    if originalExtension == "pdf" {
+                        let previewURL = FileManager.default.temporaryDirectory
+                            .appendingPathComponent("patient_rx_\(prescription.id).pdf")
+                        do {
+                            try data.write(to: previewURL, options: .atomic)
+                            scanPreviewURL = previewURL
+                        } catch {
+                            scanError = "The uploaded prescription could not be opened."
+                        }
+                    } else if let image = UIImage(data: data) {
+                        scannedImage = image
+                        showScanViewer = true
+                    } else {
+                        scanError = "The uploaded prescription could not be opened."
+                    }
                     isLoadingScan = false
-                    showScanViewer = true
                 }
             } catch {
                 await MainActor.run {

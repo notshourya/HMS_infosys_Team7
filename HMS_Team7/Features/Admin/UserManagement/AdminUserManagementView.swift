@@ -602,7 +602,7 @@ struct AdminUserManagementView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(Color.white.opacity(0.55), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .glassCard()
     }
 
     @ViewBuilder

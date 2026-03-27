@@ -143,17 +143,7 @@ struct StaffLoginView: View {
                 .offset(y: hasAppeared ? 0 : 20)
                 .animation(.easeOut(duration: 0.5).delay(0.25), value: hasAppeared)
 
-                // MARK: - Security Badge
-                HStack(spacing: 6) {
-                    Image(systemName: "lock.shield.fill")
-                        .foregroundStyle(.green.gradient)
-                        .font(.caption2)
-                    Text("256-bit encryption · HIPAA compliant")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-                .opacity(hasAppeared ? 1 : 0)
-                .animation(.easeOut(duration: 0.5).delay(0.3), value: hasAppeared)
+
 
                 Spacer(minLength: 30)
             }

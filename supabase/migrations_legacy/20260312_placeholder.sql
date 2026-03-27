@@ -1,0 +1,6 @@
+-- Historical placeholder migration.
+-- The remote project has a legacy schema_migrations entry for version 20260312.
+-- This no-op file exists only so Supabase CLI can reconcile migration history
+-- with the current split local files:
+--   20260312_000001_billing.sql
+--   20260312_000002_billing_rpc.sql
