@@ -81,6 +81,7 @@ struct LabQueueView: View {
     @Binding var showProfile: Bool
     @State private var isRefreshing = false
     @State private var selectedFilter: QueueFilter = .all
+    @State private var selectedStatus: QueueStatus = .pending
     @State private var lastRefreshed = Date()
     @State private var errorMessage: String?
 
@@ -90,14 +91,14 @@ struct LabQueueView: View {
     enum QueueFilter: String, CaseIterable {
         case all        = "All"
         case emergency  = "Emergency"
-        case inProgress = "In Progress"
+        case atLab      = "At Lab"
         case homePickup = "Home Pickup"
 
         var color: Color {
             switch self {
             case .all:        .teal
             case .emergency:  .red
-            case .inProgress: .teal
+            case .atLab:      .blue
             case .homePickup: .orange
             }
         }
@@ -105,8 +106,20 @@ struct LabQueueView: View {
             switch self {
             case .all:        "list.clipboard.fill"
             case .emergency:  "exclamationmark.triangle.fill"
-            case .inProgress: "arrow.triangle.2.circlepath"
+            case .atLab:      "building.2.fill"
             case .homePickup: "house.fill"
+            }
+        }
+    }
+
+    enum QueueStatus: String, CaseIterable {
+        case pending = "Pending"
+        case inProgress = "In Progress"
+
+        var color: Color {
+            switch self {
+            case .pending: .orange
+            case .inProgress: .teal
             }
         }
     }
@@ -123,15 +136,35 @@ struct LabQueueView: View {
             }
     }
 
-    private var emergencyTests:    [HMSLabTest] { allActive.filter { $0.urgency == .emergency } }
-    private var processingTests:   [HMSLabTest] { allActive.filter { $0.status == .processing && $0.urgency != .emergency } }
-    private var pendingAtLabTests: [HMSLabTest] { allActive.filter { $0.status == .pending && $0.urgency != .emergency && $0.collectionType == .lab } }
-    private var homePickupTests:   [HMSLabTest] { allActive.filter { $0.status == .pending && $0.urgency != .emergency && $0.collectionType == .home } }
+    private var scopedActive: [HMSLabTest] {
+        allActive.filter { test in
+            switch selectedStatus {
+            case .pending:
+                return test.status == .pending
+            case .inProgress:
+                return test.status == .processing
+            }
+        }
+    }
 
-    private var visibleEmergency:  [HMSLabTest] { (selectedFilter == .all || selectedFilter == .emergency)  ? emergencyTests    : [] }
-    private var visibleProcessing: [HMSLabTest] { (selectedFilter == .all || selectedFilter == .inProgress) ? processingTests   : [] }
-    private var visiblePendingLab: [HMSLabTest] { (selectedFilter == .all)                                  ? pendingAtLabTests : [] }
-    private var visibleHomePickup: [HMSLabTest] { (selectedFilter == .all || selectedFilter == .homePickup) ? homePickupTests   : [] }
+    private var emergencyTests:    [HMSLabTest] { scopedActive.filter { $0.urgency == .emergency } }
+    private var processingTests:   [HMSLabTest] { scopedActive.filter { $0.status == .processing && $0.urgency != .emergency } }
+    private var pendingAtLabTests: [HMSLabTest] { scopedActive.filter { $0.status == .pending && $0.urgency != .emergency && $0.collectionType == .lab } }
+    private var homePickupTests:   [HMSLabTest] { scopedActive.filter { $0.status == .pending && $0.urgency != .emergency && $0.collectionType == .home } }
+
+    private var visibleEmergency:  [HMSLabTest] { (selectedFilter == .all || selectedFilter == .emergency) ? emergencyTests : [] }
+    private var visibleProcessing: [HMSLabTest] { selectedStatus == .inProgress && selectedFilter == .all ? processingTests : [] }
+    private var visiblePendingLab: [HMSLabTest] { selectedStatus == .pending && (selectedFilter == .all || selectedFilter == .atLab) ? pendingAtLabTests : [] }
+    private var visibleHomePickup: [HMSLabTest] { selectedStatus == .pending && (selectedFilter == .all || selectedFilter == .homePickup) ? homePickupTests : [] }
+
+    private var availableFilters: [QueueFilter] {
+        switch selectedStatus {
+        case .pending:
+            return QueueFilter.allCases
+        case .inProgress:
+            return [.all, .emergency]
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -140,6 +173,22 @@ struct LabQueueView: View {
                     liveRow
                         .padding(.horizontal, 20)
                         .animateOnAppear(delay: 0)
+
+                    Picker("Queue Status", selection: $selectedStatus) {
+                        ForEach(QueueStatus.allCases, id: \.self) { status in
+                            Text(status.rawValue).tag(status)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 20)
+                    .onChange(of: selectedStatus) { _, newStatus in
+                        if !availableFilters.contains(selectedFilter) {
+                            selectedFilter = .all
+                        }
+                        if newStatus == .inProgress, selectedFilter == .atLab {
+                            selectedFilter = .all
+                        }
+                    }
 
                     if let err = errorMessage {
                         Text(err)
@@ -153,9 +202,9 @@ struct LabQueueView: View {
                     if isEmpty && !isRefreshing {
                         EmptyStateView(
                             icon: selectedFilter == .all ? "checkmark.circle.fill" : "line.3.horizontal.decrease.circle",
-                            title: selectedFilter == .all ? "Queue Clear" : "No \(selectedFilter.rawValue) Tests",
+                            title: selectedFilter == .all ? "\(selectedStatus.rawValue) Queue Clear" : "No \(selectedFilter.rawValue) Tests",
                             message: selectedFilter == .all
-                                ? "No pending or in-progress tests right now."
+                                ? "No \(selectedStatus.rawValue.lowercased()) lab tests right now."
                                 : "Try a different filter or pull to refresh."
                         )
                         .padding(.top, 40)
@@ -170,7 +219,7 @@ struct LabQueueView: View {
                         }
                         if !visiblePendingLab.isEmpty {
                             queueSection(title: "PENDING — AT LAB", icon: "clock.fill",
-                                         color: .secondary, tests: visiblePendingLab, delay: 0.14)
+                                         color: .blue, tests: visiblePendingLab, delay: 0.14)
                         }
                         if !visibleHomePickup.isEmpty {
                             queueSection(title: "HOME COLLECTION", icon: "house.fill",
@@ -194,7 +243,7 @@ struct LabQueueView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Picker("Filter", selection: $selectedFilter) {
-                            ForEach(QueueFilter.allCases, id: \.self) { filter in
+                            ForEach(availableFilters, id: \.self) { filter in
                                 Label(filter.rawValue, systemImage: filter.icon).tag(filter)
                             }
                         }

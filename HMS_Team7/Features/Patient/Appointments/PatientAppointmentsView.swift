@@ -10,6 +10,8 @@ import SwiftUI
 struct PatientAppointmentsView: View {
     @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var a11y: PatientAccessibilitySettings
+    @EnvironmentObject var readAloudService: PatientReadAloudService
 
     @State private var selectedFilter: AppointmentStatus? = nil
     @State private var showBooking = false
@@ -41,6 +43,24 @@ struct PatientAppointmentsView: View {
         return result.sorted { $0.scheduledAt < $1.scheduledAt }
     }
 
+    private var screenTitle: String {
+        a11y.copy("Appointments", plain: "Visits")
+    }
+
+    private var appointmentsReadAloudSummary: String {
+        let intro = "Here is your \(screenTitle.lowercased()) summary for \(selectedDate.formatted(date: .complete, time: .omitted))."
+        guard !filteredAppointments.isEmpty else {
+            return "\(intro) You do not have any \(selectedFilter == nil ? "" : selectedFilter!.displayName.lowercased() + " ")\(screenTitle.lowercased()) on this date."
+        }
+
+        let details = filteredAppointments.prefix(3).map { appointment in
+            let doctor = dataStore.doctor(for: appointment.doctorId)?.fullName ?? "Doctor"
+            return "\(doctor) at \(appointment.timeSlot), \(appointment.status.displayName)."
+        }.joined(separator: " ")
+
+        return "\(intro) You have \(filteredAppointments.count) \(screenTitle.lowercased()) scheduled. \(details)"
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -63,9 +83,9 @@ struct PatientAppointmentsView: View {
                     if filteredAppointments.isEmpty {
                         EmptyStateView(
                             icon: "calendar.badge.exclamationmark",
-                            title: "No Appointments on \(selectedDate.formatted(.dateTime.month().day()))",
-                            message: "You don't have any \(selectedFilter?.displayName.lowercased() ?? "") appointments for this date.",
-                            actionTitle: "Book Appointment"
+                            title: a11y.copy("No Appointments on \(selectedDate.formatted(.dateTime.month().day()))", plain: "No Visits on \(selectedDate.formatted(.dateTime.month().day()))"),
+                            message: a11y.copy("You don't have any \(selectedFilter?.displayName.lowercased() ?? "") appointments for this date.", plain: "You do not have any \(selectedFilter?.displayName.lowercased() ?? "") visits for this date."),
+                            actionTitle: a11y.copy("Book Appointment", plain: "Book Visit")
                         ) {
                             showBooking = true
                         }
@@ -93,7 +113,7 @@ struct PatientAppointmentsView: View {
                 RadialGradient(colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)], center: .top, startRadius: 10, endRadius: 1000)
                     .ignoresSafeArea()
             }
-            .navigationTitle("Appointments")
+            .navigationTitle(screenTitle)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -101,6 +121,8 @@ struct PatientAppointmentsView: View {
                     } label: {
                         Image(systemName: "plus")
                     }
+                    .patientTouchTarget()
+                    .accessibilityLabel(a11y.copy("Book appointment", plain: "Book visit"))
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
@@ -145,6 +167,20 @@ struct PatientAppointmentsView: View {
                         Image(systemName: selectedFilter == nil
                               ? "line.3.horizontal.decrease.circle"
                               : "line.3.horizontal.decrease.circle.fill")
+                    }
+                    .patientTouchTarget()
+                    .accessibilityLabel("Filter \(screenTitle.lowercased())")
+                }
+
+                if a11y.readAloudEnabled {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            readAloudService.toggle(appointmentsReadAloudSummary)
+                        } label: {
+                            Image(systemName: readAloudService.isSpeaking ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        }
+                        .patientTouchTarget()
+                        .accessibilityLabel(readAloudService.isSpeaking ? "Stop reading \(screenTitle.lowercased()) summary" : "Read \(screenTitle.lowercased()) summary aloud")
                     }
                 }
             }
@@ -218,19 +254,12 @@ struct PatientAppointmentsView: View {
         .padding(16)
         .glassCard()
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(doctor?.fullName ?? "Doctor") appointment, \(appointment.scheduledAt.mediumDateString), status: \(appointment.status.displayName)")
+        .accessibilityLabel("\(doctor?.fullName ?? "Doctor") appointment, \(appointment.scheduledAt.mediumDateString) at \(appointment.timeSlot), status: \(appointment.status.displayName)")
+        .accessibilityHint("Opens appointment details.")
     }
 
     private func statusColor(_ status: AppointmentStatus) -> Color {
-        switch status {
-        case .pending: .blue
-        case .confirmed: .green
-        case .inProgress: .orange
-        case .completed: .teal
-        case .cancelled, .declined: .red
-        case .followUpPending: .purple
-        case .rescheduled: .orange
-        }
+        a11y.appointmentStatusColor(status)
     }
 
     @MainActor

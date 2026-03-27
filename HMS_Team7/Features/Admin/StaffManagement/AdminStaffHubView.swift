@@ -15,6 +15,10 @@ final class AdminStaffHubViewModel: ObservableObject {
         var departmentCount: Int = 0
         var doctorCount: Int = 0
         var assignedAppointmentCount: Int = 0
+        var completedAppointmentCount: Int = 0
+        var upcomingAppointmentCount: Int = 0
+        var averageCompletionRate: Double = 0
+        var averageCancellationRate: Double = 0
     }
 
     struct DoctorWorkloadSummary: Identifiable {
@@ -22,14 +26,22 @@ final class AdminStaffHubViewModel: ObservableObject {
         let fullName: String
         let specialization: String
         let departmentName: String
+        let weeklyMinHours: Int
         let assignedCount: Int
         let completedCount: Int
         let upcomingCount: Int
         let cancelledCount: Int
+        let recent30DayCount: Int
+        let next7DayCount: Int
 
         var completionRate: Double {
             guard assignedCount > 0 else { return 0 }
             return Double(completedCount) / Double(assignedCount)
+        }
+
+        var cancellationRate: Double {
+            guard assignedCount > 0 else { return 0 }
+            return Double(cancelledCount) / Double(assignedCount)
         }
     }
 
@@ -85,7 +97,11 @@ final class AdminStaffHubViewModel: ObservableObject {
                 totalStaffCount: totalStaff,
                 departmentCount: departments.count,
                 doctorCount: doctors.count,
-                assignedAppointmentCount: appointments.count
+                assignedAppointmentCount: appointments.count,
+                completedAppointmentCount: rows.reduce(0) { $0 + $1.completedCount },
+                upcomingAppointmentCount: rows.reduce(0) { $0 + $1.upcomingCount },
+                averageCompletionRate: rows.isEmpty ? 0 : rows.reduce(0) { $0 + $1.completionRate } / Double(rows.count),
+                averageCancellationRate: rows.isEmpty ? 0 : rows.reduce(0) { $0 + $1.cancellationRate } / Double(rows.count)
             )
             analyticsRows = rows
         } catch {
@@ -140,6 +156,7 @@ final class AdminStaffHubViewModel: ObservableObject {
             let department_id: UUID?
             let designation: String?
             let specialization: String?
+            let weekly_min_hours: Int?
         }
 
         let profilesRequest = try makeRequest(
@@ -155,7 +172,7 @@ final class AdminStaffHubViewModel: ObservableObject {
         let accountsRequest = try makeRequest(
             path: "rest/v1/doctor_accounts",
             queryItems: [
-                URLQueryItem(name: "select", value: "user_id,department_id,designation,specialization"),
+                URLQueryItem(name: "select", value: "user_id,department_id,designation,specialization,weekly_min_hours"),
             ]
         )
 
@@ -175,7 +192,8 @@ final class AdminStaffHubViewModel: ObservableObject {
                 id: profile.id,
                 fullName: profile.full_name ?? "Doctor",
                 departmentId: account?.department_id,
-                specialization: account?.specialization ?? account?.designation ?? "General"
+                specialization: account?.specialization ?? account?.designation ?? "General",
+                weeklyMinHours: account?.weekly_min_hours ?? 40
             )
         }
     }
@@ -240,6 +258,8 @@ final class AdminStaffHubViewModel: ObservableObject {
         let upcomingStatuses = ["booked", "pending", "confirmed", "follow_up_pending"]
         let terminalCancelledStatuses = ["cancelled", "declined", "rescheduled"]
         let now = Date()
+        let thirtyDaysAgo = Calendar.current.date(byAdding: .day, value: -30, to: now) ?? now
+        let sevenDaysAhead = Calendar.current.date(byAdding: .day, value: 7, to: now) ?? now
 
         return doctors.map { doctor in
             let doctorAppointments = appointments.filter { $0.doctorId == doctor.id }
@@ -248,24 +268,33 @@ final class AdminStaffHubViewModel: ObservableObject {
                 appointment.startsAt >= now &&
                 upcomingStatuses.contains(appointment.status)
             }.count
+            let next7Days = doctorAppointments.filter { appointment in
+                appointment.startsAt >= now &&
+                appointment.startsAt <= sevenDaysAhead &&
+                upcomingStatuses.contains(appointment.status)
+            }.count
             let cancelled = doctorAppointments.filter { terminalCancelledStatuses.contains($0.status) }.count
+            let recent30Days = doctorAppointments.filter { $0.startsAt >= thirtyDaysAgo }.count
 
             return DoctorWorkloadSummary(
                 id: doctor.id,
                 fullName: doctor.fullName,
                 specialization: doctor.specialization,
                 departmentName: doctor.departmentId.flatMap { departments[$0] } ?? "Unassigned",
+                weeklyMinHours: doctor.weeklyMinHours,
                 assignedCount: doctorAppointments.count,
                 completedCount: completed,
                 upcomingCount: upcoming,
-                cancelledCount: cancelled
+                cancelledCount: cancelled,
+                recent30DayCount: recent30Days,
+                next7DayCount: next7Days
             )
         }
         .sorted { lhs, rhs in
-            if lhs.assignedCount == rhs.assignedCount {
+            if lhs.recent30DayCount == rhs.recent30DayCount {
                 return lhs.fullName < rhs.fullName
             }
-            return lhs.assignedCount > rhs.assignedCount
+            return lhs.recent30DayCount > rhs.recent30DayCount
         }
     }
 
@@ -274,6 +303,7 @@ final class AdminStaffHubViewModel: ObservableObject {
         let fullName: String
         let departmentId: UUID?
         let specialization: String
+        let weeklyMinHours: Int
     }
 
     private struct AppointmentRow {
@@ -321,12 +351,12 @@ struct AdminStaffHubView: View {
                         } label: {
                             AdminStaffHubCard(
                                 title: "Analytics",
-                                subtitle: "Track doctor workload and appointment stats.",
+                                subtitle: "Track doctor performance, pipeline, and capacity.",
                                 icon: "chart.xyaxis.line",
                                 color: .blue,
                                 metrics: [
                                     ("Doctors", "\(vm.summary.doctorCount)"),
-                                    ("Assigned", "\(vm.summary.assignedAppointmentCount)")
+                                    ("Completed", "\(vm.summary.completedAppointmentCount)")
                                 ]
                             )
                         }
@@ -438,13 +468,29 @@ struct AdminStaffAnalyticsView: View {
     @ObservedObject var vm: AdminStaffHubViewModel
 
     private let accentColor: Color = .teal
+    private let heroMetricColumns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
+    ]
+
+    private var topDoctor: AdminStaffHubViewModel.DoctorWorkloadSummary? {
+        vm.analyticsRows.max {
+            if $0.recent30DayCount == $1.recent30DayCount {
+                return $0.completionRate < $1.completionRate
+            }
+            return $0.recent30DayCount < $1.recent30DayCount
+        }
+    }
+
+    private var highestCancellationDoctor: AdminStaffHubViewModel.DoctorWorkloadSummary? {
+        vm.analyticsRows
+            .filter { $0.assignedCount > 0 }
+            .max { $0.cancellationRate < $1.cancellationRate }
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-//                SectionHeader(title: "Doctor Workload", icon: "stethoscope")
-//                    .padding(.horizontal, 20)
-
                 if vm.isLoading && vm.analyticsRows.isEmpty {
                     ProgressView("Loading analytics...")
                         .padding(.horizontal, 20)
@@ -456,12 +502,9 @@ struct AdminStaffAnalyticsView: View {
                     )
                     .padding(.top, 20)
                 } else {
-                    VStack(spacing: 12) {
-                        ForEach(vm.analyticsRows) { summary in
-                            DoctorWorkloadCard(summary: summary)
-                        }
-                    }
-                    .padding(.horizontal, 20)
+                    analyticsHero
+                    insightsCard
+                    doctorListSection
                 }
 
                 if let errorMessage = vm.errorMessage {
@@ -489,13 +532,147 @@ struct AdminStaffAnalyticsView: View {
             await vm.refresh()
         }
     }
+
+    private var analyticsHero: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Doctor Analytics")
+                        .font(.title3.bold())
+                    Text("Simple live performance and workload snapshot.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(rateText(vm.summary.averageCompletionRate))
+                        .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(accentColor)
+                    Text("Avg Completion")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            LazyVGrid(columns: heroMetricColumns, spacing: 10) {
+                analyticsMetric(label: "Doctors", value: "\(vm.summary.doctorCount)", color: accentColor)
+                analyticsMetric(label: "Completed", value: "\(vm.summary.completedAppointmentCount)", color: .mint)
+                analyticsMetric(label: "Upcoming", value: "\(vm.summary.upcomingAppointmentCount)", color: .indigo)
+                analyticsMetric(label: "Cancel Rate", value: rateText(vm.summary.averageCancellationRate), color: .orange)
+            }
+        }
+        .padding(18)
+        .glassCard()
+        .padding(.horizontal, 20)
+    }
+
+    @ViewBuilder
+    private var insightsCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Quick Insights")
+                .font(.headline.bold())
+
+            if let topDoctor {
+                insightRow(
+                    title: "Most Active Doctor",
+                    detail: "\(topDoctor.fullName) handled \(topDoctor.recent30DayCount) visits in the last 30 days.",
+                    color: accentColor
+                )
+            }
+
+            if let highestCancellationDoctor, highestCancellationDoctor.cancellationRate > 0 {
+                insightRow(
+                    title: "Needs Attention",
+                    detail: "\(highestCancellationDoctor.fullName) has the highest cancellation rate at \(rateText(highestCancellationDoctor.cancellationRate)).",
+                    color: .orange
+                )
+            } else {
+                insightRow(
+                    title: "Scheduling Health",
+                    detail: "Cancellation rates are currently low across doctors.",
+                    color: .mint
+                )
+            }
+        }
+        .padding(18)
+        .glassCard()
+        .padding(.horizontal, 20)
+    }
+
+    @ViewBuilder
+    private var doctorListSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Doctor Performance")
+                .font(.headline.bold())
+                .padding(.horizontal, 20)
+
+            VStack(spacing: 12) {
+                ForEach(Array(vm.analyticsRows.prefix(8).enumerated()), id: \.element.id) { index, summary in
+                    DoctorAnalyticsCard(summary: summary, rank: index + 1, accentColor: accentColor)
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+
+    @ViewBuilder
+    private func analyticsMetric(label: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(value)
+                .font(.title3.bold().monospacedDigit())
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: 68, alignment: .topLeading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Color.white.opacity(0.56), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func insightRow(title: String, detail: String, color: Color) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "sparkles")
+                .font(.caption.bold())
+                .foregroundStyle(color)
+                .frame(width: 28, height: 28)
+                .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.bold())
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+    }
+
+    private func rateText(_ value: Double) -> String {
+        value.formatted(.percent.precision(.fractionLength(0)))
+    }
 }
 
-private struct DoctorWorkloadCard: View {
+private struct DoctorAnalyticsCard: View {
     let summary: AdminStaffHubViewModel.DoctorWorkloadSummary
+    let rank: Int
+    let accentColor: Color
 
     private var rateText: String {
         "\(Int((summary.completionRate * 100).rounded()))%"
+    }
+
+    private var cancellationText: String {
+        "\(Int((summary.cancellationRate * 100).rounded()))%"
     }
 
     private var initials: String {
@@ -506,11 +683,11 @@ private struct DoctorWorkloadCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Circle()
-                    .fill(Color.blue.gradient)
-                    .frame(width: 44, height: 44)
+                    .fill(accentColor.gradient)
+                    .frame(width: 40, height: 40)
                     .overlay {
                         Text(initials)
                             .font(.subheadline.bold())
@@ -528,30 +705,39 @@ private struct DoctorWorkloadCard: View {
                 Spacer()
 
                 VStack(alignment: .trailing, spacing: 4) {
+                    Text("#\(rank)")
+                        .font(.caption.bold().monospacedDigit())
+                        .foregroundStyle(accentColor)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(accentColor.opacity(0.12), in: Capsule())
                     Text(rateText)
                         .font(.title3.bold().monospacedDigit())
-                    Text("Completion")
-                        .font(.caption)
+                    Text("Completion Rate")
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             }
 
             HStack(spacing: 12) {
-                workloadMetric(label: "Assigned", value: summary.assignedCount, color: .orange)
-                workloadMetric(label: "Completed", value: summary.completedCount, color: .green)
-                workloadMetric(label: "Upcoming", value: summary.upcomingCount, color: .blue)
-                workloadMetric(label: "Cancelled", value: summary.cancelledCount, color: .red)
+                workloadMetric(label: "30D Visits", value: "\(summary.recent30DayCount)", color: accentColor)
+                workloadMetric(label: "Next 7D", value: "\(summary.next7DayCount)", color: .indigo)
+                workloadMetric(label: "Completed", value: "\(summary.completedCount)", color: .mint)
+                workloadMetric(label: "Cancelled", value: cancellationText, color: .orange)
             }
 
+            Text("\(summary.assignedCount) assigned • \(summary.upcomingCount) upcoming • \(summary.weeklyMinHours)h weekly target")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
-        .padding(18)
+        .padding(16)
         .glassCard()
     }
 
     @ViewBuilder
-    private func workloadMetric(label: String, value: Int, color: Color) -> some View {
+    private func workloadMetric(label: String, value: String, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("\(value)")
+            Text(value)
                 .font(.headline.monospacedDigit())
                 .foregroundStyle(color)
             Text(label)

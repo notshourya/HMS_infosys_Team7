@@ -7,6 +7,7 @@ import StripePaymentSheet
 
 struct PatientBillDetailView: View {
     @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var a11y: PatientAccessibilitySettings
     let billId: UUID
 
     @StateObject private var model = PatientBillDetailViewModel()
@@ -351,11 +352,7 @@ struct PatientBillDetailView: View {
 
     private var statusColor: Color {
         guard let bill = model.bill else { return .orange }
-        return switch bill.status {
-        case .paid:             .green
-        case .open, .locked:   .orange
-        case .cancelled:        .red
-        }
+        return a11y.billStatusColor(bill.status)
     }
 
     private func statusLabel(_ status: ConsultationBill.Status) -> String {

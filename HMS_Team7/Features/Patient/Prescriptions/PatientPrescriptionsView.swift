@@ -226,7 +226,6 @@ struct PatientPrescriptionDetailSheet: View {
     @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var pdfExportService: PDFExportService
     @EnvironmentObject var auth: AuthService
-    @EnvironmentObject var summaryService: SummaryService
     @Environment(\.dismiss) private var dismiss
 
     let prescription: HMSPrescription
@@ -244,10 +243,6 @@ struct PatientPrescriptionDetailSheet: View {
 
     @State private var prescriptionItems: [PrescriptionItemDisplay] = []
     @State private var doctorNotes: String = ""
-
-    @State private var aiSummary: GeneratedSummary? = nil
-    @State private var isGeneratingSummary = false
-    @State private var summaryError: String? = nil
 
     private let accentColor: Color = .blue
 
@@ -302,13 +297,9 @@ struct PatientPrescriptionDetailSheet: View {
                         diagnosisSection(diagnosis).animateOnAppear(delay: 0.05)
                     }
 
-                    if isGeneratingSummary || aiSummary != nil || summaryError != nil {
-                        aiSummarySection.animateOnAppear(delay: 0.08)
-                    }
-
                     let medItems = prescriptionItems.filter { $0.type == "medication" }
                     if !medItems.isEmpty {
-                        medicationsSection(medItems).animateOnAppear(delay: 0.1)
+                        medicationsSection(medItems).animateOnAppear(delay: 0.08)
                     }
 
                     let labItems = prescriptionItems.filter { $0.type == "lab_test" }
@@ -342,7 +333,7 @@ struct PatientPrescriptionDetailSheet: View {
                     Menu {
                         if prescription.status == .active && !prescription.medications.isEmpty {
                             Button { showPurchaseSheet = true } label: {
-                                Label("Purchase Medications", systemImage: "cart.fill")
+                                Label("Purchase Medication", systemImage: "cart.fill")
                             }
                         }
                         if prescription.status == .active && !prescription.labTests.isEmpty {
@@ -389,7 +380,6 @@ struct PatientPrescriptionDetailSheet: View {
             }
             .task {
                 loadPrescriptionItems()
-                await generateAISummary()
             }
             .quickLookPreview($scanPreviewURL)
         }
@@ -467,74 +457,6 @@ struct PatientPrescriptionDetailSheet: View {
         }
     }
 
-    // MARK: - AI Summary
-
-    private var aiSummarySection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionHeader(title: "AI Summary", icon: "sparkles").padding(.horizontal, 20)
-            Group {
-                if isGeneratingSummary {
-                    HStack(spacing: 14) {
-                        ProgressView().tint(.purple)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Generating summary…").font(.subheadline)
-                            Text("On-device with Apple Intelligence · Private")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }
-                    .padding(16).glassCard().padding(.horizontal, 20)
-                } else if let summary = aiSummary {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "sparkles").font(.caption).foregroundStyle(.purple)
-                            Text("Apple Intelligence · On-device · Private")
-                                .font(.caption2.bold()).foregroundStyle(.secondary)
-                            Spacer()
-                            Button {
-                                aiSummary = nil
-                                Task { await generateAISummary() }
-                            } label: {
-                                Image(systemName: "arrow.clockwise").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        Text(summary.content).font(.subheadline)
-                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                        let flags = summary.highlights.filter { $0.status != .normal }
-                        if !flags.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ForEach(flags) { h in
-                                    HStack(alignment: .top, spacing: 8) {
-                                        Image(systemName: h.status == .critical ? "exclamationmark.triangle.fill" : "exclamationmark.circle.fill")
-                                            .font(.caption)
-                                            .foregroundStyle(h.status == .critical ? .red : .orange)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(h.label).font(.caption.bold())
-                                                .foregroundStyle(h.status == .critical ? .red : .orange)
-                                            Text(h.value).font(.caption2).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.08)))
-                        }
-                    }
-                    .padding(16).glassCard().padding(.horizontal, 20)
-                } else if let err = summaryError {
-                    HStack(spacing: 12) {
-                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-                        Text(err).font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Retry") { Task { await generateAISummary() } }
-                            .font(.caption.bold()).foregroundStyle(.purple)
-                    }
-                    .padding(16).glassCard().padding(.horizontal, 20)
-                }
-            }
-        }
-    }
-
     // MARK: - Medications
 
     @ViewBuilder
@@ -557,103 +479,95 @@ struct PatientPrescriptionDetailSheet: View {
             return freq.components(separatedBy: " · ").count == 1 ? freq : nil
         }()
 
-        VStack(spacing: 0) {
-            // ── Row 1: Name + dosage + qty badge ──
-            HStack(spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12).fill(Color.green.opacity(0.13))
-                        .frame(width: 46, height: 46)
-                    Image(systemName: "pill.fill").font(.title3).foregroundStyle(.green.gradient)
+                    RoundedRectangle(cornerRadius: 10).fill(Color.green.opacity(0.13))
+                        .frame(width: 40, height: 40)
+                    Image(systemName: "pill.fill").font(.body).foregroundStyle(.green.gradient)
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.name).font(.headline)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name)
+                        .font(.subheadline.bold())
+                        .lineLimit(2)
                     if let dosage = item.dosage, !dosage.isEmpty {
-                        Text(dosage).font(.subheadline).foregroundStyle(.secondary)
+                        Text(dosage).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
                 if let qty = item.totalQuantity {
-                    VStack(spacing: 1) {
-                        Text("\(qty)").font(.title3.bold()).foregroundStyle(.teal)
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("\(qty)").font(.headline.bold()).foregroundStyle(.teal)
                         Text("units").font(.caption2).foregroundStyle(.secondary)
                     }
                 }
             }
-            .padding(16)
 
-            Divider().padding(.horizontal, 16)
-
-            // ── Row 2: Schedule ──
-            VStack(alignment: .leading, spacing: 8) {
-                Text("SCHEDULE").font(.caption2.bold()).foregroundStyle(.secondary)
-
-                if !times.isEmpty {
-                    HStack(spacing: 8) {
-                        ForEach(times, id: \.self) { slot in
-                            HStack(spacing: 5) {
-                                Image(systemName: scheduleChipIcon(slot))
-                                    .font(.caption2)
-                                Text(slot).font(.caption.bold())
-                            }
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .foregroundStyle(scheduleChipColor(slot))
-                            .background(RoundedRectangle(cornerRadius: 8).fill(scheduleChipColor(slot).opacity(0.12)))
+            if !times.isEmpty {
+                FlowLayout(spacing: 8) {
+                    ForEach(times, id: \.self) { slot in
+                        HStack(spacing: 5) {
+                            Image(systemName: scheduleChipIcon(slot))
+                                .font(.caption2)
+                            Text(slot).font(.caption.bold())
                         }
-                        Spacer()
-                        if let fpd = item.frequencyPerDay, fpd > 0 {
-                            Text("\(fpd)× daily")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                } else if let label = singleLabel {
-                    HStack(spacing: 5) {
-                        Image(systemName: "clock").font(.caption2)
-                        Text(label).font(.caption.bold())
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .foregroundStyle(.teal)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.teal.opacity(0.12)))
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-
-            if item.durationDays != nil {
-                Divider().padding(.horizontal, 16)
-
-                // ── Row 3: Course duration ──
-                HStack(spacing: 20) {
-                    if let days = item.durationDays {
-                        VStack(spacing: 2) {
-                            Text("\(days)").font(.title3.bold()).foregroundStyle(.primary)
-                            Text("days course").font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    if let days = item.durationDays, let fpd = item.frequencyPerDay, fpd > 0 {
-                        let calculated = days * fpd
-                        VStack(spacing: 2) {
-                            Text("\(calculated)").font(.title3.bold()).foregroundStyle(.primary)
-                            Text("doses total").font(.caption2).foregroundStyle(.secondary)
-                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .foregroundStyle(scheduleChipColor(slot))
+                        .background(RoundedRectangle(cornerRadius: 8).fill(scheduleChipColor(slot).opacity(0.12)))
                     }
                 }
-                .padding(16)
+            } else if let label = singleLabel {
+                HStack(spacing: 5) {
+                    Image(systemName: "clock").font(.caption2)
+                    Text(label).font(.caption.bold())
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .foregroundStyle(.teal)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.teal.opacity(0.12)))
             }
 
-            // ── Row 4: Instructions ──
+            HStack(spacing: 10) {
+                if let fpd = item.frequencyPerDay, fpd > 0 {
+                    compactMetaPill(title: "Daily", value: "\(fpd)×")
+                }
+                if let days = item.durationDays {
+                    compactMetaPill(title: "Course", value: "\(days)d")
+                }
+                if let days = item.durationDays, let fpd = item.frequencyPerDay, fpd > 0 {
+                    compactMetaPill(title: "Doses", value: "\(days * fpd)")
+                }
+            }
+
             if let instructions = item.instructions, !instructions.isEmpty {
-                Divider().padding(.horizontal, 16)
                 HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "info.circle.fill").font(.body).foregroundStyle(.orange)
-                    Text(instructions).font(.subheadline).foregroundStyle(.primary)
+                    Image(systemName: "info.circle.fill").font(.caption).foregroundStyle(.orange)
+                    Text(instructions).font(.caption).foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(16)
-                .background(Color.orange.opacity(0.05))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.07)))
             }
         }
+        .padding(14)
         .glassCard().padding(.horizontal, 20)
+    }
+
+    @ViewBuilder
+    private func compactMetaPill(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.caption.bold())
+                .foregroundStyle(.primary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
     }
 
     private func scheduleChipColor(_ slot: String) -> Color {
@@ -963,28 +877,6 @@ struct PatientPrescriptionDetailSheet: View {
             try? await Task.sleep(nanoseconds: 300_000_000)
             pdfExportService.sharePDF(url: url)
         }
-    }
-
-    // MARK: - Generate AI Summary
-
-    private func generateAISummary() async {
-        guard summaryService.isDeviceSupported else { return }
-        guard !prescription.medications.isEmpty else { return }
-        if let cached = summaryService.cachedSummary(for: prescription.id) {
-            aiSummary = cached; return
-        }
-        isGeneratingSummary = true
-        summaryError = nil
-        let meds = prescription.medications.map { med in
-            (name: med.medicationName, dosage: med.dosage, frequency: med.frequency,
-             duration: med.durationDays.map { "\($0) days" } ?? "as directed",
-             instructions: med.instructions as String?)
-        }
-        let result = await summaryService.generatePrescriptionSummary(
-            prescriptionId: prescription.id, medications: meds, audience: .patient
-        )
-        aiSummary = result
-        isGeneratingSummary = false
     }
 
     // MARK: - Load Items

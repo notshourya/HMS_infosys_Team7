@@ -53,6 +53,9 @@ struct AISymptomAssistantView: View {
     @EnvironmentObject private var dataStore: HMSDataStore
     @EnvironmentObject private var authService: AuthService
     @EnvironmentObject private var healthKitService: HealthKitService
+    @EnvironmentObject private var a11y: PatientAccessibilitySettings
+    @EnvironmentObject private var readAloudService: PatientReadAloudService
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.modelContext) private var modelContext
 
     @State private var blocks: [ConversationBlock] = []
@@ -66,6 +69,9 @@ struct AISymptomAssistantView: View {
     @State private var handoffDate: Date?
     @State private var handoffSlot: String?
 
+    @State private var latestAnalysis: SymptomAnalysis?
+    @State private var hasRequestedHealthContext = false
+    @State private var consentPromptMessage = ""
     @State private var patientContext: PatientContext?
     @State private var originalSymptomText = ""
 
@@ -78,6 +84,18 @@ struct AISymptomAssistantView: View {
         "Headache", "Stomach pain", "Fever", "Back pain",
         "Chest pain", "Skin rash", "Sore throat", "Dizziness"
     ]
+
+    private var shouldReduceMotion: Bool {
+        systemReduceMotion || a11y.reduceMotionEnabled
+    }
+
+    private var screenTitle: String {
+        a11y.copy("Symptom Assistant", plain: "Symptom Help")
+    }
+
+    private var searchPrompt: String {
+        a11y.copy("Describe what you're feeling...", plain: "Tell us what you feel...")
+    }
 
     var body: some View {
         switch model.availability {
@@ -111,6 +129,12 @@ struct AISymptomAssistantView: View {
         lines.append("Date: \(Date().formatted(date: .long, time: .shortened))")
         lines.append("")
 
+        if let latestAnalysis {
+            lines.append("Summary: \(latestAnalysis.patientSummary)")
+            lines.append("Support: \(latestAnalysis.supportiveMessage)")
+            lines.append("")
+        }
+
         for block in blocks {
             switch block {
             case .aiMessage(_, let text):
@@ -118,7 +142,7 @@ struct AISymptomAssistantView: View {
             case .userMessage(_, let text):
                 lines.append("You: \(text)")
             case .conditionCards(_, let conditions):
-                lines.append("Areas of concern:")
+                lines.append("Suggested care areas:")
                 for c in conditions {
                     lines.append("  • \(c.name) — \(c.description)")
                 }
@@ -138,11 +162,11 @@ struct AISymptomAssistantView: View {
         NavigationStack {
             conversationContent
                 .background(backgroundGradient)
-                .navigationTitle("Symptom Assistant")
+                .navigationTitle(screenTitle)
                 .navigationBarTitleDisplayMode(.inline)
                 .searchable(
                     text: $inputText,
-                    prompt: "Describe what you're feeling..."
+                    prompt: searchPrompt
                 )
                 .onSubmit(of: .search, submitSymptomsFromKeyboard)
                 .toolbar { assistantToolbar }
@@ -238,6 +262,7 @@ struct AISymptomAssistantView: View {
                     .font(.callout.weight(.semibold))
                     .symbolRenderingMode(.hierarchical)
             }
+            .patientTouchTarget()
             .accessibilityLabel("Chat History")
         }
 
@@ -246,9 +271,25 @@ struct AISymptomAssistantView: View {
                 Image(systemName: speechService.isListening ? "mic.fill" : "mic")
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(speechService.isListening ? Color.red : Color.blue)
-                    .symbolEffect(.pulse, isActive: speechService.isListening)
+                    .symbolEffect(.pulse, isActive: !shouldReduceMotion && speechService.isListening)
             }
+            .patientTouchTarget()
             .accessibilityLabel(speechService.isListening ? "Stop listening" : "Voice input")
+        }
+
+        if a11y.readAloudEnabled {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    readAloudService.toggle(shareableSummary)
+                } label: {
+                    Image(systemName: readAloudService.isSpeaking ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.callout.weight(.semibold))
+                        .symbolRenderingMode(.hierarchical)
+                }
+                .patientTouchTarget()
+                .disabled(blocks.isEmpty)
+                .accessibilityLabel(readAloudService.isSpeaking ? "Stop reading conversation summary" : "Read conversation summary aloud")
+            }
         }
 
         ToolbarItem(placement: .topBarTrailing) {
@@ -259,6 +300,7 @@ struct AISymptomAssistantView: View {
                     .font(.callout.weight(.semibold))
                     .symbolRenderingMode(.hierarchical)
             }
+            .patientTouchTarget()
             .disabled(blocks.isEmpty)
             .accessibilityLabel("Share Summary")
         }
@@ -272,6 +314,7 @@ struct AISymptomAssistantView: View {
                     .font(.callout.weight(.semibold))
                     .symbolRenderingMode(.hierarchical)
             }
+            .patientTouchTarget()
             .accessibilityLabel("New Chat")
         }
     }
@@ -298,26 +341,28 @@ extension AISymptomAssistantView {
             Image(systemName: "info.circle.fill")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            Text("This is not medical advice. Always consult a healthcare professional.")
+                .accessibilityHidden(true)
+            Text(a11y.copy("This is not medical advice. Always consult a healthcare professional.", plain: "This tool gives general guidance only. Please speak with a doctor for medical advice."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 4)
+        .accessibilityElement(children: .combine)
     }
 
     private var greetingSection: some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Hi \(authService.currentUserName.components(separatedBy: " ").first ?? "there") \u{1F44B}")
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .font(.system(size: a11y.scaledSize(28), weight: .bold, design: .rounded))
 
-                Text("Tell me what you're experiencing and I'll help you find the right specialist.")
+                Text(a11y.copy("Tell me what you're experiencing and I'll help you find the right specialist.", plain: "Tell me what feels wrong and I will help you find the right doctor."))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("Common symptoms")
+                Text(a11y.copy("Common symptoms", plain: "Popular searches"))
                     .font(.caption.bold())
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
@@ -339,11 +384,14 @@ extension AISymptomAssistantView {
                                 )
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Common symptom: \(chip)")
+                        .accessibilityHint("Starts a search for \(chip).")
                     }
                 }
             }
         }
         .padding(.horizontal, 4)
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -403,6 +451,7 @@ extension AISymptomAssistantView {
                 Image(systemName: "stethoscope")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.blue.gradient)
+                    .accessibilityHidden(true)
             }
 
             Text(text)
@@ -411,6 +460,8 @@ extension AISymptomAssistantView {
                 .glassEffect(in: .rect(cornerRadius: 18))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Assistant: \(text)")
     }
 
     private func userMessageBubble(_ text: String) -> some View {
@@ -429,6 +480,8 @@ extension AISymptomAssistantView {
                     in: RoundedRectangle(cornerRadius: 18)
                 )
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("You said: \(text)")
     }
 
     private var loadingBubble: some View {
@@ -440,6 +493,7 @@ extension AISymptomAssistantView {
                 Image(systemName: "stethoscope")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.blue.gradient)
+                    .accessibilityHidden(true)
             }
 
             HStack(spacing: 14) {
@@ -457,10 +511,12 @@ extension AISymptomAssistantView {
             .glassEffect(in: .rect(cornerRadius: 18))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Assistant is analyzing your symptoms and finding the best specialists for you.")
     }
 
     private var hasMedicalHistory: Bool {
-        !dataStore.medicalHistory.isEmpty || !dataStore.medicationOrders.isEmpty
+        !dataStore.medicalHistory.isEmpty || !dataStore.medicationOrders.isEmpty || !dataStore.labTests.isEmpty
     }
 
     private var consentPromptView: some View {
@@ -474,55 +530,59 @@ extension AISymptomAssistantView {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.blue.gradient)
                 }
-                Text(hasMedicalHistory
-                    ? "Would you like me to consider your medical history for better suggestions?"
-                    : "I don't see any medical history on file. Would you like me to use your Apple Health data instead?")
+                Text(consentPromptMessage.isEmpty
+                    ? "I can use extra health context to refine the doctor match and booking suggestions."
+                    : consentPromptMessage)
                     .font(.body)
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(consentPromptMessage.isEmpty
+                ? "Assistant asks whether you want to use extra health context for better doctor matching."
+                : "Assistant says: \(consentPromptMessage)")
 
             if phase == .askingConsent {
-                if hasMedicalHistory {
-                    HStack(spacing: 12) {
+                VStack(spacing: 10) {
+                    if hasMedicalHistory {
                         Button {
                             handleConsent(source: .medicalHistory)
                         } label: {
-                            Label("Yes, use my history", systemImage: "checkmark.circle.fill")
+                            Label("Use My Medical History", systemImage: "checkmark.circle.fill")
                                 .font(.subheadline.weight(.medium))
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glassProminent)
                         .tint(.blue)
+                    }
 
+                    Button {
+                        handleConsent(source: .appleHealth)
+                    } label: {
+                        Label("Use Apple Health Data", systemImage: "heart.fill")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(.pink)
+
+                    if hasMedicalHistory {
                         Button {
-                            handleConsent(source: .skip)
+                            handleConsent(source: .combinedHistory)
                         } label: {
-                            Text("Skip")
+                            Label("Use Both", systemImage: "sparkles")
                                 .font(.subheadline.weight(.medium))
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.glass)
                     }
-                } else {
-                    VStack(spacing: 10) {
-                        Button {
-                            handleConsent(source: .appleHealth)
-                        } label: {
-                            Label("Use Apple Health Data", systemImage: "heart.fill")
-                                .font(.subheadline.weight(.medium))
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.glassProminent)
-                        .tint(.pink)
 
-                        Button {
-                            handleConsent(source: .skip)
-                        } label: {
-                            Text("Skip, just find me a doctor")
-                                .font(.subheadline.weight(.medium))
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.glass)
+                    Button {
+                        handleConsent(source: .skip)
+                    } label: {
+                        Text("Skip For Now")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
                     }
+                    .buttonStyle(.glass)
                 }
             }
         }
@@ -575,22 +635,22 @@ extension AISymptomAssistantView {
         blocks.append(.userMessage(text: text))
         inputText = ""
 
-        if phase == .gatheringSymptoms || phase == .idle {
-            if phase == .idle {
-                originalSymptomText = text
-                phase = .askingConsent
-                blocks.append(.consentPrompt())
-            } else {
-                phase = .analyzing
-                blocks.append(.loading())
-                Task { await analyzeFollowUp(text) }
-            }
+        if phase == .idle {
+            originalSymptomText = text
+            phase = .analyzing
+            blocks.append(.loading())
+            Task { await analyzeSymptoms(text) }
+        } else if phase == .gatheringSymptoms {
+            phase = .analyzing
+            blocks.append(.loading())
+            Task { await analyzeFollowUp(text) }
         }
     }
 
     private enum ConsentSource {
         case medicalHistory
         case appleHealth
+        case combinedHistory
         case skip
     }
 
@@ -598,29 +658,46 @@ extension AISymptomAssistantView {
         switch source {
         case .medicalHistory:
             patientContext = buildPatientContext()
-            blocks.append(.userMessage(text: "Yes, use my medical history"))
+            blocks.append(.userMessage(text: "Use my medical history"))
+            blocks.append(.aiMessage(text: "Thanks. I'll use your medical history to refine the best department and doctor match."))
             phase = .analyzing
             blocks.append(.loading())
             Task { await analyzeSymptoms(originalSymptomText) }
 
         case .appleHealth:
             blocks.append(.userMessage(text: "Use my Apple Health data"))
+            blocks.append(.aiMessage(text: "Thanks. I'll use your recent Apple Health trends to refine the recommendation."))
             phase = .analyzing
             blocks.append(.loading())
             Task {
                 await fetchHealthKitAndAnalyze()
             }
 
-        case .skip:
-            patientContext = nil
-            blocks.append(.userMessage(text: "Skip, just find me a doctor"))
+        case .combinedHistory:
+            patientContext = buildPatientContext()
+            blocks.append(.userMessage(text: "Use both my history and Apple Health data"))
+            blocks.append(.aiMessage(text: "Perfect. I'll combine your medical history with Apple Health trends to improve the doctor match and booking help."))
             phase = .analyzing
             blocks.append(.loading())
-            Task { await analyzeSymptoms(originalSymptomText) }
+            Task {
+                await fetchHealthKitAndAnalyze(mergingWithExistingContext: true)
+            }
+
+        case .skip:
+            patientContext = nil
+            blocks.append(.userMessage(text: "Skip for now"))
+            if let latestAnalysis {
+                blocks.append(.aiMessage(text: "No problem. I'll guide you using what you've shared so far."))
+                presentRecommendations(from: latestAnalysis, includeIntro: false)
+            } else {
+                phase = .analyzing
+                blocks.append(.loading())
+                Task { await analyzeSymptoms(originalSymptomText) }
+            }
         }
     }
 
-    private func fetchHealthKitAndAnalyze() async {
+    private func fetchHealthKitAndAnalyze(mergingWithExistingContext: Bool = false) async {
         if !healthKitService.isAuthorized {
             _ = await healthKitService.requestAuthorization()
         }
@@ -650,9 +727,11 @@ extension AISymptomAssistantView {
         }
 
         if healthNotes.isEmpty {
-            patientContext = nil
+            if !mergingWithExistingContext {
+                patientContext = nil
+            }
         } else {
-            var ctx = PatientContext()
+            var ctx = mergingWithExistingContext ? (patientContext ?? PatientContext()) : PatientContext()
             ctx.healthKitNotes = healthNotes
             patientContext = ctx
         }
@@ -685,55 +764,179 @@ extension AISymptomAssistantView {
     }
 
     private func handleAnalysisResult(_ analysis: SymptomAnalysis) {
-        if let followUp = analysis.followUpQuestion, analysis.possibleConditions.isEmpty {
+        latestAnalysis = analysis
+
+        if let followUp = analysis.followUpQuestion,
+           !followUp.isEmpty,
+           (analysis.possibleConditions.isEmpty || analysis.suggestedDepartments.isEmpty) {
+            appendAnalysisIntro(analysis)
             blocks.append(.aiMessage(text: followUp))
             phase = .gatheringSymptoms
             return
         }
 
-        if let urgency = analysis.urgencyNote {
-            blocks.append(.aiMessage(text: urgency))
+        if patientContext == nil,
+           !hasRequestedHealthContext,
+           let healthDataReason = analysis.healthDataReason,
+           !healthDataReason.isEmpty {
+            appendAnalysisIntro(analysis)
+            consentPromptMessage = healthDataReason
+            hasRequestedHealthContext = true
+            blocks.append(.consentPrompt())
+            phase = .askingConsent
+            return
         }
 
-        let matchedDepartments = analysis.suggestedDepartments.compactMap { name in
-            dataStore.departments.first { dept in
-                dept.name.localizedCaseInsensitiveContains(name) ||
-                name.localizedCaseInsensitiveContains(dept.name)
-            }
+        presentRecommendations(from: analysis, includeIntro: true)
+    }
+
+    private func appendAnalysisIntro(_ analysis: SymptomAnalysis) {
+        if !analysis.supportiveMessage.isEmpty {
+            blocks.append(.aiMessage(text: analysis.supportiveMessage))
         }
+
+        if !analysis.patientSummary.isEmpty {
+            blocks.append(.aiMessage(text: "Here's what I understood: \(analysis.patientSummary)"))
+        }
+
+        if let safetyNote = analysis.safetyNote, !safetyNote.isEmpty {
+            blocks.append(.aiMessage(text: safetyNote))
+        }
+    }
+
+    private func presentRecommendations(from analysis: SymptomAnalysis, includeIntro: Bool) {
+        if includeIntro {
+            appendAnalysisIntro(analysis)
+        }
+
+        let matchedDepartments = matchedDepartments(from: analysis)
 
         let conditions = analysis.possibleConditions.map { suggestion in
             PossibleCondition(
                 name: suggestion.name,
                 description: suggestion.description,
                 relevantDepartments: matchedDepartments.map(\.id),
-                urgencyNote: analysis.urgencyNote
+                urgencyNote: analysis.safetyNote
             )
         }
 
         if conditions.isEmpty {
             blocks.append(.aiMessage(text: "I'd love to help — could you tell me a bit more about what you're physically feeling? That way I can find the right specialist for you."))
             phase = .gatheringSymptoms
+            return
+        }
+
+        blocks.append(.aiMessage(text: "Here are the care areas that best match what you described. These are not diagnoses, just the kinds of specialists who can help next."))
+        blocks.append(.conditionCards(conditions: conditions))
+
+        if let primaryDepartment = primaryDepartment(from: analysis, matchedDepartments: matchedDepartments) {
+            let rankedDoctors = rankedDoctors(for: primaryDepartment)
+            let departmentReason = analysis.suggestedDepartments.first(where: {
+                departmentMatches($0.name, department: primaryDepartment)
+            })?.reason ?? "This department is a good starting point for the symptoms you described."
+
+            blocks.append(.aiMessage(text: "A good next step is \(primaryDepartment.name). \(departmentReason) \(analysis.bookingGuidance)"))
+
+            if !rankedDoctors.isEmpty {
+                blocks.append(.aiMessage(text: "I picked these doctors from \(primaryDepartment.name) based on availability and fit, so you can move straight into booking."))
+                blocks.append(.doctorCards(doctors: Array(rankedDoctors.prefix(4)), department: primaryDepartment))
+                phase = .recommendingDoctors
+            } else {
+                blocks.append(.aiMessage(text: "I couldn't find doctors in that department right now, but you can still continue with booking from the department list."))
+                phase = .showingConditions
+            }
         } else {
-            blocks.append(.aiMessage(text: "Based on what you've shared, here are some areas where a specialist can help you:"))
-            blocks.append(.conditionCards(conditions: conditions))
+            blocks.append(.aiMessage(text: "General Medicine would be a safe place to start, and I can help you book from there."))
             phase = .showingConditions
         }
     }
 
+    private func matchedDepartments(from analysis: SymptomAnalysis) -> [Department] {
+        let explicitMatches = analysis.suggestedDepartments.compactMap(bestDepartmentMatch(for:))
+
+        if !explicitMatches.isEmpty {
+            return explicitMatches
+        }
+
+        let fallbackMatches = analysis.possibleConditions.compactMap { suggestion in
+            dataStore.departments.first { department in
+                let searchableText = [department.name, department.description ?? "", department.symptomKeywords.joined(separator: " ")]
+                    .joined(separator: " ")
+                    .lowercased()
+                return searchableText.contains(suggestion.name.lowercased())
+            }
+        }
+
+        if !fallbackMatches.isEmpty {
+            return deduplicatedDepartments(fallbackMatches)
+        }
+
+        if let fallback = dataStore.departments.first(where: { $0.name.localizedCaseInsensitiveContains("general") }) {
+            return [fallback]
+        }
+
+        return []
+    }
+
+    private func primaryDepartment(from analysis: SymptomAnalysis, matchedDepartments: [Department]) -> Department? {
+        if let firstRecommended = analysis.suggestedDepartments.first,
+           let primary = matchedDepartments.first(where: { departmentMatches(firstRecommended.name, department: $0) }) {
+            return primary
+        }
+
+        return matchedDepartments.first
+    }
+
+    private func bestDepartmentMatch(for recommendation: DepartmentRecommendation) -> Department? {
+        let activeDepartments = dataStore.departments.filter(\.isActive)
+
+        if let exactMatch = activeDepartments.first(where: { $0.name.caseInsensitiveCompare(recommendation.name) == .orderedSame }) {
+            return exactMatch
+        }
+
+        return activeDepartments.first(where: { departmentMatches(recommendation.name, department: $0) })
+    }
+
+    private func deduplicatedDepartments(_ departments: [Department]) -> [Department] {
+        var seen = Set<UUID>()
+        return departments.filter { department in
+            seen.insert(department.id).inserted
+        }
+    }
+
+    private func rankedDoctors(for department: Department) -> [HMSDoctor] {
+        dataStore.doctors
+            .filter { $0.departmentId == department.id && $0.isActive }
+            .sorted { lhs, rhs in
+                let lhsHasSchedule = lhs.availabilitySchedule != nil
+                let rhsHasSchedule = rhs.availabilitySchedule != nil
+                if lhsHasSchedule != rhsHasSchedule {
+                    return lhsHasSchedule && !rhsHasSchedule
+                }
+                if lhs.tags.count != rhs.tags.count {
+                    return lhs.tags.count > rhs.tags.count
+                }
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
+    }
+
+    private func departmentMatches(_ name: String, department: Department) -> Bool {
+        department.name.localizedCaseInsensitiveContains(name) ||
+        name.localizedCaseInsensitiveContains(department.name)
+    }
+
     private func selectCondition(_ condition: PossibleCondition) {
         let departmentIds = condition.relevantDepartments
-        let matchingDoctors = dataStore.doctors.filter { doctor in
-            departmentIds.contains(doctor.departmentId) && doctor.isActive
-        }
+        let matchingDepartments = dataStore.departments.filter { departmentIds.contains($0.id) }
+        let matchingDoctors = matchingDepartments.flatMap(rankedDoctors(for:))
 
         if matchingDoctors.isEmpty {
             blocks.append(.aiMessage(text: "I couldn't find available specialists for this right now. You can try booking through the general department or contact the hospital directly."))
             return
         }
 
-        if let department = dataStore.departments.first(where: { departmentIds.contains($0.id) }) {
-            blocks.append(.aiMessage(text: "Here are specialists who can help:"))
+        if let department = matchingDepartments.first {
+            blocks.append(.aiMessage(text: "Here are specialists who can help with \(condition.name.lowercased())."))
             blocks.append(.doctorCards(doctors: Array(matchingDoctors.prefix(5)), department: department))
             phase = .recommendingDoctors
         }
@@ -742,7 +945,8 @@ extension AISymptomAssistantView {
     private func selectDoctor(_ doctor: HMSDoctor, department: Department) {
         handoffDoctor = doctor
         handoffDepartment = department
-        blocks.append(.aiMessage(text: "Great choice! Pick a date and time that works for you:"))
+        let bookingMessage = latestAnalysis?.bookingGuidance ?? "Pick a date and time that works for you."
+        blocks.append(.aiMessage(text: "Great choice. \(bookingMessage)"))
         blocks.append(.slotPicker(doctor: doctor))
         phase = .selectingSlot
     }
@@ -759,6 +963,9 @@ extension AISymptomAssistantView {
         phase = .idle
         inputText = ""
         originalSymptomText = ""
+        latestAnalysis = nil
+        hasRequestedHealthContext = false
+        consentPromptMessage = ""
         patientContext = nil
         handoffDoctor = nil
         handoffDepartment = nil

@@ -12,6 +12,8 @@ import SwiftUI
 struct PatientSearchView: View {
     @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var a11y: PatientAccessibilitySettings
+    @EnvironmentObject var readAloudService: PatientReadAloudService
 
     @State private var searchText = ""
     @State private var selectedDoctor: HMSDoctor?
@@ -24,6 +26,26 @@ struct PatientSearchView: View {
     private let accentColor: Color = .blue
 
     private var trimmedQuery: String { searchText.trimmingCharacters(in: .whitespaces).lowercased() }
+
+    private var screenTitle: String {
+        a11y.copy("Search", plain: "Find Care")
+    }
+
+    private var searchPrompt: String {
+        a11y.copy("Search symptoms, doctors, tests, actions...", plain: "Search problems, doctors, tests, or actions...")
+    }
+
+    private var searchReadAloudSummary: String {
+        if trimmedQuery.isEmpty {
+            return "Search tips. You can look for doctors, symptoms, lab tests, medicines, appointments, or settings."
+        }
+
+        if !hasResults {
+            return "No results found for \(searchText). Try a symptom, doctor name, or department."
+        }
+
+        return "Search results are ready for \(searchText). \(scoredDoctors.count) doctors, \(scoredDepartments.count) departments, \(scoredAppointments.count) appointments, \(scoredLabTests.count) lab tests, and \(scoredMedOrders.count) medicine orders matched."
+    }
 
     // MARK: - Synonym Dictionary
 
@@ -241,9 +263,22 @@ struct PatientSearchView: View {
                 RadialGradient(colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)], center: .top, startRadius: 10, endRadius: 1000)
                     .ignoresSafeArea()
             }
-            .navigationTitle("Search")
-            .searchable(text: $searchText, prompt: "Search symptoms, doctors, tests, actions...")
+            .navigationTitle(screenTitle)
+            .searchable(text: $searchText, prompt: searchPrompt)
             .onSubmit(of: .search) { saveSearch(searchText) }
+            .toolbar {
+                if a11y.readAloudEnabled {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            readAloudService.toggle(searchReadAloudSummary)
+                        } label: {
+                            Image(systemName: readAloudService.isSpeaking ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        }
+                        .patientTouchTarget()
+                        .accessibilityLabel(readAloudService.isSpeaking ? "Stop reading search summary" : "Read search summary aloud")
+                    }
+                }
+            }
             .sheet(item: $selectedDoctor) { doctor in
                 DoctorProfileView(doctor: doctor)
             }
@@ -348,6 +383,8 @@ struct PatientSearchView: View {
             .glassCard()
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label.replacingOccurrences(of: "\n", with: " "))
+        .accessibilityHint("Opens this quick action.")
     }
 
     // MARK: - Recent Searches
@@ -385,6 +422,8 @@ struct PatientSearchView: View {
                     .padding(.vertical, 10)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Recent search: \(term)")
+                .accessibilityHint("Runs this search again.")
             }
         }
         .animateOnAppear(delay: 0.15)
@@ -425,6 +464,8 @@ struct PatientSearchView: View {
             Spacer(minLength: 60)
         }
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("No results for \(searchText). Try a symptom, doctor name, or department.")
     }
 
     // MARK: - Search Results
@@ -520,6 +561,9 @@ struct PatientSearchView: View {
                             .padding(.horizontal, 20)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Doctor \(doctor.fullName). \(doctor.designation). \(dataStore.department(for: doctor.departmentId)?.name ?? "Department").")
+                        .accessibilityHint("Opens doctor profile.")
                     }
                 }
                 .animateOnAppear(delay: 0.06)
@@ -638,6 +682,9 @@ struct PatientSearchView: View {
         .padding(14)
         .glassCard()
         .padding(.horizontal, 20)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(resultRowAccessibilityLabel(title: title, subtitle: subtitle, trailing: trailing))
+        .accessibilityHint(resultRowAccessibilityHint(for: trailing))
     }
 
     // MARK: - Helpers
@@ -664,15 +711,24 @@ struct PatientSearchView: View {
     }
 
     private func statusColor(_ status: AppointmentStatus) -> Color {
-        switch status {
-        case .pending: return .orange
-        case .confirmed: return .green
-        case .completed: return .secondary
-        case .cancelled: return .red
-        case .declined: return .red
-        case .inProgress: return .blue
-        case .followUpPending: return .purple
-        case .rescheduled: return .teal
+        a11y.appointmentStatusColor(status)
+    }
+
+    private func resultRowAccessibilityLabel(title: String, subtitle: String, trailing: TrailingStyle) -> String {
+        switch trailing {
+        case .chevron:
+            return "\(title). \(subtitle)."
+        case .pill(let text, _):
+            return "\(title). \(subtitle). \(text)."
+        }
+    }
+
+    private func resultRowAccessibilityHint(for trailing: TrailingStyle) -> String {
+        switch trailing {
+        case .chevron:
+            return "Opens details."
+        case .pill:
+            return "Opens this result."
         }
     }
 }

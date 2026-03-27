@@ -7,6 +7,7 @@ struct SlotPickerView: View {
 
     @EnvironmentObject private var authService: AuthService
     @State private var selectedDate = Date()
+    @State private var selectedSlot: String?
     @State private var availableSlots: [String] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -74,19 +75,32 @@ struct SlotPickerView: View {
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                     ForEach(availableSlots, id: \.self) { slot in
+                        let isSelected = selectedSlot == slot
                         Button {
+                            selectedSlot = slot
                             onSlotSelected(selectedDate, slot)
                         } label: {
                             Text(slot)
                                 .font(.subheadline.weight(.medium))
                                 .padding(.vertical, 10)
+                                .padding(.horizontal, 8)
                                 .frame(maxWidth: .infinity)
-                                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12)
-                                        .strokeBorder(Color.blue.opacity(0.2), lineWidth: 1)
+                                .background(
+                                    Group {
+                                        if isSelected {
+                                            Capsule()
+                                                .fill(Color.green.gradient)
+                                        } else {
+                                            Capsule()
+                                                .fill(Color.blue.opacity(0.12))
+                                                .overlay(
+                                                    Capsule()
+                                                        .strokeBorder(Color.blue.opacity(0.28), lineWidth: 1)
+                                                )
+                                        }
+                                    }
                                 )
-                                .foregroundColor(.blue)
+                                .foregroundColor(isSelected ? .white : .blue)
                         }
                         .buttonStyle(.plain)
                     }
@@ -109,6 +123,9 @@ struct SlotPickerView: View {
             )
         } catch {
             errorMessage = "Could not load slots. Please try again."
+        }
+        if let selectedSlot, !availableSlots.contains(selectedSlot) {
+            self.selectedSlot = nil
         }
         isLoading = false
     }

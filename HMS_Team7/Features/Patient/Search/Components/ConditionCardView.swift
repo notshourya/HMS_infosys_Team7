@@ -67,7 +67,7 @@ struct ConditionCardView: View {
                             .foregroundColor(.primary)
 
                         if condition.urgencyNote != nil {
-                            Text("Urgent")
+                            Text("Sooner Care")
                                 .font(.caption2.bold())
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
@@ -92,5 +92,8 @@ struct ConditionCardView: View {
             .glassCard(cornerRadius: 20)
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Care area: \(condition.name). \(condition.description)")
+        .accessibilityHint("Shows matching doctors for this care area.")
     }
 }

@@ -905,18 +905,24 @@ struct AppointmentBookingView: View {
                                         .font(.subheadline.bold().monospacedDigit())
                                     Text("– \(patientFormatTime(slot.endTime))")
                                         .font(.caption.monospacedDigit())
-                                        .foregroundStyle(isSelected ? .white.opacity(0.85) : .secondary)
+                                        .foregroundStyle(isSelected ? .white.opacity(0.85) : .blue.opacity(0.8))
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
-                                .foregroundStyle(isSelected ? .white : .primary)
+                                .padding(.horizontal, 8)
+                                .foregroundStyle(isSelected ? .white : .blue)
                                 .background {
                                     if isSelected {
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .glassEffect(.clear.tint(accentColor), in: .rect(cornerRadius: 12))
+                                        Capsule()
+                                            .fill(Color.green.gradient)
+                                            .shadow(color: Color.green.opacity(0.18), radius: 8, y: 4)
                                     } else {
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .glassEffect(in: .rect(cornerRadius: 12))
+                                        Capsule()
+                                            .fill(Color.blue.opacity(0.12))
+                                            .overlay(
+                                                Capsule()
+                                                    .strokeBorder(Color.blue.opacity(0.28), lineWidth: 1)
+                                            )
                                     }
                                 }
                             }

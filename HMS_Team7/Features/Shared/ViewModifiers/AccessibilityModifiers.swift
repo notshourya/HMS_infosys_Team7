@@ -9,6 +9,53 @@
 
 import SwiftUI
 
+private struct PatientReduceMotionKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct PatientReduceTransparencyKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct PatientPlainLanguageKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct PatientLargeTouchTargetsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct PatientReadAloudKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var patientReduceMotionEnabled: Bool {
+        get { self[PatientReduceMotionKey.self] }
+        set { self[PatientReduceMotionKey.self] = newValue }
+    }
+
+    var patientReduceTransparencyEnabled: Bool {
+        get { self[PatientReduceTransparencyKey.self] }
+        set { self[PatientReduceTransparencyKey.self] = newValue }
+    }
+
+    var patientPlainLanguageEnabled: Bool {
+        get { self[PatientPlainLanguageKey.self] }
+        set { self[PatientPlainLanguageKey.self] = newValue }
+    }
+
+    var patientLargeTouchTargetsEnabled: Bool {
+        get { self[PatientLargeTouchTargetsKey.self] }
+        set { self[PatientLargeTouchTargetsKey.self] = newValue }
+    }
+
+    var patientReadAloudEnabled: Bool {
+        get { self[PatientReadAloudKey.self] }
+        set { self[PatientReadAloudKey.self] = newValue }
+    }
+}
+
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // MARK: - Accessible Card Modifier
 // Groups child elements into a single VoiceOver element
@@ -92,11 +139,14 @@ extension Font {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 struct MinimumTouchTargetModifier: ViewModifier {
+    @Environment(\.patientLargeTouchTargetsEnabled) private var largeTouchTargetsEnabled
     let minSize: CGFloat
 
     func body(content: Content) -> some View {
+        let resolvedSize = largeTouchTargetsEnabled ? max(minSize, 52) : minSize
+
         content
-            .frame(minWidth: minSize, minHeight: minSize)
+            .frame(minWidth: resolvedSize, minHeight: resolvedSize)
             .contentShape(Rectangle())
     }
 }
@@ -105,6 +155,12 @@ extension View {
     /// Ensures the view meets the minimum 44×44pt touch target (Apple HIG).
     func minimumTouchTarget(_ size: CGFloat = 44) -> some View {
         modifier(MinimumTouchTargetModifier(minSize: size))
+    }
+
+    /// Expands key patient interactions when Larger Touch Targets is enabled.
+    func patientTouchTarget(_ baseSize: CGFloat = 44) -> some View {
+        minimumTouchTarget(baseSize)
+            .padding(2)
     }
 }
 
@@ -140,10 +196,11 @@ extension View {
 
 struct ReduceMotionModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.patientReduceMotionEnabled) private var patientReduceMotion
     let delay: Double
 
     func body(content: Content) -> some View {
-        if reduceMotion {
+        if reduceMotion || patientReduceMotion {
             content  // No animation — respect user preference
         } else {
             content

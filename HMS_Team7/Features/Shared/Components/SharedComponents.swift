@@ -313,23 +313,47 @@ struct DashboardStatPill: View {
     var color: Color = .blue
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(color)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(value)
-                    .font(.headline.bold())
-                    .contentTransition(.numericText())
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(color.opacity(0.14))
+                    .frame(width: 34, height: 34)
+
+                Image(systemName: icon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(color.gradient)
+                    .accessibilityHidden(true)
             }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(value)
+                    .font(.title3.bold().monospacedDigit())
+                    .foregroundStyle(.primary)
+                    .contentTransition(.numericText())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+
+                Text(label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .glassEffect(in: .capsule)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color.white.opacity(0.68))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(Color.white.opacity(0.45), lineWidth: 1)
+        )
+        .shadow(color: color.opacity(0.08), radius: 12, y: 4)
         .accessibleStat(label: label, value: value)
     }
 }
@@ -430,16 +454,22 @@ struct SectionHeader: View {
 
 struct StaggeredFadeInModifier: ViewModifier {
     let delay: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.patientReduceMotionEnabled) private var patientReduceMotion
     @State private var hasAppeared = false
 
     func body(content: Content) -> some View {
-        content
-            .opacity(hasAppeared ? 1 : 0)
-            .offset(y: hasAppeared ? 0 : 20)
-            .animation(.easeOut(duration: 0.5).delay(delay), value: hasAppeared)
-            .onAppear {
-                withAnimation { hasAppeared = true }
-            }
+        if reduceMotion || patientReduceMotion {
+            content
+        } else {
+            content
+                .opacity(hasAppeared ? 1 : 0)
+                .offset(y: hasAppeared ? 0 : 20)
+                .animation(.easeOut(duration: 0.5).delay(delay), value: hasAppeared)
+                .onAppear {
+                    withAnimation { hasAppeared = true }
+                }
+        }
     }
 }
 
@@ -451,24 +481,70 @@ extension View {
 
 // MARK: - Glass Card Modifier
 
+private struct GlassCardModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.patientReduceTransparencyEnabled) private var patientReduceTransparency
+
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
+        if reduceTransparency || patientReduceTransparency {
+            content
+                .padding(20)
+                .background(
+                    shape.fill(Color(uiColor: .secondarySystemGroupedBackground))
+                )
+                .overlay(
+                    shape.stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                )
+        } else {
+            content
+                .padding(20)
+                .glassEffect(in: .rect(cornerRadius: cornerRadius))
+        }
+    }
+}
+
+private struct GlassFieldModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.patientReduceTransparencyEnabled) private var patientReduceTransparency
+
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        if reduceTransparency || patientReduceTransparency {
+            content
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                )
+        } else {
+            content
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+                )
+        }
+    }
+}
+
 extension View {
     func glassCard(cornerRadius: CGFloat = 30) -> some View {
-        self
-            .padding(20)
-            .glassEffect(in: .rect(cornerRadius: cornerRadius))
+        modifier(GlassCardModifier(cornerRadius: cornerRadius))
     }
 
     /// Lightweight glass style for inline form text fields.
     /// Replaces `.textFieldStyle(.roundedBorder)` with the app's glassmorphism look.
     func glassField(cornerRadius: CGFloat = 12) -> some View {
-        self
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
-            )
+        modifier(GlassFieldModifier(cornerRadius: cornerRadius))
     }
 }
 

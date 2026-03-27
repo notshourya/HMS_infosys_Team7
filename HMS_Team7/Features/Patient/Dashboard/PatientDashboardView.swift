@@ -14,6 +14,8 @@ struct PatientDashboardView: View {
     @EnvironmentObject var reminderService: ReminderService
     @EnvironmentObject var notifService: NotificationService
     @EnvironmentObject var healthKitService: HealthKitService
+    @EnvironmentObject var a11y: PatientAccessibilitySettings
+    @EnvironmentObject var readAloudService: PatientReadAloudService
 
     @Binding var selectedTab: PatientContentView.PatientTab
 
@@ -53,6 +55,24 @@ struct PatientDashboardView: View {
         reminderService.adherenceRecords.filter { $0.status == .missed }.count
     }
 
+    private var dashboardReadAloudSummary: String {
+        var lines = ["\(auth.currentUserName), here is your dashboard summary."]
+
+        if let appointment = nextAppointment {
+            let doctorName = dataStore.doctor(for: appointment.doctorId)?.name ?? "your doctor"
+            lines.append("Your next appointment is with Dr. \(doctorName) on \(appointment.scheduledDate.formatted(date: .complete, time: .omitted)) at \(appointment.timeSlot).")
+        } else {
+            lines.append("You do not have any upcoming appointments right now.")
+        }
+
+        lines.append("You have \(activePrescriptions) active prescriptions, \(pendingLabTests) pending lab tests, and \(missedMeds) missed medication reminders.")
+
+        if !pendingFollowUps.isEmpty {
+            lines.append("You also have \(pendingFollowUps.count) follow-up visits waiting to be scheduled.")
+        }
+
+        return lines.joined(separator: " ")
+    }
 
     /// Contextual subtitle shown below the name in the greeting banner
     private var greetingSubtitle: String {
@@ -107,11 +127,24 @@ struct PatientDashboardView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 14) {
                         NotificationBellButton(accentColor: .blue)
+
+                        if a11y.readAloudEnabled {
+                            Button {
+                                readAloudService.toggle(dashboardReadAloudSummary)
+                            } label: {
+                                Image(systemName: readAloudService.isSpeaking ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            }
+                            .patientTouchTarget()
+                            .accessibilityLabel(readAloudService.isSpeaking ? "Stop reading dashboard summary" : "Read dashboard summary aloud")
+                        }
+
                         Button {
                             showProfileSheet = true
                         } label: {
                             ProfileAvatarView(initials: String(auth.currentUserName.prefix(2)).uppercased(), size: 32)
                         }
+                        .patientTouchTarget()
+                        .accessibilityLabel("Open profile")
                     }
                 }
             }
@@ -154,7 +187,7 @@ struct PatientDashboardView: View {
                 .font(.title2)
                 .foregroundStyle(.secondary)
             Text(auth.currentUserName)
-                .font(.system(size: 32, weight: .bold, design: .rounded))
+                .font(.system(size: a11y.scaledSize(32), weight: .bold, design: .rounded))
             Text(greetingSubtitle)
                 .font(.subheadline)
                 .foregroundStyle(accentColor.opacity(0.8))
@@ -200,8 +233,8 @@ struct PatientDashboardView: View {
                                 .font(.caption2.bold())
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .foregroundStyle(appt.status == .confirmed ? .green : .blue)
-                                .background(Capsule().fill((appt.status == .confirmed ? Color.green : Color.blue).opacity(0.12)))
+                                .foregroundStyle(a11y.appointmentStatusColor(appt.status))
+                                .background(Capsule().fill(a11y.appointmentStatusColor(appt.status).opacity(0.12)))
                         }
                         .padding(16)
 
@@ -237,7 +270,8 @@ struct PatientDashboardView: View {
                 .buttonStyle(.plain)
                 .padding(.horizontal, 20)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Next appointment with Dr. \(doctor?.name ?? "Doctor") on \(appt.scheduledDate.mediumDateString) at \(appt.timeSlot)")
+                .accessibilityLabel("Next appointment with Dr. \(doctor?.name ?? "Doctor"), \(dept?.name ?? "department"), on \(appt.scheduledDate.mediumDateString) at \(appt.timeSlot). Status: \(appt.status.displayName).")
+                .accessibilityHint("Opens appointment details.")
             } else {
                 HStack(spacing: 14) {
                     ZStack {
@@ -261,6 +295,8 @@ struct PatientDashboardView: View {
                 .padding(16)
                 .glassCard()
                 .padding(.horizontal, 20)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("No upcoming appointments. You're all clear for now.")
             }
         }
     }
@@ -315,7 +351,8 @@ struct PatientDashboardView: View {
         .padding(16)
         .glassCard()
         .accessibilityElement(children: .combine)
-        .accessibleStat(label: "Medication Adherence", value: "\(Int(adherence)) percent")
+        .accessibilityLabel("Medication adherence: \(Int(adherence)) percent. \(taken) taken, \(missed) missed. \(adherenceMessage(adherence))")
+        .accessibilityHint("Summary of how consistently you've taken your medication reminders.")
     }
 
     @ViewBuilder
@@ -422,6 +459,9 @@ struct PatientDashboardView: View {
                     .background(.pink.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
                 }
                 .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Connect HealthKit. See your live vitals, steps, sleep, and more.")
+                .accessibilityHint("Opens permission flow for Apple Health data.")
             } else {
                 let metrics = availableMetrics
                 if metrics.isEmpty && !healthKitService.isLoading {
@@ -468,6 +508,7 @@ struct PatientDashboardView: View {
         }
         .padding(20)
         .glassCard()
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
@@ -506,6 +547,7 @@ struct PatientDashboardView: View {
         .glassCard()
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(entry.type.rawValue): \(entry.displayValue) \(entry.unit)")
+        .accessibilityValue(rangeDescription(for: entry.type, value: entry.checkValue))
     }
 
     // MARK: - Quick Actions
@@ -558,6 +600,7 @@ struct PatientDashboardView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+        .accessibilityHint(quickActionHint(for: title))
         .accessibilityAddTraits(.isButton)
     }
 
@@ -583,6 +626,29 @@ struct PatientDashboardView: View {
         }
     }
 
+    private func rangeDescription(for metric: HealthMetricType, value: Double) -> String {
+        let range = metric.normalRange
+        if value >= range.low && value <= range.high { return "In range" }
+        let buffer = (range.high - range.low) * 0.15
+        if value >= range.low - buffer && value <= range.high + buffer { return "Borderline" }
+        return "Out of range"
+    }
+
+    private func quickActionHint(for title: String) -> String {
+        switch title {
+        case "Book Appointment":
+            return "Opens appointment booking."
+        case "Prescriptions":
+            return "Switches to the health section and opens prescriptions."
+        case "Lab Tests":
+            return "Switches to the health section and opens lab tests."
+        case "Medical Records":
+            return "Switches to the health section and opens medical records."
+        default:
+            return "Activates this action."
+        }
+    }
+
     private func adherenceMessage(_ percentage: Double) -> String {
         switch percentage {
         case 90...: "Excellent adherence! Consistency supports better outcomes."
@@ -599,6 +665,7 @@ struct PatientProfileSheet: View {
     @EnvironmentObject var auth: AuthService
     @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var healthKitService: HealthKitService
+    @EnvironmentObject var a11y: PatientAccessibilitySettings
     @Environment(\.dismiss) private var dismiss
 
     @State private var showSignOutConfirmation = false
@@ -679,6 +746,72 @@ struct PatientProfileSheet: View {
                         .buttonStyle(.plain)
                     }
 
+                    // Accessibility
+                    VStack(alignment: .leading, spacing: 12) {
+                        SectionHeader(title: "Accessibility", icon: "accessibility")
+                            .padding(.horizontal, 20)
+
+                        VStack(spacing: 0) {
+                            accessibilityToggleRow(
+                                icon: "textformat.size.larger",
+                                title: "Large Text",
+                                description: "Increases font size across patient screens",
+                                color: .indigo,
+                                isOn: $a11y.largeTextEnabled
+                            )
+                            Divider().padding(.leading, 52)
+                            accessibilityToggleRow(
+                                icon: "eye.fill",
+                                title: "Colorblind Mode",
+                                description: "Adds safer colors and text labels to status badges",
+                                color: .orange,
+                                isOn: $a11y.colorblindModeEnabled
+                            )
+                            Divider().padding(.leading, 52)
+                            accessibilityToggleRow(
+                                icon: "figure.walk.motion",
+                                title: "Reduce Motion",
+                                description: "Turns off fades, pulses, and movement-heavy effects",
+                                color: .mint,
+                                isOn: $a11y.reduceMotionEnabled
+                            )
+                            Divider().padding(.leading, 52)
+                            accessibilityToggleRow(
+                                icon: "rectangle.filled.and.hand.point.up.left",
+                                title: "Reduce Transparency",
+                                description: "Uses clearer solid cards instead of glass backgrounds",
+                                color: .blue,
+                                isOn: $a11y.reduceTransparencyEnabled
+                            )
+                            Divider().padding(.leading, 52)
+                            accessibilityToggleRow(
+                                icon: "text.bubble.fill",
+                                title: "Plain Language",
+                                description: "Shows simpler patient-friendly labels and summaries",
+                                color: .teal,
+                                isOn: $a11y.plainLanguageEnabled
+                            )
+                            Divider().padding(.leading, 52)
+                            accessibilityToggleRow(
+                                icon: "hand.tap.fill",
+                                title: "Larger Touch Targets",
+                                description: "Makes important buttons and toolbar actions easier to tap",
+                                color: .pink,
+                                isOn: $a11y.largerTouchTargetsEnabled
+                            )
+                            Divider().padding(.leading, 52)
+                            accessibilityToggleRow(
+                                icon: "speaker.wave.2.fill",
+                                title: "Read Aloud",
+                                description: "Adds spoken summaries on supported patient screens",
+                                color: .green,
+                                isOn: $a11y.readAloudEnabled
+                            )
+                        }
+                        .glassCard()
+                        .padding(.horizontal, 20)
+                    }
+
                     // Sign Out
                     Button(role: .destructive) {
                         showSignOutConfirmation = true
@@ -743,6 +876,51 @@ struct PatientProfileSheet: View {
         .padding(.vertical, 12)
         .glassCard()
         .padding(.horizontal, 20)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(title)
+        .accessibilityHint("Opens \(title.lowercased()).")
+    }
+
+    @ViewBuilder
+    private func accessibilityToggleRow(
+        icon: String,
+        title: String,
+        description: String,
+        color: Color,
+        isOn: Binding<Bool>
+    ) -> some View {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(color.opacity(0.15))
+                    .frame(width: 32, height: 32)
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(color.gradient)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                Text(description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .tint(color)
+                .patientTouchTarget()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(title)
+        .accessibilityHint(description)
+        .accessibilityValue(isOn.wrappedValue ? "On" : "Off")
     }
 }
 
@@ -752,6 +930,7 @@ struct AppointmentDetailSheet: View {
     let appointment: HMSAppointment
     @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var a11y: PatientAccessibilitySettings
     @Environment(\.dismiss) private var dismiss
 
     @State private var showCancelConfirmation = false
@@ -1287,15 +1466,7 @@ struct AppointmentDetailSheet: View {
     // MARK: - Helpers
 
     private var statusColor: Color {
-        switch appointment.status {
-        case .pending: .blue
-        case .confirmed: .green
-        case .inProgress: .orange
-        case .completed: .teal
-        case .cancelled, .declined: .red
-        case .followUpPending: .purple
-        case .rescheduled: .orange
-        }
+        a11y.appointmentStatusColor(appointment.status)
     }
 
     @ViewBuilder

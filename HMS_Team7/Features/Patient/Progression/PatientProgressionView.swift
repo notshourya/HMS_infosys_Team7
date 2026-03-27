@@ -14,6 +14,7 @@ struct PatientProgressionView: View {
     @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var reminderService: ReminderService
     @EnvironmentObject var mlInsightService: MLInsightService
+    @EnvironmentObject var a11y: PatientAccessibilitySettings
 
     @State private var selectedMetric: HealthMetricType = .heartRate
     @State private var timeRange: TimeRange = .week
@@ -551,11 +552,7 @@ struct PatientProgressionView: View {
     }
 
     private func statusColor(_ trend: HealthTrend) -> Color {
-        switch trend {
-        case .improving: .green
-        case .stable: .blue
-        case .needsAttention: .orange
-        }
+        a11y.healthTrendColor(trend)
     }
 
     private func metricColor(_ metric: HealthMetricType) -> Color {

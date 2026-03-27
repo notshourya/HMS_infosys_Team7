@@ -19,7 +19,6 @@ import StripePaymentSheet
 struct MedicationPurchaseView: View {
     @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var auth: AuthService
-    @EnvironmentObject var paymentService: PaymentService
     @EnvironmentObject var inventoryService: InventoryService
     @EnvironmentObject var reminderService: ReminderService
     @Environment(\.modelContext) private var modelContext
@@ -29,7 +28,6 @@ struct MedicationPurchaseView: View {
 
     @State private var step: PurchaseStep = .selectItems
     @State private var prescriptionItems: [PurchaseItem] = []
-    @State private var paymentCard = DummyPaymentCard.testCard
     @State private var isProcessing = false
     @State private var purchaseResult: PurchaseResult?
     @State private var errorMessage: String?
@@ -110,8 +108,12 @@ struct MedicationPurchaseView: View {
         !cartItems.isEmpty
     }
 
+    private var cartContainsUnavailableItems: Bool {
+        cartItems.contains { !$0.isAvailable }
+    }
+
     private var isPayButtonDisabled: Bool {
-        cartItems.isEmpty || isCreatingBill || isProcessing
+        cartItems.isEmpty || cartContainsUnavailableItems || isCreatingBill || isProcessing
     }
 
     // MARK: - Body
@@ -266,34 +268,23 @@ struct MedicationPurchaseView: View {
                             .animateOnAppear(delay: 0.1 + Double(index) * 0.05)
                     }
 
-                    // Pay button (Stripe)
+                    // Continue to review
                     VStack(spacing: 8) {
                         Button {
-                            Task { await startPaymentAndBuy() }
+                            withAnimation(.spring(response: 0.4)) { step = .cart }
                         } label: {
                             HStack {
-                                if isCreatingBill {
-                                    ProgressView().tint(.white)
-                                } else {
-                                    Image(systemName: "creditcard.fill")
-                                }
-                                Text(isCreatingBill ? "Preparing payment…" : "Pay ₹\(cartTotal.formatted())")
+                                Image(systemName: "cart.fill.badge.plus")
+                                Text("Review Cart")
                             }
                             .frame(maxWidth: .infinity)
                         }
                         .controlSize(.large)
                         .buttonStyle(.glassProminent)
-                        .tint(Color.green)
-                        .disabled(isPayButtonDisabled)
+                        .tint(accentColor.gradient)
+                        .disabled(!canProceedToCart)
                         .padding(.horizontal, 20)
                         .padding(.top, 8)
-
-                        if let paymentErrorMessage {
-                            Text(paymentErrorMessage)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                                .padding(.horizontal, 20)
-                        }
                     }
                 }
 
@@ -490,6 +481,18 @@ struct MedicationPurchaseView: View {
                 .padding(.horizontal, 20)
                 .animateOnAppear(delay: 0.25)
 
+                if cartContainsUnavailableItems {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text("One or more selected medicines do not have enough stock right now. Please reduce the quantity before paying.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 20)
+                    .animateOnAppear(delay: 0.22)
+                }
+
                 // Proceed to payment
                 Button {
                     withAnimation(.spring(response: 0.4)) { step = .payment }
@@ -503,6 +506,7 @@ struct MedicationPurchaseView: View {
                 .controlSize(.large)
                 .buttonStyle(.glassProminent)
                 .tint(accentColor.gradient)
+                .disabled(cartContainsUnavailableItems)
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
 
@@ -517,19 +521,45 @@ struct MedicationPurchaseView: View {
     private var paymentView: some View {
         ScrollView {
             VStack(spacing: 20) {
-                SectionHeader(title: "Payment Details", icon: "creditcard.fill")
+                SectionHeader(title: "Secure Payment", icon: "creditcard.fill")
                     .padding(.horizontal, 20)
                     .animateOnAppear(delay: 0.05)
 
-                // Card form
-                VStack(spacing: 14) {
-                    FloatingTextField(icon: "person.fill", placeholder: "Cardholder Name", text: $paymentCard.cardholderName, accentColor: accentColor)
-                    FloatingTextField(icon: "creditcard", placeholder: "Card Number", text: $paymentCard.cardNumber, accentColor: accentColor)
-                    HStack(spacing: 12) {
-                        FloatingTextField(icon: "calendar", placeholder: "MM/YY", text: .constant("\(paymentCard.expiryMonth)/\(paymentCard.expiryYear)"), accentColor: accentColor)
-                        FloatingTextField(icon: "lock.fill", placeholder: "CVV", text: $paymentCard.cvv, accentColor: accentColor)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "lock.shield.fill")
+                            .foregroundStyle(Color.green.gradient)
+                            .font(.title3)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Checkout with Stripe")
+                                .font(.headline)
+                            Text("You’ll complete payment in Stripe’s secure payment sheet after confirming this order.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Divider()
+
+                    ForEach(Array(cartItems.enumerated()), id: \.element.id) { index, item in
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.name)
+                                    .font(.subheadline.bold())
+                                Text("Qty \(item.selectedQuantity) • \(item.dosage)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text("₹\(item.subtotal.formatted())")
+                                .font(.subheadline.bold().monospacedDigit())
+                        }
+                        .padding(.vertical, index == cartItems.indices.last ? 0 : 2)
                     }
                 }
+                .padding(16)
+                .glassCard()
                 .padding(.horizontal, 20)
                 .animateOnAppear(delay: 0.1)
 
@@ -557,11 +587,10 @@ struct MedicationPurchaseView: View {
                 .padding(.horizontal, 20)
                 .animateOnAppear(delay: 0.15)
 
-                // Dummy payment notice
                 HStack(spacing: 8) {
-                    Image(systemName: "info.circle.fill")
-                        .foregroundStyle(.teal)
-                    Text("This is a simulated payment. No real transactions occur.")
+                    Image(systemName: "checkmark.seal.fill")
+                        .foregroundStyle(.blue)
+                    Text("After payment succeeds, your pharmacy order will be created automatically and the pharmacy can begin processing it.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -570,24 +599,31 @@ struct MedicationPurchaseView: View {
 
                 // Pay button
                 Button {
-                    Task { await processPayment() }
+                    Task { await startPaymentAndBuy() }
                 } label: {
                     HStack {
-                        if isProcessing {
+                        if isCreatingBill || isProcessing {
                             ProgressView().tint(.white)
                         } else {
-                            Image(systemName: "checkmark.shield.fill")
+                            Image(systemName: "creditcard.fill")
                         }
-                        Text(isProcessing ? "Processing..." : "Pay ₹\(cartTotal.formatted())")
+                        Text(isCreatingBill ? "Preparing payment…" : "Pay ₹\(cartTotal.formatted())")
                     }
                     .frame(maxWidth: .infinity)
                 }
                 .controlSize(.large)
                 .buttonStyle(.glassProminent)
                 .tint(Color.green)
-                .disabled(isProcessing || !paymentCard.isValid)
+                .disabled(isPayButtonDisabled)
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
+
+                if let paymentErrorMessage {
+                    Text(paymentErrorMessage)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 20)
+                }
 
                 Spacer(minLength: 40)
             }
@@ -867,6 +903,7 @@ struct MedicationPurchaseView: View {
         // Update local dataStore to reflect the purchase
         var remindersUpdated = 0
         let patientId = auth.currentUserId ?? UUID()
+        var transactionIds: [String] = []
 
         for item in cartItems {
             // Add medication order to dataStore
@@ -882,6 +919,7 @@ struct MedicationPurchaseView: View {
                 updatedAt: Date()
             )
             dataStore.medicationOrders.append(order)
+            transactionIds.append("STRIPE-MED")
 
             // Update inventory
             if let invItem = item.inventoryItem,
@@ -896,85 +934,12 @@ struct MedicationPurchaseView: View {
         purchaseResult = PurchaseResult(
             ordersCreated: cartItems.count,
             totalAmount: cartTotal,
-            transactionIds: [],
-            remindersUpdated: remindersUpdated
-        )
-
-        HapticService.success()
-        withAnimation(.spring(response: 0.4)) { step = .confirmation }
-    }
-
-    // MARK: - Payment Processing (legacy dummy — kept for reference, not called by Stripe flow)
-
-    private func processPayment() async {
-        isProcessing = true
-        defer { isProcessing = false }
-
-        var transactionIds: [String] = []
-        var remindersUpdated = 0
-
-        for item in cartItems {
-            // 1. Create medication order
-            let order = MedicationOrder(
-                id: UUID(),
-                prescriptionId: prescription.id,
-                patientId: auth.currentUserId ?? UUID(),
-                medicationName: item.name,
-                quantityOrdered: item.selectedQuantity,
-                paymentStatus: .pending,
-                orderStatus: .placed,
-                createdAt: Date(),
-                updatedAt: Date()
-            )
-
-            // 2. Process payment via PaymentService
-            if let invItem = item.inventoryItem {
-                do {
-                    let result = try await paymentService.processMedicationPayment(
-                        card: paymentCard,
-                        order: order,
-                        amount: item.subtotal,
-                        inventoryItemId: invItem.id
-                    )
-                    transactionIds.append(result.transactionId)
-
-                    // 3. Add order to dataStore
-                    var paidOrder = order
-                    paidOrder.paymentStatus = PaymentStatus.paid
-                    paidOrder.orderStatus = OrderStatus.placed
-                    dataStore.medicationOrders.append(paidOrder)
-
-                    // 4. Update inventory in dataStore
-                    if let idx = dataStore.inventory.firstIndex(where: { $0.id == invItem.id }) {
-                        dataStore.inventory[idx].stockQuantity -= item.selectedQuantity
-                    }
-
-                    // 5. Auto-link reminders — adjust end date based on purchase
-                    remindersUpdated += adjustReminders(for: item)
-
-                } catch {
-                    errorMessage = error.localizedDescription
-                    showError = true
-                    return
-                }
-            }
-        }
-
-        // 6. Create billing records in dataStore
-        let totalAmount = cartTotal
-
-        purchaseResult = PurchaseResult(
-            ordersCreated: cartItems.count,
-            totalAmount: totalAmount,
             transactionIds: transactionIds,
             remindersUpdated: remindersUpdated
         )
 
         HapticService.success()
-
-        withAnimation(.spring(response: 0.4)) {
-            step = .confirmation
-        }
+        withAnimation(.spring(response: 0.4)) { step = .confirmation }
     }
 
     /// Auto-adjust medication reminders based on purchased quantity

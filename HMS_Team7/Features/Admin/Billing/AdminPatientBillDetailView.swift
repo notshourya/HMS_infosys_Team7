@@ -38,15 +38,47 @@ private struct InvoiceLineItem: Decodable, Identifiable, Sendable {
 // MARK: - View
 
 struct AdminPatientBillDetailView: View {
+    private enum ItemFilter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case appointments = "Appointments"
+        case labTests = "Lab Tests"
+        case medication = "Medication"
+
+        var id: String { rawValue }
+
+        var icon: String {
+            switch self {
+            case .all: "line.3.horizontal.decrease.circle"
+            case .appointments: "calendar"
+            case .labTests: "testtube.2"
+            case .medication: "pills.fill"
+            }
+        }
+    }
+
     let invoice: AdminBillingInvoice
 
     private let lineItems: [InvoiceLineItem]
 
     private let accentColor: Color = .teal
+    @State private var selectedFilter: ItemFilter = .all
 
     init(invoice: AdminBillingInvoice) {
         self.invoice = invoice
         lineItems = Self.decodeItems(from: invoice.itemsSnapshotJSON)
+    }
+
+    private var filteredLineItems: [InvoiceLineItem] {
+        switch selectedFilter {
+        case .all:
+            return lineItems
+        case .appointments:
+            return lineItems.filter { $0.itemType == .consultation }
+        case .labTests:
+            return lineItems.filter { $0.itemType == .labTest }
+        case .medication:
+            return lineItems.filter { $0.itemType == .medicine }
+        }
     }
 
     var body: some View {
@@ -96,18 +128,36 @@ struct AdminPatientBillDetailView: View {
                     .padding(.top, 20)
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Items")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 20)
-
-                        LazyVStack(spacing: 10) {
-                            ForEach(Array(lineItems.enumerated()), id: \.element.id) { idx, item in
-                                itemRow(item)
-                                    .animateOnAppear(delay: 0.05 + Double(idx) * 0.04)
-                            }
+                        HStack {
+                            Text("Items")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(filteredLineItems.count)")
+                                .font(.caption.bold().monospacedDigit())
+                                .foregroundStyle(accentColor)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(accentColor.opacity(0.12)))
                         }
                         .padding(.horizontal, 20)
+
+                        if filteredLineItems.isEmpty {
+                            EmptyStateView(
+                                icon: selectedFilter.icon,
+                                title: "No \(selectedFilter.rawValue)",
+                                message: "Try another filter to view the rest of this bill."
+                            )
+                            .padding(.horizontal, 20)
+                        } else {
+                            LazyVStack(spacing: 10) {
+                                ForEach(Array(filteredLineItems.enumerated()), id: \.element.id) { idx, item in
+                                    itemRow(item)
+                                        .animateOnAppear(delay: 0.05 + Double(idx) * 0.04)
+                                }
+                            }
+                            .padding(.horizontal, 20)
+                        }
                     }
                 }
 
@@ -124,6 +174,31 @@ struct AdminPatientBillDetailView: View {
         }
         .navigationTitle("Bill Detail")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    ForEach(ItemFilter.allCases) { filter in
+                        Button {
+                            selectedFilter = filter
+                        } label: {
+                            Label(filter.rawValue, systemImage: filter.icon)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: selectedFilter.icon)
+                        Text(selectedFilter.rawValue)
+                            .font(.caption.bold())
+                        Image(systemName: "chevron.down")
+                            .font(.caption2)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .foregroundStyle(accentColor)
+                    .background(Capsule().fill(accentColor.opacity(0.12)))
+                }
+            }
+        }
     }
 
     // MARK: - Sub-views

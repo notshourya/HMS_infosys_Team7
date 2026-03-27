@@ -11,6 +11,7 @@ import QuickLook
 struct PatientLabTestsView: View {
     @EnvironmentObject var dataStore: HMSDataStore
     @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var a11y: PatientAccessibilitySettings
 
     @State private var selectedFilter: LabFilter = .all
     @State private var showPrescriptionPicker = false
@@ -1222,10 +1223,7 @@ struct LabTestDetailSheet: View {
     // MARK: - Helpers
 
     private func statusColor(_ status: LabTestStatus) -> Color {
-        switch status {
-        case .pending: .blue; case .processing: .purple; case .completed: .green
-        case .cancelled: .red
-        }
+        a11y.labTestStatusColor(status)
     }
 
     private func statusIcon(_ status: LabTestStatus) -> String {

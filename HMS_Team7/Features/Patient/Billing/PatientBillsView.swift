@@ -3,9 +3,38 @@ import Combine
 
 struct PatientBillsView: View {
     @EnvironmentObject var auth: AuthService
+    @EnvironmentObject var a11y: PatientAccessibilitySettings
+    @EnvironmentObject var readAloudService: PatientReadAloudService
     @StateObject private var model = PatientBillsViewModel()
 
     private let accentColor: Color = .blue
+
+    private var screenTitle: String {
+        a11y.copy("Bills", plain: "Billing")
+    }
+
+    private var billsReadAloudSummary: String {
+        guard auth.currentAccessToken != nil else {
+            return "Please sign in to hear your billing summary."
+        }
+
+        if let error = model.errorMessage {
+            return "Billing is unavailable right now. \(error)"
+        }
+
+        let visibleBills = model.bills.filter { $0.status != .locked }
+        guard !visibleBills.isEmpty else {
+            return "You do not have any bills yet."
+        }
+
+        let paidCount = visibleBills.filter { $0.status == .paid }.count
+        let pendingCount = visibleBills.filter { $0.status == .open }.count
+        return "You have \(visibleBills.count) bills. \(paidCount) paid and \(pendingCount) pending."
+    }
+
+    private var visibleBills: [ConsultationBill] {
+        model.bills.filter { $0.status != .locked }
+    }
 
     var body: some View {
         NavigationStack {
@@ -14,44 +43,77 @@ struct PatientBillsView: View {
                     if auth.currentAccessToken == nil {
                         EmptyStateView(
                             icon: "person.crop.circle.badge.exclamationmark",
-                            title: "Sign in required",
-                            message: "Billing requires an active session."
+                            title: a11y.copy("Sign in required", plain: "Please sign in"),
+                            message: a11y.copy("Billing requires an active session.", plain: "Sign in to view your billing information.")
                         )
                         .padding(.top, 60)
 
-                    } else if model.isLoading && model.bills.isEmpty {
+                    } else if model.isLoading && visibleBills.isEmpty {
                         ProgressView("Loading bills…").padding(.top, 60)
 
-                    } else if let error = model.errorMessage {
+                    } else if let error = model.errorMessage, visibleBills.isEmpty {
                         EmptyStateView(
                             icon: "exclamationmark.triangle",
-                            title: "Billing unavailable",
+                            title: a11y.copy("Billing unavailable", plain: "Billing is unavailable"),
                             message: error
                         )
                         .padding(.top, 60)
 
-                    } else if model.bills.filter({ $0.status != .locked }).isEmpty {
+                    } else if visibleBills.isEmpty {
                         EmptyStateView(
                             icon: "doc.plaintext",
-                            title: "No Bills",
-                            message: "You have no bills yet."
+                            title: a11y.copy("No Bills", plain: "No Billing Yet"),
+                            message: a11y.copy("You have no bills yet.", plain: "You do not have any billing records yet.")
                         )
                         .padding(.top, 60)
 
                     } else {
-                        LazyVStack(spacing: 12) {
-                            ForEach(Array(model.bills.filter { $0.status != .locked }.enumerated()), id: \.element.id) { index, bill in
-                                NavigationLink {
-                                    PatientBillDetailView(billId: bill.id)
-                                        .environmentObject(auth)
-                                } label: {
-                                    billRow(bill)
-                                        .animateOnAppear(delay: 0.05 + Double(index) * 0.05)
+                        VStack(spacing: 12) {
+                            if model.isLoading {
+                                HStack(spacing: 10) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text("Refreshing billing…")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .glassCard()
+                                .padding(.horizontal, 20)
                             }
+
+                            if let error = model.errorMessage {
+                                HStack(alignment: .top, spacing: 10) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .foregroundStyle(.orange)
+                                        .accessibilityHidden(true)
+                                    Text(error)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .glassCard()
+                                .padding(.horizontal, 20)
+                            }
+
+                            LazyVStack(spacing: 12) {
+                                ForEach(Array(visibleBills.enumerated()), id: \.element.id) { index, bill in
+                                    NavigationLink {
+                                        PatientBillDetailView(billId: bill.id)
+                                            .environmentObject(auth)
+                                    } label: {
+                                        billRow(bill)
+                                            .animateOnAppear(delay: 0.05 + Double(index) * 0.05)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 20)
                         }
-                        .padding(.horizontal, 20)
                     }
 
                     Spacer(minLength: 40)
@@ -65,7 +127,20 @@ struct PatientBillsView: View {
                 )
                 .ignoresSafeArea()
             }
-            .navigationTitle("Bills")
+            .navigationTitle(screenTitle)
+            .toolbar {
+                if a11y.readAloudEnabled {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            readAloudService.toggle(billsReadAloudSummary)
+                        } label: {
+                            Image(systemName: readAloudService.isSpeaking ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        }
+                        .patientTouchTarget()
+                        .accessibilityLabel(readAloudService.isSpeaking ? "Stop reading bills summary" : "Read bills summary aloud")
+                    }
+                }
+            }
             .task {
                 guard auth.currentAccessToken != nil else { return }
                 await model.load(accessToken: auth.currentAccessToken)
@@ -125,6 +200,7 @@ struct PatientBillsView: View {
         .glassCard()
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Bill from \(bill.createdAt.formatted(date: .abbreviated, time: .omitted)), status: \(statusLabel(bill.status))")
+        .accessibilityHint("Opens bill details.")
     }
 
     // MARK: - Helpers
@@ -139,11 +215,7 @@ struct PatientBillsView: View {
     }
 
     private func statusColor(_ status: ConsultationBill.Status) -> Color {
-        switch status {
-        case .paid:             .green
-        case .open, .locked:   .orange
-        case .cancelled:        .red
-        }
+        a11y.billStatusColor(status)
     }
 }
 
@@ -156,6 +228,8 @@ final class PatientBillsViewModel: ObservableObject {
     @Published var errorMessage: String? = nil
 
     func load(accessToken: String?) async {
+        guard !isLoading else { return }
+
         guard let accessToken else {
             bills = []
             errorMessage = nil

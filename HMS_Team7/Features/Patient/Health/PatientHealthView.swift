@@ -14,6 +14,9 @@ struct PatientHealthView: View {
     @EnvironmentObject var mlInsightService: MLInsightService
     @EnvironmentObject var reminderService: ReminderService
     @EnvironmentObject var pdfExportService: PDFExportService
+    @EnvironmentObject var a11y: PatientAccessibilitySettings
+    @EnvironmentObject var readAloudService: PatientReadAloudService
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     @State private var selectedSection: HealthSection = .overview
     @State private var showPrescriptionDetail = false
@@ -54,6 +57,35 @@ struct PatientHealthView: View {
         }
     }
 
+    private var shouldReduceMotion: Bool {
+        systemReduceMotion || a11y.reduceMotionEnabled
+    }
+
+    private var currentSectionTitle: String {
+        sectionTitle(selectedSection)
+    }
+
+    private var healthReadAloudSummary: String {
+        let pid = dataStore.currentPatient.id
+        let activeRx = dataStore.activePrescriptions.filter { $0.patientId == pid }.count
+        let pendingTests = dataStore.labTests
+            .filter { $0.patientId == pid && $0.status != .completed && $0.status != .cancelled }
+            .count
+        let activeOrders = dataStore.medicationOrders
+            .filter { $0.patientId == pid && ($0.orderStatus == .placed || $0.orderStatus == .processing) }
+            .count
+        let adherence = reminderService.overallAdherencePercentage()
+
+        return """
+        This is your \(currentSectionTitle.lowercased()) summary.
+        Health status: \(trendTitle(mlInsightService.overallStatus?.classification ?? .stable)).
+        Active prescriptions: \(activeRx).
+        Pending lab tests: \(pendingTests).
+        Medication orders in progress: \(activeOrders).
+        Medication routine: \(adherenceLabel(adherence)).
+        """
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -67,7 +99,7 @@ struct PatientHealthView: View {
                 RadialGradient(colors: [accentColor.opacity(0.12), Color(.systemGroupedBackground)], center: .top, startRadius: 10, endRadius: 1000)
                     .ignoresSafeArea()
             }
-            .navigationTitle(selectedSection.rawValue)
+            .navigationTitle(currentSectionTitle)
             .toolbar {
                 // Leading: section picker
                 ToolbarItem(placement: .topBarLeading) {
@@ -76,7 +108,7 @@ struct PatientHealthView: View {
                             Button {
                                 withAnimation(.spring(response: 0.3)) { selectedSection = section }
                             } label: {
-                                Label(section.rawValue, systemImage: section.icon)
+                                Label(sectionTitle(section), systemImage: section.icon)
                             }
                         }
                     } label: {
@@ -87,11 +119,22 @@ struct PatientHealthView: View {
                         }
                         .foregroundStyle(accentColor)
                     }
+                    .patientTouchTarget()
+                    .accessibilityLabel("Choose health section")
                 }
 
                 // Trailing: section-specific filter + actions
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     sectionFilterMenu
+                    if a11y.readAloudEnabled {
+                        Button {
+                            readAloudService.toggle(healthReadAloudSummary)
+                        } label: {
+                            Image(systemName: readAloudService.isSpeaking ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        }
+                        .patientTouchTarget()
+                        .accessibilityLabel(readAloudService.isSpeaking ? "Stop reading health summary" : "Read health summary aloud")
+                    }
                     sectionActionButton
                 }
             }
@@ -135,6 +178,7 @@ struct PatientHealthView: View {
                       : "line.3.horizontal.decrease.circle.fill")
                 .foregroundStyle(prescriptionFilter == .all ? .secondary : accentColor)
             }
+            .patientTouchTarget()
         case .labTests:
             Menu {
                 Picker("Filter", selection: $labFilter) {
@@ -148,6 +192,7 @@ struct PatientHealthView: View {
                       : "line.3.horizontal.decrease.circle.fill")
                 .foregroundStyle(labFilter == .all ? .secondary : accentColor)
             }
+            .patientTouchTarget()
         case .medication:
             Menu {
                 Picker("Tab", selection: $medTab) {
@@ -159,6 +204,7 @@ struct PatientHealthView: View {
                 Image(systemName: "line.3.horizontal.decrease.circle")
                     .foregroundStyle(accentColor)
             }
+            .patientTouchTarget()
         case .history:
             Menu {
                 Picker("Filter", selection: $historyFilter) {
@@ -172,6 +218,7 @@ struct PatientHealthView: View {
                       : "line.3.horizontal.decrease.circle.fill")
                 .foregroundStyle(historyFilter == .all ? .secondary : accentColor)
             }
+            .patientTouchTarget()
         case .progression:
             EmptyView()
         }
@@ -190,30 +237,35 @@ struct PatientHealthView: View {
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(accentColor)
             }
+            .patientTouchTarget()
         case .labTests:
             Button { showLabPrescriptionPicker = true } label: {
                 Image(systemName: "testtube.2")
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(accentColor)
             }
+            .patientTouchTarget()
         case .medication:
             Button { showMedPrescriptionPicker = true } label: {
                 Image(systemName: "cart.badge.plus")
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(accentColor)
             }
+            .patientTouchTarget()
         case .history:
             Button { showScanSheet = true } label: {
                 Image(systemName: "doc.viewfinder")
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(accentColor)
             }
+            .patientTouchTarget()
         case .progression:
             Button { showShareReport = true } label: {
                 Image(systemName: "square.and.arrow.up")
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(accentColor)
             }
+            .patientTouchTarget()
         }
     }
 
@@ -276,7 +328,7 @@ struct PatientHealthView: View {
                     Image(systemName: trendIcon(trend))
                         .font(.title2)
                         .foregroundStyle(trendColor(trend).gradient)
-                        .symbolEffect(.pulse, options: .repeating, value: trend == .needsAttention)
+                        .symbolEffect(.pulse, options: .repeating, value: !shouldReduceMotion && trend == .needsAttention)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -300,6 +352,9 @@ struct PatientHealthView: View {
             .padding(.horizontal, 20)
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(trendTitle(trend)). \(status?.summary ?? "Tap to view your health insights and progression trends.")")
+        .accessibilityHint("Opens progression and health insights.")
     }
 
     // MARK: - Quick Stats Grid
@@ -376,14 +431,17 @@ struct PatientHealthView: View {
             .glassCard()
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(label): \(value)")
+        .accessibilityHint("Opens the \(sectionTitle(section)) section.")
     }
 
     // MARK: - Quick Actions
 
     private var quickActionsRow: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Quick Actions")
-                .font(.subheadline.bold())
+                Text("Quick Actions")
+                    .font(.subheadline.bold())
                 .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -396,7 +454,7 @@ struct PatientHealthView: View {
                             }
                         }
                     }
-                    quickActionButton(icon: "cart.badge.plus", label: "Order Meds", color: .orange) {
+                    quickActionButton(icon: "cart.badge.plus", label: a11y.copy("Order Meds", plain: "Order Medicine"), color: .orange) {
                         withAnimation(.spring(response: 0.3)) {
                             selectedSection = .medication
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -407,7 +465,7 @@ struct PatientHealthView: View {
                     quickActionButton(icon: "doc.viewfinder", label: "Scan Record", color: .teal) {
                         showScanSheet = true
                     }
-                    quickActionButton(icon: "square.and.arrow.up", label: "Export Rx", color: .blue) {
+                    quickActionButton(icon: "square.and.arrow.up", label: a11y.copy("Export Rx", plain: "Share Prescription"), color: .blue) {
                         showPrescriptionExport = true
                     }
                 }
@@ -434,6 +492,9 @@ struct PatientHealthView: View {
             .frame(width: 80)
         }
         .buttonStyle(.plain)
+        .patientTouchTarget()
+        .accessibilityLabel(label)
+        .accessibilityHint(healthQuickActionHint(for: label))
     }
 
     // MARK: - Recent Activity
@@ -511,11 +572,28 @@ struct PatientHealthView: View {
                                 .foregroundStyle(.tertiary)
                         }
                         .padding(.vertical, 8)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(event.title). \(event.subtitle). \(event.timeAgo).")
                     }
                 }
             }
             .glassCard()
             .padding(.horizontal, 20)
+        }
+    }
+
+    private func healthQuickActionHint(for label: String) -> String {
+        switch label {
+        case "Book Lab Test":
+            return "Opens the lab test booking flow."
+        case "Order Meds", "Order Medicine":
+            return "Opens medication ordering."
+        case "Scan Record":
+            return "Opens document scanning."
+        case "Export Rx", "Share Prescription":
+            return "Opens prescription sharing."
+        default:
+            return "Activates this action."
         }
     }
 
@@ -661,6 +739,23 @@ struct PatientHealthView: View {
         .presentationDetents([.medium, .large])
     }
 
+    private func sectionTitle(_ section: HealthSection) -> String {
+        switch section {
+        case .overview:
+            return "Overview"
+        case .prescriptions:
+            return a11y.copy("Prescriptions", plain: "Medicines")
+        case .labTests:
+            return a11y.copy("Lab Tests", plain: "Test Results")
+        case .medication:
+            return a11y.copy("Medication", plain: "Medicine Orders")
+        case .history:
+            return a11y.copy("History", plain: "Records")
+        case .progression:
+            return a11y.copy("Progression", plain: "Trends")
+        }
+    }
+
     private func reportRow(label: String, value: String, icon: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
@@ -773,11 +868,7 @@ struct PatientHealthView: View {
     }
 
     private func trendColor(_ trend: HealthTrend) -> Color {
-        switch trend {
-        case .improving: .green
-        case .stable: .blue
-        case .needsAttention: .orange
-        }
+        a11y.healthTrendColor(trend)
     }
 
     private func trendTitle(_ trend: HealthTrend) -> String {
